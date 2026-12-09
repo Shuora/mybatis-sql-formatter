@@ -9,9 +9,15 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.editor.Document
+import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.selection.RegionEdit
+import io.github.shuora.mybatissqlformatter.selection.RegionReplacement
+import io.github.shuora.mybatissqlformatter.selection.SelectionResolver
+import io.github.shuora.mybatissqlformatter.selection.SelectionScope
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
@@ -91,9 +97,9 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
 
         // 5. Fresh snapshots every run (read on the entry thread; the pure formatter runs in the
         //    session's plan phase), then hand the read-only plan and the deferred write to the
-        //    two-phase transaction. The write closure replaces the whole Document in the single
-        //    command the session opens; selection-shaped replacements arrive with #13 and plug into
-        //    the same session.
+        //    two-phase transaction. A selection resolves to the intersecting Minimal Complete
+        //    Elements; the session's single write command then replaces either the whole Document
+        //    or only those element blocks (issue #27, ADR-0014).
         val snapshots = snapshotProvider.snapshots(project, file)
         // Boundary wiring for the issue #14 SQL Layer: the Project-bound temp-document engine is
         // constructed here (the pure seam never sees a Project); the SQL Layer degrades to the
@@ -102,13 +108,44 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         // `notes/14-sql-layer.md`.
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
         val effectiveFormatter = formatter ?: MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project))
+        val selection = selectionRange(editor)
         FormatSession(project, taskRunner).run {
             val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql, sqlFormatter)
-            if (formatted == original) {
-                FormatSession.Result.Unchanged
-            } else {
-                FormatSession.Result.Changed { document.setText(formatted) }
+            when (val scope = SelectionResolver.resolve(original, selection)) {
+                SelectionScope.WholeFile -> {
+                    if (formatted == original) FormatSession.Result.Unchanged
+                    else FormatSession.Result.Changed { document.setText(formatted) }
+                }
+                is SelectionScope.Regions -> {
+                    val edits = RegionReplacement.plan(original, formatted, scope)
+                    when {
+                        edits == null -> {
+                            // Selected elements could not be matched onto the formatted text: fail
+                            // safe to the whole-file replacement rather than splicing a wrong slice.
+                            if (formatted == original) FormatSession.Result.Unchanged
+                            else FormatSession.Result.Changed { document.setText(formatted) }
+                        }
+                        edits.isEmpty() -> FormatSession.Result.Unchanged
+                        else -> FormatSession.Result.Changed { applyRegionEdits(document, edits) }
+                    }
+                }
             }
+        }
+    }
+
+    private fun selectionRange(editor: Editor): IntRange? {
+        val model = editor.selectionModel
+        if (!model.hasSelection()) return null
+        val start = model.selectionStart
+        val end = model.selectionEnd
+        if (start == end) return null
+        return minOf(start, end)..maxOf(start, end)
+    }
+
+    private fun applyRegionEdits(document: Document, edits: List<RegionEdit>) {
+        // Descending offsets keep earlier replacements from shifting later original offsets.
+        edits.sortedByDescending { it.start }.forEach { edit ->
+            document.replaceString(edit.start, edit.end, edit.replacement)
         }
     }
 
