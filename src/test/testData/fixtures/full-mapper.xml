@@ -38,6 +38,14 @@
         </where>
     </select>
 
+    <select id="selectWithChoose" resultType="com.example.User">
+        SELECT id, status FROM users
+        <choose>
+            <when test="status != null and status == 'ACTIVE'">AND status = #{status}</when>
+            <otherwise>AND deleted = false</otherwise>
+        </choose>
+    </select>
+
     <select id="selectArchivedInCdata" resultType="java.util.Map">
         <![CDATA[
         SELECT id, title FROM notes WHERE archived = true AND title LIKE '%draft%'
