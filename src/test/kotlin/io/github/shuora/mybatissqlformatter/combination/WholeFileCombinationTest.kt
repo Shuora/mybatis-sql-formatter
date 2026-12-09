@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.combination
 
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.sql.PlaceholderGuard
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
@@ -57,10 +58,15 @@ class WholeFileCombinationTest {
 
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
-        // The SQL engine sees every eligible statement body, in source order, and nothing else.
+        // The SQL engine sees every eligible statement body with placeholders masked to opaque
+        // sentinels (issue #20), in source order, and nothing else.
         assertEquals(eligible.size, engine.islands.size)
         eligible.forEachIndexed { index, statement ->
-            assertEquals("engine island ${index + 1}", statement.body.trim(), engine.islands[index].trim())
+            assertEquals(
+                "engine island ${index + 1}",
+                PlaceholderGuard.mask(statement.body).masked.trim(),
+                engine.islands[index].trim(),
+            )
         }
 
         // The XML host is called once, on the whole SQL-step body — not once per layer over the

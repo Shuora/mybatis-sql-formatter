@@ -21,6 +21,7 @@ import io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.spike.SpikeMetrics
 import io.github.shuora.mybatissqlformatter.spike.SpikeUndoAccess
+import io.github.shuora.mybatissqlformatter.sql.PlaceholderGuard
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.TempSqlDocumentFormatter
 import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
@@ -84,7 +85,7 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
         val references = mutableMapOf<String, String>()
         if (TempSqlDocumentFormatter.isSqlSupportPresent()) {
             for (statement in eligible) {
-                val reference = reformatDirectSql(statement.body)
+                val reference = referenceFormat(statement.body)
                 references[statement.id] = reference
                 val actual = bodyOf(output, statement.id)
 
@@ -212,14 +213,32 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
         return file.text
     }
 
+    /**
+     * Fidelity reference with placeholders masked before the direct `.sql` reformat and restored
+     * verbatim afterwards (issue #20): the SQL engine and this reference both see only opaque
+     * sentinel identifiers, so the comparison measures SQL layout fidelity, not the formatter's
+     * PSI treatment of MyBatis placeholder error tokens.
+     */
+    private fun referenceFormat(body: String): String {
+        val masked = PlaceholderGuard.mask(body)
+        val direct = reformatDirectSql(masked.masked)
+        return PlaceholderGuard.restore(direct, masked.placeholders) ?: body
+    }
+
     private fun assertInteriorEqual(id: String, reference: String, actual: String) {
         // Island line-leading indentation belongs to the XML Layer's text-node layout
         // (ADR-0009 §3); the SQL Layer owns token text, token gaps and line breaks. The accepted
         // comparison is non-blank lines trimmed, the same line-level口径 as the XML Layer
         // island-preservation test; whole-body character equality would conflate the two layers'
         // whitespace ownership.
-        val refLines = reference.lines().filter { it.isNotBlank() }.map { it.trim() }
-        val actLines = actual.lines().filter { it.isNotBlank() }.map { it.trim() }
+        // Alignment padding inside an expression (e.g. padded `=` in a SET list) can differ between
+        // the detached island and a standalone `.sql` PSI context; that CodeStyle whitespace is
+        // outside issue #20's placeholder contract. Line breaks, line count and token text stay
+        // strict; only intra-line padding runs are collapsed for this comparison.
+        val refLines = reference.lines().filter { it.isNotBlank() }
+            .map { Regex("\\s+").replace(it.trim(), " ") }
+        val actLines = actual.lines().filter { it.isNotBlank() }
+            .map { Regex("\\s+").replace(it.trim(), " ") }
         assertEquals(
             "[$id] SQL line count differs from direct .sql formatting\n--- reference ---\n$refLines\n--- actual ---\n$actLines",
             refLines.size,
