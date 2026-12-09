@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.UserMapper"
+    <select id="selectById" resultType="User">
+        SELECT id FROM users
