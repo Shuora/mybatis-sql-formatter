@@ -3,28 +3,30 @@ package io.github.shuora.mybatissqlformatter.dynamic
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
- * Reassembly side of the dynamic statement pipeline (issue #17, ADR-0016): takes the parts carved
- * by [DynamicStatementSplitter], reformats each non-empty SQL island through the injected
- * [reformIsland] closure (the shared engine + token-anchored backfill pipeline from the SQL Layer),
- * and lays boundary tags out on their own lines at XML nesting depth.
+ * Reassembly side of the dynamic statement pipeline (issue #17, ADR-0016; issue #21 opaque
+ * `<include>`; issue #24 `<selectKey>`): takes the parts carved by [DynamicStatementSplitter],
+ * reformats each non-empty SQL island through the injected [reformIsland] closure (the shared
+ * engine + token-anchored backfill pipeline from the SQL Layer), and lays boundary tags, opaque
+ * reference elements and SQL-bearing elements out on their own lines at XML nesting depth.
  *
- * SQL-bearing elements (ticket #24, e.g. `<selectKey>`) are [NestedStatementPart]s: their interior
- * is an independent nested statement formatted through the injected [formatNestedBody] closure,
- * which runs the same statement-body split + island reform pipeline as the parent statement. The
- * nested statement therefore owns its own islands, placeholder masks and backfill; a nested island
- * never shares an engine call with a parent-statement island.
+ * SQL-bearing elements (`NestedStatementPart`, e.g. `<selectKey>`) format their interior through the
+ * injected [formatNestedBody] closure, which runs the same strict statement-body split + island
+ * reform pipeline as the parent statement. The nested statement therefore owns its own islands,
+ * placeholder masks and backfill; a nested island never shares an engine call with a parent
+ * statement island.
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): the body is
- * reassembled only when every non-empty island reforms and backfills successfully, and every nested
- * statement formats successfully. Any rejected split, unavailable engine outcome, engine throwable,
- * backfill anchor failure or nested-statement failure returns the original whole body. No
- * half-reformatted statement is ever produced, and no island slice is applied without its siblings.
+ * reassembled only when every non-empty island reforms and backfills successfully, every opaque
+ * reference is preserved and every nested statement formats successfully. Any rejected split,
+ * unavailable engine outcome, engine throwable, backfill anchor failure or nested-statement failure
+ * returns the original whole body. No half-reformatted statement is ever produced, and no island
+ * slice is applied without its siblings.
  *
- * Boundary tag layout follows XML nesting, not SQL rules: tag source — tag name, every attribute
- * name and value, including `<foreach>`'s `collection`/`item`/`index`/`separator`/`open`/`close`
- * and `<selectKey>`'s `order`/`keyProperty`/`resultType` — is copied verbatim from the source. The
- * SQL engine never sees a tag: island text is carved before the engine call, so an attribute value
- * such as `separator=","` can never be parsed as a SQL comma.
+ * Boundary tag and opaque-element layout follows XML nesting, not SQL rules: source — tag name,
+ * every attribute name and value, and for `<include>` its `<property>` children, for `<selectKey>`
+ * its `order`/`keyProperty`/`resultType` — is copied verbatim from the source. The SQL engine never
+ * sees a tag: island text is carved before the engine call, so an attribute value such as
+ * `separator=","` or an include `refid` can never be parsed as SQL.
  *
  * @param reformIsland shared island pipeline: raw island text + style → backfilled island text, or
  *   `null` when the island must fail safe. Supplied by the SQL Layer over its injected engine.
@@ -38,8 +40,8 @@ class DynamicStatementFormatter(
 ) {
 
     /**
-     * Reform one statement body that contains at least one supported boundary tag. Returns the
-     * original [body] unchanged on any rejected or failed path.
+     * Reform one statement body that contains at least one supported boundary tag, opaque reference
+     * or SQL-bearing element. Returns the original [body] unchanged on any rejected or failed path.
      *
      * @param body statement body as extracted from its statement element, including its original
      *   leading / trailing whitespace.
@@ -69,7 +71,10 @@ class DynamicStatementFormatter(
             when (part) {
                 is BoundaryTagPart -> outcomes += Outcome.Tag(part)
 
-                is OpaquePart -> return null
+                is OpaquePart -> when (part.kind) {
+                    OpaqueKind.OPAQUE_TAG -> outcomes += Outcome.Opaque(part)
+                    OpaqueKind.CDATA, OpaqueKind.XML_COMMENT -> return null
+                }
 
                 is SqlIslandPart -> {
                     val raw = part.source.trim()
@@ -116,6 +121,10 @@ class DynamicStatementFormatter(
                         append(indentUnit.repeat(outcome.depth))
                         append(outcome.text)
                     }
+                    is Outcome.Opaque -> {
+                        append(indentUnit.repeat(outcome.part.depth))
+                        append(outcome.part.source)
+                    }
                     is Outcome.BearingOpen -> {
                         append(indentUnit.repeat(outcome.part.depth))
                         append(outcome.part.openSource)
@@ -137,6 +146,7 @@ class DynamicStatementFormatter(
     private sealed interface Outcome {
         data class Tag(val part: BoundaryTagPart) : Outcome
         data class Island(val text: String, val depth: Int) : Outcome
+        data class Opaque(val part: OpaquePart) : Outcome
         data class BearingOpen(val part: NestedStatementPart) : Outcome
         data class BearingBody(val text: String, val depth: Int) : Outcome
         data class BearingClose(val part: NestedStatementPart) : Outcome

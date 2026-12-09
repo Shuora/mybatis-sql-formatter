@@ -199,6 +199,7 @@ class WholeFileCombinationTest {
             "selectByCondition",
             "updateWithSet",
             "selectWithTrim",
+            "selectWithInclude",
             "insertWithSelectKeyBefore",
             "updateWithSelectKeyAfter",
         )

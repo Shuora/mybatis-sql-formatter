@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.sql
 
 import io.github.shuora.mybatissqlformatter.dynamic.BoundaryTagPart
+import io.github.shuora.mybatissqlformatter.dynamic.OpaquePart
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter
 import io.github.shuora.mybatissqlformatter.dynamic.NestedStatementPart
@@ -29,11 +30,13 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *     the Layer does not claim.
  *
  * Scope boundaries (explicitly deferred to later tickets, see `notes/17-dynamic-core.md`):
- *  * Deferred boundary tag families — `<choose>`/`<when>/<otherwise>`
- *    (#19), `<include>`/`<bind>` (#21) — and bodies carrying a CDATA section
- *    (#23) or an XML comment stay completely untouched, as does anything the splitter rejects as
- *    malformed. `<selectKey>` (SQL-bearing element, #24) is claimed: its interior is an independent
- *    nested statement with its own split, islands and failure-safe abort. Tag eligibility is
+ *  * `<include>` (issue #21) is kept as an opaque reference: the tag, its `<property>` children and
+ *    every attribute value stay verbatim and never become SQL islands; the referenced `<sql>` fragment
+ *    is neither resolved nor inlined, and no other mapper file is read. `<selectKey>` (SQL-bearing
+ *    element, #24) is claimed: its interior is an independent nested statement with its own split,
+ *    islands and failure-safe abort. Deferred families — `<choose>`/`<when>/<otherwise>` (#19),
+ *    `<bind>` (follow-up) — and bodies carrying a CDATA section (#23) or an XML comment stay
+ *    completely untouched, as does anything the splitter rejects as malformed. Tag eligibility is
  *    table-driven by [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable
@@ -128,7 +131,10 @@ class PureSqlStatementFormatter(
         val split = DynamicStatementSplitter.split(body)
         if (split is SplitResult.Rejected) return null
         val parts = (split as SplitResult.Parts).parts
-        if (parts.none { it is BoundaryTagPart || it is NestedStatementPart }) {
+        val hasClaimedMarkup = parts.any {
+            it is BoundaryTagPart || it is OpaquePart || it is NestedStatementPart
+        }
+        if (!hasClaimedMarkup) {
             return SqlIslandReformer.reform(engine, body, style, failureSink)
         }
         return dynamicFormatter.formatBodyOrNull(body, style, indentSize)

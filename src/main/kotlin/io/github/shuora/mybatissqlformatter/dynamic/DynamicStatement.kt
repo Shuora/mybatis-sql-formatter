@@ -71,18 +71,26 @@ data class NestedStatementPart(
 }
 
 /**
- * An opaque structure recognized while scanning but not claimed by the #17 pipeline: a CDATA
- * section (#23) or an XML comment. The splitter reports the body as rejected rather than carving
- * the opaque interior into an island.
+ * An opaque structure kept verbatim inside the statement body: a registered opaque reference
+ * element and its children ([OpaqueKind.OPAQUE_TAG], issue #21 `<include>` / `<property>`), or a
+ * CDATA section / XML comment ([OpaqueKind.CDATA] / [OpaqueKind.XML_COMMENT], rejected by the
+ * splitter before any part is carved). Opaque interior never becomes a SQL island and never reaches
+ * the SQL engine.
  */
 data class OpaquePart(
     override val source: String,
     val kind: OpaqueKind,
+
+    /** XML nesting level at which this slice sits; 0 at statement-body level. */
+    val depth: Int,
 ) : DynamicPart
 
 enum class OpaqueKind {
     CDATA,
     XML_COMMENT,
+
+    /** Registered opaque reference element (`<include>` and its `<property>` children, issue #21). */
+    OPAQUE_TAG,
 }
 
 /** Outcome of splitting one statement body. */
