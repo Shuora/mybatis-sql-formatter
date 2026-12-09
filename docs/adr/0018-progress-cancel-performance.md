@@ -39,7 +39,7 @@ Status: accepted
 3. XML Layer：detached `<root>` 重新排版之前一次；token-anchored backfill 之前一次。
 4. 引擎 seam 不做取消检查：取消沿 `FormatProgress` 传到纯层；平台 detached 文档内部不响应取消，因此取消粒度是 chunk / 层边界，不是单个 PSI 节点。
 
-合并 #17 后的 SQL body 分派规则是：
+合并 #17/#18 后的 SQL body 分派规则是：
 
 1. `DynamicStatementSplitter.split(body) is SplitResult.Rejected`：整条 body 保持原样，不进引擎、不进 batch。
 2. `SplitResult.Parts` 中没有 `BoundaryTagPart`：纯岛 body，先占位符掩码，再进入 8 岛一批的 `BatchedSqlIslandEngine` 路径；批处理集合只收集这类 body。
