@@ -19,10 +19,18 @@ data class GoldenCase(
     val expected: String,
 ) {
     companion object {
+        /**
+         * Marker file that marks a golden case as platform-chain-only: its `expected.xml` is
+         * produced by the real production SQL + XML platform chain (issue #17, ADR-0014), so the
+         * pure-JUnit [GoldenFormatTest] — which injects no SQL collaborator — must not load it.
+         * Such cases are exercised by the platform test in the `dynamic` package.
+         */
+        const val PLATFORM_ONLY_MARKER: String = "platform-only.flag"
+
         fun discover(root: Path): List<GoldenCase> {
             check(Files.isDirectory(root)) { "golden testData directory not found: $root" }
             val cases = Files.list(root).use { stream ->
-                stream.filter(Files::isDirectory)
+                stream.filter { Files.isDirectory(it) && !Files.exists(it.resolve(PLATFORM_ONLY_MARKER)) }
                     .map { load(it) }
                     .toList()
                     .sortedBy { it.name }

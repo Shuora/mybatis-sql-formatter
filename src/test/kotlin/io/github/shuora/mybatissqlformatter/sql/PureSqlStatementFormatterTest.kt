@@ -115,13 +115,11 @@ class PureSqlStatementFormatterTest {
     }
 
     @Test
-    fun `statement with dynamic tag, CDATA or XML comment is left untouched and not sent to the engine`() {
+    fun `deferred tag families, CDATA bodies and XML comments are left untouched and reach no engine call`() {
         val mapper = """
             <mapper namespace="com.example.UserMapper">
-                <select id="withIf">
-                    <if test="name != null">and name = #{name}</if>
-                    select id from users
-                </select>
+                <select id="withSet"><set>name = #{name}</set></select>
+                <select id="withChoose"><choose><when test="x != null">and a = #{a}</when></choose></select>
                 <insert id="withCdata"><![CDATA[delete from t where id < #{id}]]></insert>
                 <update id="withComment"><!-- audit comment -->update t set a = 1</update>
             </mapper>
@@ -133,7 +131,7 @@ class PureSqlStatementFormatterTest {
         val output = formatter.formatMapper(mapper, style)
 
         Assert.assertEquals(
-            "dynamic statements, CDATA bodies and XML comments are deferred to tickets #17-#25; baseline must not touch them",
+            "deferred families (#18/#19/#21/#24), CDATA bodies (#23) and XML comments stay untouched; no island reaches the engine",
             mapper,
             output,
         )

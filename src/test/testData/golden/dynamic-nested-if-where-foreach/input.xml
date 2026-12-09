@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.DynamicNestedMapper">
+<select id="searchUsers" resultType="com.example.User">
+SELECT   id,   user_name,   email   FROM   users
+<where><if test="name != null">AND   user_name   LIKE   #{name}</if><if test="status != null">AND   status   =   #{status}</if><foreach collection="idList" item="uid" index="pos" separator="," open="AND id IN (" close=")"><if test="uid != null">AND   uid   =   #{uid}</if></foreach></where>
+ORDER BY   id   DESC
+</select>
+</mapper>
