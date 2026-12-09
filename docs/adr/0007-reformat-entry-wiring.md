@@ -1,0 +1,88 @@
+# ReformatCode 入口接线：AnActionListener、过滤链、显式调用与“相同则不写”
+
+Issue: #10（parent #1，spec “ReformatCode 入口：仅显式调用”）
+Status: accepted
+日期：2026-12-09 ｜ worktree：`/home/shuora/.cache/msf-agent/wt/t10` ｜ 分支：`ticket/10-reformat-entry`
+
+## 背景与约束
+
+- ADR-0001（spike #4 追加 Decision）：生产入口选 `AnActionListener`，订阅 `AnActionListener.TOPIC`，在动作派发层观察 `ReformatCode`；`PostFormatProcessor` 仅留作未来辅助后处理，不进生产注册。
+- ADR-0004：`MapperXmlFormatter.format(text, XmlCodeStyle, SqlCodeStyle)` 是 IDE-free 纯函数；样式在平台边界层从当前 `CodeStyleSettings` 拷贝成不可变快照；入口不把 Project / PSI / `CodeStyleSettings` 传进纯函数。
+- ADR-0005（#9）：`MapperXmlDetector.isMapperXml(text, fileName)` 纯文本判定；文件类型 / 扩展名只是读取前快筛，内容判定权威。
+- Coexistence Contract：不注册 `lang.formatter`、不实现 `CustomFormattingModelBuilder`、不碰 `LanguageFormattingRestriction`。
+- 入口必须无副作用失败：任何异常记录日志、文档不动，不冒泡到 IDEA 的 ReformatCode 流程。
+
+## 决策
+
+### 1. 入口形态与注册点
+
+生产类 `io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener : AnActionListener`，在 `plugin.xml` 的 `<applicationListeners>` 注册：
+
+```xml
+<applicationListeners>
+    <listener topic="com.intellij.openapi.actionSystem.ex.AnActionListener"
+              class="io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener"/>
+</applicationListeners>
+```
+
+选 application 而非 project：
+
+- `AnActionListener.TOPIC` 是 Application 总线 topic；project listener 挂在 Project 总线，收不到 Application topic 的广播。
+- 监听者无状态：Project / 编辑器 / 文件全部从动作事件取；不需要按 Project 建实例或随 Project 释放。
+- 一个应用级实例避免每个 Project 重复订阅；事件自带上下文，入口不持有 Project 级服务。
+
+### 2. 过滤链（顺序与理由）
+
+`afterActionPerformed` 内按下列顺序短路，任一前置条件不满足即返回，不做后续工作：
+
+1. **动作身份 + 结果**：`ActionManager.getId(action) == IdeActions.ACTION_EDITOR_REFORMAT`，且 `result.isPerformed`。非 ReformatCode 动作直接返回；被忽略 / 未执行的动作不触发格式化。
+2. **编辑器上下文**：事件数据里 Project、`Editor`、`VirtualFile` 三者齐备才继续。MVP 只处理编辑器内触发的 ReformatCode；Project 视图批量、无编辑器上下文（工具窗口等）no-op。
+3. **XML 文件类型快筛**：`fileType === XmlFileType.INSTANCE` 或文件名以 `.xml` 结尾。这只是读文本前的快路径；识别仍以 `MapperXmlDetector` 的内容判定为准（ADR-0005）。
+4. **Mapper 内容判定**：取 `Document` 原文调用 `MapperXmlDetector.isMapperXml(text, file.name)`；false 直接返回，文档不动。
+5. **取快照 + 调用纯函数**：每次格式化都从当前 `CodeStyleSettings` 重新拷贝 `XmlCodeStyle` / `SqlCodeStyle`，不跨次缓存；调用 `formatter.format(original, xml, sql)`。
+6. **相同则不写**：`formatted == original` 时不写 Document——避免空编辑与无意义撤销点；也不产生命令。
+7. **整体替换**：文本不同时，在一个写命令内把整个 Document 替换为 `formatted`。撤销单位留给 #12 精修；本票保证一次 Reformat 只产生一个写命令，不写多个碎片区域。
+
+顺序理由：先廉价且无副作用的身份 / 上下文判断，再读文本与样式；识别否定发生在任何写操作之前；样式快照只对已识别的 Mapper 读取。
+
+### 3. “仅显式调用”靠什么保证
+
+- **动作身份即显式**：入口只响应 `ReformatCode` 动作 id。用户通过菜单 / 快捷键触发的 ReformatCode 走该动作；保存时格式化、提交前格式化、Project 视图批量格式化由格式化管线直接调用（`CodeStyleManager` / formatter 内部路径），不派发 `AnAction`，动作监听层观察不到——因此这些路径天然到不了本入口。
+- **不使用 `FormatterUtil.isFormatterCalledExplicitly()`**：spike #4 在动作层实测读到 `false`；该标记属于格式化管线内部，动作派发层看不到，不能用它判断显式性。
+- 边界与未验证：本入口区分不了“由另一个复合动作内部委托触发的 ReformatCode”；MBC 动作 `MybatisReformatCurrentStatement` 抢占快捷键后监听到的动作 id / 类，仍属 spike #4 §7 待人工清单（本机无 MBC、无 GUI，未验证）。
+
+### 4. 写命令延迟到下一个 EDT 周期
+
+headless IC 2026.2.6 实测：在 `fireAfterActionPerformed` 期间同步跑写命令会触发事件队列 flush 并派发 AWT 事件，平台禁止该行为（`AWT events are prohibited inside fireAfterActionPerformed`），异常被入口兜底吞掉后文档不变。因此：
+
+- 纯格式化（读文本、取快照、调纯函数）在监听回调内同步完成；
+- Document 写入通过 `Application.invokeLater` 延迟到当前动作派发结束后的下一个 EDT 周期，再在 `WriteCommandAction` 内整体替换；
+- 延迟写同样包 try/catch：失败只记日志、文档不动。
+
+### 5. 样式快照的边界映射
+
+- XML：`CodeStyleSettingsManager.getInstance(project).currentSettings.getIndentSize(XmlFileType.INSTANCE)` 填入 `XmlCodeStyle.indentSize`；取不到或非法值回落快照默认。
+- SQL：本机无 Database 插件，方言解析不链接 `com.intellij.database`；`SqlCodeStyle()` 保持默认 `Generic`，SQL Layer 透传（ADR-0004 §4）。
+- 快照字段随后续格式化 ticket 需要扩充；每字段带默认值（ADR-0004 §5）。本票只映射现有字段。
+
+### 6. 失败兜底
+
+过滤链或延迟写中的任何 `Throwable` 被捕获、记 `warn` 日志并吞掉；Document 保持原样，IDEA 自身的 ReformatCode 流程不被本插件破坏。识别否定（非 Mapper）属于零副作用路径，不记错误日志、不产生提示计数（提示去重归 #16）。
+
+## 拒绝的替代
+
+- **`PostFormatProcessor` 作为主入口**：ADR-0001 已拒绝；restriction 拒绝格式化时整条被绕开。
+- **注册 `lang.formatter` / `CustomFormattingModelBuilder` / `LanguageFormattingRestriction`**：违反 Coexistence Contract。
+- **在动作层读 `isFormatterCalledExplicitly()`**：实测 false，语义属于管线内部。
+- **缓存样式快照**：ADR-0002 要求改设置后下一次格式化立即生效；快照每次重建。
+- **同步写命令**：被平台在 `fireAfterActionPerformed` 内禁止（见 §4）。
+- **按文件名 / 扩展名单独判定 Mapper**：ADR-0005 已拒绝；文件类型只是快筛。
+
+## 后果与未验证
+
+- 选区 / Minimal Complete Element 的 TextRange 尚未解析：当前入口把整个 Document 文本交给纯函数；选区扩展与元素级范围归 #13。Issue #10 AC 中“有选区传正确 TextRange、无选区传整文件”在本票以整文件范围落地，选区路径待 #13。
+- 撤销粒度、取消、大文件性能、失败提示去重：归 #12 / #16。
+- 延迟写与平台 ReformatCode 自身格式化的先后组合：本票格式化器仍是透传，组合顺序留给两层排版 ticket；入口先观察动作、延迟写在平台动作之后。
+- MBC 3.7.3 + IDEA 2026.2 真机验证未做（spike §7 清单）；动作被禁用 / 被 MBC 动作吞掉的失败模式未在本机复现。
+- `CodeStyleSettingsManager.currentSettings` 在当前平台标 deprecated；功能可用，若后续平台移除再换 provider 路径。
+- 生产 `plugin.xml` listener 由容器实例化：headless 测试以相同 TOPIC 手动订阅并注入 fake；真实 IDE 启动后的 listener 装载未在 headless 复核。
