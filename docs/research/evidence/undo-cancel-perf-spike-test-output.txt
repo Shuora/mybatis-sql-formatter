@@ -1,0 +1,53 @@
+Spike #8 evidence: undo granularity, cancel semantics, performance boundary
+
+Repository: Shuora/mybatis-sql-formatter, worktree wt/t8, branch ticket/8-spike-undo-cancel-perf
+Command: /home/shuora/.cache/msf-agent/bin/gw test --tests "*UndoGranularitySpikeTest" --tests "*CancelSemanticsSpikeTest" --tests "*PerformanceIdempotencySpikeTest"
+Platform: headless local IntelliJ Community 2026.2.6 (/home/shuora/.local/ide-ic), JDK 25,
+IntelliJ Platform Gradle Plugin 2.20.1, Kotlin 2.4.21, test-framework 262.13037.15.
+MBC 3.7.3 and the Ultimate Database Tools and SQL plugin are NOT installed; SQL-layer cost
+and MBC restriction behavior are inference/manual-check items (see research note section 9).
+
+--- test suite attributes ---
+  <testsuite name="io.github.shuora.mybatissqlformatter.spike.CancelSemanticsSpikeTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-09T08:54:40.063Z" hostname="LAPTOP-ZHUANG" time="4.436">
+  <testsuite name="io.github.shuora.mybatissqlformatter.spike.PerformanceIdempotencySpikeTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-09T08:54:44.502Z" hostname="LAPTOP-ZHUANG" time="1.082">
+  <testsuite name="io.github.shuora.mybatissqlformatter.spike.UndoGranularitySpikeTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-09T08:54:45.592Z" hostname="LAPTOP-ZHUANG" time="0.444">
+
+--- test cases ---
+  XML: TEST-io.github.shuora.mybatissqlformatter.spike.CancelSemanticsSpikeTest.xml
+    - testInterleavedWrite_afterCancel_leavesPartialDocument
+    - testNoCheckpoint_cancelIsCooperative_taskCompletesAnyway
+    - testCancelBeforeStart_documentUntouchedAndUndoStackEmpty
+    - testCancelMidPlan_documentUntouchedAndUndoStackEmpty
+  XML: TEST-io.github.shuora.mybatissqlformatter.spike.PerformanceIdempotencySpikeTest.xml
+    - testTwoThousandLines_reformatTimeAndIdempotency
+    - testTenLines_reformatTimeAndIdempotency
+    - testTwoHundredLines_reformatTimeAndIdempotency
+  XML: TEST-io.github.shuora.mybatissqlformatter.spike.UndoGranularitySpikeTest.xml
+    - testRawWriteActionOutsideCommand_observationOnly
+    - testCommandProcessorDirect_oneUndoStep_restoresOriginal
+    - testOneCommandPerReplaceString_yieldsOneUndoStepPerCommand
+    - testPlatformReformatCode_oneUndoStep_restoresOriginal
+    - testSingleWriteCommandAction_oneUndoStep_restoresOriginal
+
+--- probe observations (test system-out, SPIKE-* lines) ---
+  SPIKE-CANCEL scenario=interleavedWrite pce=true partialWrite=true docUnchanged=false undoStack=1 redoStack=0
+  SPIKE-CANCEL scenario=noCheckpoint indicatorCanceled=true completed=true planSize=32 docUnchanged=true
+  SPIKE-CANCEL scenario=cancelBeforeStart pce=true planBuilt=false docUnchanged=true undoStackBefore=1 undoStackAfter=1 redoStackAfter=0
+  SPIKE-CANCEL scenario=cancelMidPlan pce=true reached=2 docUnchanged=true undoStackBefore=1 undoStackAfter=1 redoStackAfter=0
+  SPIKE-PERF label=2000 statements=285 lines=1999 actionMs=81/65/52 actionMin=52 actionMedian=65 planMs=0/0/0 thread=AWT-EventQueue-0 edt=true idempotent=true lengths=59788/59788 firstMismatch=-1
+  SPIKE-PERF label=10 statements=1 lines=11 actionMs=11/12/11 actionMin=11 actionMedian=11 planMs=0/0/0 thread=AWT-EventQueue-0 edt=true idempotent=true lengths=296/296 firstMismatch=-1
+  SPIKE-PERF label=200 statements=28 lines=200 actionMs=14/14/13 actionMin=13 actionMedian=14 planMs=0/0/0 thread=AWT-EventQueue-0 edt=true idempotent=true lengths=5849/5849 firstMismatch=-1
+  SPIKE-UNDO mode=rawWriteOutsideCommand writeThrew=com.intellij.util.IncorrectOperationException: Must not change document outside command or undo-transparent action. See com.intellij.openapi.command.WriteCommandAction or com.intellij.openapi.command.CommandProcessor edited=false undoStack=1 redoStack=0
+  SPIKE-UNDO mode=rawWriteOutsideCommand afterOneUndo threw=null restored=true undoStack=0 redoStack=0
+  SPIKE-UNDO mode=rawWriteOutsideCommand observation restored=true
+  SPIKE-UNDO mode=commandProcessorDirect edited=true undoStack=1 redoStack=0
+  SPIKE-UNDO mode=commandProcessorDirect afterOneUndo threw=java.lang.RuntimeException: The following files affected by this action have been already changed:
+  SPIKE-UNDO mode=perCommand edited=true undoStack=2 redoStack=0
+  SPIKE-UNDO mode=perCommand afterOneUndo threw=java.lang.RuntimeException: The following files affected by this action have been already changed:
+  SPIKE-UNDO mode=platformReformatCode changed=false undoStack=1 redoStack=0
+  SPIKE-UNDO mode=platformReformatCode afterOneUndo textRestored=true
+  SPIKE-UNDO mode=singleWriteCommandAction edited=true undoStack=1 redoStack=0
+  SPIKE-UNDO mode=singleWriteCommandAction afterOneUndo threw=java.lang.RuntimeException: The following files affected by this action have been already changed:
+
+--- full raw console ---
+  See undo-cancel-perf-spike-raw-console.txt (full gw test stdout/stderr from the green run).

@@ -12,9 +12,23 @@ import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
  *  * inputs and outputs are plain strings; style inputs are immutable snapshots;
  *  * implementations must be idempotent on already-formatted text (verified by the idempotence ticket).
  *
- * Issue #3 lands the seam as an empty implementation that returns the input unchanged. The golden
- * harness proves comparison and diffing work before any formatting exists.
+ * Non-Mapper guarantee (issue #9): when [MapperXmlDetector] does not recognize the input as a
+ * MyBatis Mapper XML, [format] returns the input text unchanged — same characters, whitespace and
+ * line endings, no exception, no normalization. The plugin stays a zero-side-effect pass-through
+ * for ordinary XML, configuration XML and non-XML files (spec #1 stories 24-25).
+ *
+ * Issue #3 landed the seam as an empty implementation that returns the input unchanged. The
+ * detector gate above is the only behavior issue #9 adds; real XML / SQL formatting arrives with
+ * the later formatting tickets.
+ *
+ * The class and [format] are `open` only as a test seam (ADR-0004 §1, ADR-0007): the headless
+ * integration tests inject a recording fake subclass to observe that the ReformatCode entry
+ * reached the formatter. Production depends on this concrete class; no other subclassing point is
+ * intended.
  */
-class MapperXmlFormatter {
-    fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String = text
+open class MapperXmlFormatter {
+    open fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String {
+        if (!MapperXmlDetector.isMapperXml(text)) return text
+        return text
+    }
 }

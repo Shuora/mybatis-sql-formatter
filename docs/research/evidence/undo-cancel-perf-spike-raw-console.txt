@@ -1,0 +1,50 @@
+gw: t8 :: ./gradlew test --tests *UndoGranularitySpikeTest --tests *CancelSemanticsSpikeTest --tests *PerformanceIdempotencySpikeTest
+Reusing configuration cache.
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :initializeIntellijPlatformPlugin
+> Task :patchPluginXml UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :processTestResources UP-TO-DATE
+> Task :generateManifest UP-TO-DATE
+> Task :compileKotlin UP-TO-DATE
+> Task :compileJava NO-SOURCE
+> Task :classes UP-TO-DATE
+> Task :instrumentCode UP-TO-DATE
+> Task :jar UP-TO-DATE
+> Task :instrumentedJar UP-TO-DATE
+> Task :composedJar UP-TO-DATE
+> Task :prepareTestSandbox UP-TO-DATE
+> Task :prepareTest
+> Task :compileTestKotlin
+> Task :compileTestJava NO-SOURCE
+> Task :testClasses UP-TO-DATE
+> Task :instrumentTestCode
+Dec 09, 2026 4:54:46 PM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Index dispose started
+Dec 09, 2026 4:54:46 PM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: StubIndexExtension-s were unloaded
+Dec 09, 2026 4:54:46 PM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Start shutting down /home/shuora/.cache/msf-agent/wt/t8/.intellijPlatform/sandbox/mybatis-sql-formatter/IC-2026.2.6/system-test/index/rep.names
+Dec 09, 2026 4:54:46 PM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Finished shutting down /home/shuora/.cache/msf-agent/wt/t8/.intellijPlatform/sandbox/mybatis-sql-formatter/IC-2026.2.6/system-test/index/rep.names
+Dec 09, 2026 4:54:46 PM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Index dispose completed in 31ms.
+Dec 09, 2026 4:54:46 PM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS disconnect started
+Dec 09, 2026 4:54:46 PM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS closing
+Dec 09, 2026 4:54:46 PM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS disconnect completed in 1 ms.
+> Task :test
+
+[Incubating] Problems report is available at: file:///home/shuora/.cache/msf-agent/wt/t8/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.2/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 8s
+14 actionable tasks: 4 executed, 10 up-to-date
+Configuration cache entry reused.
