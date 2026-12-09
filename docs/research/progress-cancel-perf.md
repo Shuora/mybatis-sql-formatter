@@ -42,13 +42,13 @@ gw test -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 \
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 10 | 16 | 1 / 1 | #30 开工前基线 | 14 | 16 | 16 | 0 | 是 |
 | 10 | 16 | 1 / 1 | #30 后、合并 #17 前 | 11 | 16 | 16 | 1 | 是 |
-| 10 | 16 | 1 / 1 | 合并 #17/#27 后（当前） | 10 | 16 | 16 | 1 | 是 |
+| 10 | 16 | 1 / 1 | 合并 integration（#17/#18/#27）后（当前） | 10 | 16 | 16 | 1 | 是 |
 | 200 | 145 | 30 / 24 | #30 开工前基线 | 29 | 33 | 33 | 0 | 是 |
 | 200 | 145 | 30 / 24 | #30 后、合并 #17 前 | 25 | 33 | 33 | 0 | 是 |
-| 200 | 145 | 30 / 24 | 合并 #17/#27 后（当前） | 26 | 33 | 33 | 0 | 是 |
+| 200 | 145 | 30 / 24 | 合并 integration（#17/#18/#27）后（当前） | 26 | 33 | 33 | 0 | 是 |
 | 2000 | 1986 | 430 / 356 | #30 开工前基线 | 113 | 124 | 124 | 0 | 是 |
 | 2000 | 1986 | 430 / 356 | #30 后、合并 #17 前 | 108 | 122 | 122 | 0 | 是 |
-| 2000 | 1986 | 430 / 356 | 合并 #17/#27 后（当前） | 116 | 194 | 194 | 0 | 是 |
+| 2000 | 1986 | 430 / 356 | 合并 integration（#17/#18/#27）后（当前） | 116 | 194 | 194 | 0 | 是 |
 
 Community 路径不创建 detached SQL PSI；当前数字与基线在毫秒噪声内，检查点、chunk 分配和进度 no-op 没有造成可测量退化。2000 行当前 P95 / 最坏 194 ms 来自一次平台调度抖动，重复值为 119 / 107 / 111 / 194 / 179 / 116 / 111 ms；中位 116 ms。
 
@@ -58,22 +58,22 @@ Community 路径不创建 detached SQL PSI；当前数字与基线在毫秒噪�
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 10 | 16 | 1 / 1 | #30 开工前基线 | 43 | 47 | 47 | 0 | 是 |
 | 10 | 16 | 1 / 1 | #30 后、合并 #17 前 | 90 | 113 | 113 | 7 | 是 |
-| 10 | 16 | 1 / 1 | 合并 #17/#27 后（当前） | 42 | 54 | 54 | 0 | 是 |
+| 10 | 16 | 1 / 1 | 合并 integration（#17/#18/#27）后（当前） | 24 | 42 | 42 | 0 | 是 |
 | 200 | 145 | 30 / 24 | #30 开工前基线 | 315 | 339 | 339 | 0 | 是 |
 | 200 | 145 | 30 / 24 | #30 后、合并 #17 前 | 311 | 468 | 468 | 0 | 是 |
-| 200 | 145 | 30 / 24 | 合并 #17/#27 后（当前） | 263 | 472 | 472 | 0 | 是 |
+| 200 | 145 | 30 / 24 | 合并 integration（#17/#18/#27）后（当前） | 239 | 279 | 279 | 0 | 是 |
 | 2000 | 1986 | 430 / 356 | #30 开工前基线 | 2330 | 2763 | 2763 | 0 | 是 |
 | 2000 | 1986 | 430 / 356 | #30 后、合并 #17 前 | 3480 | 4694 | 4694 | 0 | 是 |
-| 2000 | 1986 | 430 / 356 | 合并 #17/#27 后（当前） | 2718 | 3027 | 3027 | 0 | 是 |
+| 2000 | 1986 | 430 / 356 | 合并 integration（#17/#18/#27）后（当前） | 3155 | 4177 | 4177 | 0 | 是 |
 
-当前 Ultimate 2000 行重复值为 3027 / 2948 / 2682 / 2718 / 2640 / 2593 / 3023 ms，最小 2593 ms；20 个慢岛取消到退出延迟为 1 ms，文档不变。
+当前 Ultimate 2000 行重复值为 4177 / 3610 / 4049 / 3012 / 3155 / 3046 / 2923 ms，最小 2923 ms；20 个慢岛取消到退出延迟为 0 ms，文档不变。
 
 口径说明：
 
-- “#30 开工前基线”是本票开工前、基于旧 integration 测得的数字；“#30 后、合并 #17 前”是 #30 第一次实现后的代码；“合并 #17/#27 后（当前）”是第二次合并 `integration/mybatis-sql-formatter` 后的代码。当前代码包含 #17 动态岛格式化、#20 占位符守卫、#29 失败通知 sink 和 #27 选区替换，不能把 Ultimate 差值单独归因于 #30 的检查点或 chunk 命令。
+- “#30 开工前基线”是本票开工前、基于旧 integration 测得的数字；“#30 后、合并 #17 前”是 #30 第一次实现后的代码；“合并 integration（#17/#18/#27）后（当前）”是第二次合并 `integration/mybatis-sql-formatter` 后的代码。当前代码包含 #17/#18 动态岛与容器标签格式化、#20 占位符守卫、#29 失败通知 sink 和 #27 选区替换，不能把 Ultimate 差值单独归因于 #30 的检查点或 chunk 命令。
 - 当前基准把预热从 1 次改为 3 次，以排除大 fixture 上 JIT / detached PSI / 方言反射的冷启动 skew；这也使当前数字与早期 1 次预热记录不能直接作 A/B。
-- #17 路径现在会格式化 `<if>` / `<foreach>` 内的 SQL 岛；旧基线把这些动态 body 当作 deferred 内容保留原样。当前 Ultimate 2000 行最坏 3027 ms，低于 5000 ms 硬上限，但高于 1000 ms 软目标。
-- 200 行当前 P95 / 最坏 472 ms 是重复值中的尾部调度抖动；中位 263 ms，最小 244 ms。
+- #17/#18 路径现在会格式化 `<if>` / `<foreach>` / `<set>` / `<trim>` 内的 SQL 岛；旧基线把这些动态 body 当作 deferred 内容保留原样。当前 Ultimate 2000 行最坏 4177 ms，低于 5000 ms 硬上限，但高于 1000 ms 软目标。
+- 200 行当前 P95 / 最坏 279 ms；中位 239 ms，最小 208 ms。
 
 ## 3. 取消不变量证据
 
@@ -83,7 +83,7 @@ Community 路径不创建 detached SQL PSI；当前数字与基线在毫秒噪�
 | SQL chunk detached 排版期间取消：chunk 返回后下一检查点退出 | `testCancelDuringSqlBatch_documentAndUndoUntouched` | 文档逐字节不变；撤销栈不增长；没有调度真实文档写命令 |
 | XML Layer detached 排版期间取消：一次性 detached 文档丢弃 | `testCancelInsideXmlLayer_documentAndUndoUntouched` | 文档逐字节不变；撤销栈不增长 |
 | 阶段名与岛比例到达任务指示器 | `testProgressPhaseAndFractionReachIndicator` | `indicator.text`、`fraction=1.0`、`text2="2 / 2"` 与 `FormatProgress` 报告一致 |
-| 慢岛路径取消延迟有界 | `testCancelLatency_recordedAndBounded_documentUntouched` | 20 岛记录 `docUnchanged=true`：Community `latencyMs=2`，Ultimate `latencyMs=1`；延迟上限 1000 ms |
+| 慢岛路径取消延迟有界 | `testCancelLatency_recordedAndBounded_documentUntouched` | 20 岛记录 `docUnchanged=true`：Community `latencyMs=2`，Ultimate `latencyMs=0`；延迟上限 1000 ms |
 
 这些用例只断言外部行为：文档文本、撤销 / 重做栈深和指示器状态；不断言内部 PSI 或临时文档对象数量。
 
@@ -122,8 +122,8 @@ Community 路径不创建 detached SQL PSI；当前数字与基线在毫秒噪�
 
 ## 5. 风险与未验证项
 
-- 1 秒软目标在本机 Ultimate 未达到；5 秒硬上限达到，但当前最坏 3027 ms 仍受 WSL2 调度、JIT 和平台 SQL formatter 负载影响；真实 GUI 机器、更大 fixture 或平台负载下可能越界。
-- 当前 Ultimate 数字包含 #17 动态岛、#20 占位符守卫、#29 sink 和 #27 选区路径；本票未把这些并行票的开销单独 A/B 出来。
+- 1 秒软目标在本机 Ultimate 未达到；5 秒硬上限达到，但当前最坏 4177 ms 距上限 823 ms，仍受 WSL2 调度、JIT 和平台 SQL formatter 负载影响；真实 GUI 机器、更大 fixture 或平台负载下可能越界。
+- 当前 Ultimate 数字包含 #17/#18 动态岛、#20 占位符守卫、#29 sink 和 #27 选区路径；本票未把这些并行票的开销单独 A/B 出来。
 - 未在装有 MyBatisCodeHelperPro 3.7.3 的真实 IDEA 2026.2 上验证取消按钮、撤销 / 重做归属和动作派发顺序。
 - 未验证 CRLF 行尾、翻转 SQL 方言 / 代码样式、超大文件 PSI/VFS 内存行为，以及长稳 JIT 后的平台 SQL formatter 稳态耗时。
 - 基准 fixture 是接近已排版的混合 Mapper；重度重排、超长单行 SQL、复杂嵌套动态标签不在本基准规模内。
@@ -135,7 +135,7 @@ Community 路径不创建 detached SQL PSI；当前数字与基线在毫秒噪�
 - `docs/research/evidence/progress-cancel-perf-iu-before.txt`：Ultimate #30 开工前记录。
 - `docs/research/evidence/progress-cancel-perf-iu-after.txt`：Ultimate #30 后、合并 #17 前记录。
 - `docs/research/evidence/progress-cancel-perf-iu-shared-document-rejected.txt`：共享 detached 文档方案的 Ultimate 回归记录。
-- `docs/research/evidence/progress-cancel-perf-ic-post17.txt`：合并 #17/#27 后的 Community 当前记录。
-- `docs/research/evidence/progress-cancel-perf-iu-post17.txt`：合并 #17/#27 后的 Ultimate 当前记录与 20 慢岛取消延迟。
+- `docs/research/evidence/progress-cancel-perf-ic-post17.txt`：合并 integration（#17/#18/#27）后的 Community 当前记录。
+- `docs/research/evidence/progress-cancel-perf-iu-post17.txt`：合并 integration（#17/#18/#27）后的 Ultimate 当前记录与 20 慢岛取消延迟。
 
 相关设计决策见 `docs/adr/0018-progress-cancel-performance.md`；既有取消与撤销形状见 `docs/research/spike-undo-cancel-perf.md` 和 ADR-0008。

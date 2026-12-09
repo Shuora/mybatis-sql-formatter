@@ -82,7 +82,7 @@ SQL / XML 层的重排都在临时内存 PSI 上完成；计划阶段不触碰�
 ## 后果与未验证
 
 - 改动范围：新增 `progress/` seam 与入口适配器；SQL Layer 增加 chunk 检查点、占位符掩码后的批量输入和一次性支持/方言解析；XML Layer 增加阶段与两个检查点；`MapperXmlFormatter` 与入口把进度贯穿到纯层。#17 的动态 splitter / formatter / `indentSize` 路由保持在纯岛 batch 之外。
-- 实测结论只限本机 headless 环境：IntelliJ Community 2026.2.6 无 SQL 支持；Ultimate 2026.2.6（Database Tools and SQL 插件）跑 SQL Layer 基准与保真测试。合并 #17/#27 后的当前代码：IC 2000 行中位 116 ms、P95 / 最坏 194 ms；IU 2000 行中位 2718 ms、P95 / 最坏 3027 ms，达到 5 秒硬上限但未达到 1 秒软目标；20 慢岛取消到退出 Community 2 ms、Ultimate 1 ms，文档不变。
-- 当前后测代码包含 #17 动态岛格式化、#20 占位符守卫、#29 失败通知 sink 和 #27 选区替换；前测基线尚未包含这些路径，因此 Ultimate 前后差值不能单独归因于本票检查点或 chunk 命令。
+- 实测结论只限本机 headless 环境：IntelliJ Community 2026.2.6 无 SQL 支持；Ultimate 2026.2.6（Database Tools and SQL 插件）跑 SQL Layer 基准与保真测试。合并 integration（#17/#18/#27）后的当前代码：IC 2000 行中位 116 ms、P95 / 最坏 194 ms；IU 2000 行中位 3155 ms、P95 / 最坏 4177 ms，达到 5 秒硬上限但未达到 1 秒软目标；20 慢岛取消到退出 Community 2 ms、Ultimate 0 ms，文档不变。
+- 当前后测代码包含 #17/#18 动态岛与容器标签格式化、#20 占位符守卫、#29 失败通知 sink 和 #27 选区替换；前测基线尚未包含这些路径，因此 Ultimate 前后差值不能单独归因于本票检查点或 chunk 命令。
 - 未验证：真实 GUI IDEA Ultimate + MyBatisCodeHelperPro 3.7.3 下的取消按钮交互、撤销/重做归属；CRLF、极端方言 / SQL 样式组合；超大文件 PSI/VFS 内存行为；长稳 JIT 后平台 SQL formatter 的真实稳态耗时。
 - 若后续要把 IU 2000 行压进 1 秒，主要成本仍是逐岛 detached `.sql` PSI 创建与平台 SQL reformat；需要先测量这两部分在真实 Ultimate 的占比，再评估解析复用或平台 formatter 缓存，不能以牺牲占位符锚定和幂等为代价。

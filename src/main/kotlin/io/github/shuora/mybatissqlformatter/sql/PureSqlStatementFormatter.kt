@@ -28,10 +28,11 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *     the Layer does not claim.
  *
  * Batch eligibility is deliberate: a body routed to the dynamic formatter is carved into several
- * islands by the splitter, so it does not enter the fixed-size island batch. Rejected bodies,
- * deferred tag families (`<set>`/`<trim>` (#18), `<choose>`/`<when>/<otherwise>` (#19),
- * `<include>`/`<bind>` (#21), `<selectKey>` (#24)), CDATA sections (#23), XML comments and any
- * malformed markup stay completely untouched. Tag eligibility is table-driven by
+ * islands by the splitter, so it does not enter the fixed-size pure-island batch. Supported
+ * `<set>` / `<trim>` bodies (#18) follow that same dynamic route. Rejected bodies, deferred tag
+ * families (`<choose>`/`<when>/<otherwise>` (#19), `<include>`/`<bind>` (#21), `<selectKey>`
+ * (#24)), CDATA sections (#23), XML comments and any malformed markup stay completely untouched.
+ * Tag eligibility is table-driven by
  * [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable

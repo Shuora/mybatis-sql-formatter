@@ -59,7 +59,7 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
                 assertEquals("second format pass must be byte-for-byte stable ('$case')", output, second)
 
                 assertBoundaryTagsOnOwnLines(case, output)
-                assertForeachOpenTagVerbatim(case, output)
+                assertDynamicOpenTagVerbatim(case, output)
                 writeReport(case, input, output)
             } else {
                 val xmlOnly = runInWriteCommand {
@@ -83,13 +83,13 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
         WriteCommandAction.runWriteCommandAction(project, Computable(block))
 
     private fun statementBody(mapper: String): String {
-        val match = Regex("""<select\b[^>]*>([\s\S]*)</select>""").find(mapper)
+        val match = Regex("""<(select|insert|update|delete)\b[^>]*>([\s\S]*)</\1>""").find(mapper)
         requireNotNull(match) { "statement element not found in mapper" }
-        return match.groupValues[1]
+        return match.groupValues[2]
     }
 
     private fun assertBoundaryTagsOnOwnLines(case: String, mapper: String) {
-        val tagLine = Regex("""</?(if|where|foreach)\b""")
+        val tagLine = Regex("""</?(if|where|foreach|set|trim)\b""")
         for (line in statementBody(mapper).lines()) {
             val matches = tagLine.findAll(line).count()
             if (matches > 0) {
@@ -101,10 +101,10 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
         }
     }
 
-    private fun assertForeachOpenTagVerbatim(case: String, mapper: String) {
-        val openTag = FOREACH_OPEN_TAGS[case] ?: return
+    private fun assertDynamicOpenTagVerbatim(case: String, mapper: String) {
+        val openTag = DYNAMIC_OPEN_TAGS[case] ?: return
         assertTrue(
-            "[$case] foreach open tag and every attribute value must survive byte-for-byte",
+            "[$case] boundary open tag and every attribute value must survive byte-for-byte",
             mapper.contains(openTag),
         )
     }
@@ -132,15 +132,23 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-where-leading-or",
             "dynamic-foreach-separator-comma",
             "dynamic-foreach-open-close",
+            "dynamic-set-trailing-comma",
+            "dynamic-set-empty",
+            "dynamic-trim-basic",
+            "dynamic-trim-prefix-overrides",
         )
 
-        val FOREACH_OPEN_TAGS = mapOf(
+        val DYNAMIC_OPEN_TAGS = mapOf(
             "dynamic-nested-if-where-foreach" to
                 """<foreach collection="idList" item="uid" index="pos" separator="," open="AND id IN (" close=")">""",
             "dynamic-foreach-separator-comma" to
                 """<foreach collection="ids" item="id" separator=",">""",
             "dynamic-foreach-open-close" to
                 """<foreach collection="names" item="name" open="(" close=")" separator=",">""",
+            "dynamic-trim-basic" to
+                """<trim prefix="WHERE" suffixOverrides=",">""",
+            "dynamic-trim-prefix-overrides" to
+                """<trim prefix="WHERE" prefixOverrides="AND |OR " suffixOverrides="AND |OR ">""",
         )
     }
 }

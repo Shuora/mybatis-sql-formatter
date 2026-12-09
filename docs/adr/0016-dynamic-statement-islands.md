@@ -102,6 +102,16 @@ private fun formatStatementBody(body, style, indentSize): String {
 2. **切分语义**：`dynamic/DynamicStatementSplitter.kt` 的 `split` / `readOpenTag` / `readCloseTag` —— 仅当新家族拥有当前 open/close/self-close 模型 captures 不了的子结构（如 `<include>` 无子节点、`<selectKey>` 内嵌独立 statement、`<trim>` 的 prefix/suffix 计算）时，才新增 part 种类与扫描规则；纯容器类标签不需要改这里。
 3. **汇编 / 岛归属**：`dynamic/DynamicStatementFormatter.kt` 的 `formatBody` 与 `sql/PureSqlStatementFormatter.formatStatementBody` —— 仅当家族改变 island 的提取、缩进或回填归属（如嵌套 statement 作为独立 SQL island）时加规则；然后把该标签 fixture 从 `WholeFileCombinationTest` / `WholeFileCombinationPlatformTest` 的 deferred ids 移出，补纯 JUnit 用例与 golden 用例。
 
+### 6. #18 落地 `<set>` / `<trim>`：容器复用，逗号与属性字节锚定
+
+#18 只做 §5 扩展点的最小落地，不引入新 `DynamicPart` 或岛归属规则：
+
+- **注册表翻态**：`set` / `trim` 在 `DynamicTagRegistry` 从 `DEFERRED` 翻为 `SUPPORTED`，家族仍为 `CONTAINER`。两者与 `<where>` 同构（open / close / self-close 容器，内部条件片段各自成岛），因此 `DynamicStatementSplitter` 与 `DynamicStatementFormatter` 零改动。
+- **逗号规则镜像 `<where>` 的 AND/OR 锚定**：逗号是 `TokenAnchoredBackfill` 锚定的 PUNCT token，与 conjunction 同口径。格式化器**不实现** MyBatis 运行时的 `<set>` 去尾逗号 / `suffixOverrides` 裁剪：不删除尾逗号、不把逗号搬到别处、也不新增源里没有的逗号；前导逗号同样留在原赋值之前。任一逗号被引擎改写或丢失会造成锚定失配，按失败安全契约整条 statement 原文落地，不写半个岛。
+- **`<trim>` 属性字节逐字保留**：`prefix` / `suffix` / `prefixOverrides` / `suffixOverrides` 的属性值（含值内尾空格与 `|` 管道符，如 `prefixOverrides="AND |OR "`）随标签源码由汇编器逐字复制，不进 SQL 引擎、不进回填；格式化器不计算 `<trim>` 运行时应拼上的 prefix / suffix。
+- **空 `<set/>` / `<set></set>` 不删除**：空容器没有非空 SQL island，open / close / self-close 标签作为 `BoundaryTagPart` 原样保留在自己的行上。
+- 组合 fixture 的 `updateWithSet` / `selectWithTrim` 归入 `DYNAMIC_IDS`；golden 四例：`dynamic-set-trailing-comma`、`dynamic-set-empty`、`dynamic-trim-basic`、`dynamic-trim-prefix-overrides`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
+
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
 - IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
