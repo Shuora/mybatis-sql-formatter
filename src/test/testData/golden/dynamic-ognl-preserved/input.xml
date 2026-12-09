@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.OgnlMapper">
+<sql id="preservedColumns">
+SELECT id, user_name, status FROM users
+</sql>
+<select id="selectWithOgnl" resultType="com.example.User">
+SELECT id, user_name FROM users
+<where>
+<if test="age != null and age &gt; 18">AND age = #{age}</if>
+<if test='role != "admin"'>AND role = #{role}</if>
+<if test="items != null and items.size() &gt; 0 and items.length() &gt; 2">AND item = #{items}</if>
+<if test="@com.example.OgnlGuard@isValid(user)">AND guard = 1</if>
+<if test="type == 1 ? 'active' : 'inactive'">AND type = #{type}</if>
+<if test="status in list and role like 'admin' and order != null and group != null">AND status = #{status}</if>
+<if test="a &amp;&amp; b and c &lt; d and e &gt; f">AND flag = #{flag}</if>
+<trim prefixOverrides="AND |OR " suffixOverrides=",">
+<foreach collection="${prefix}List" item="${prefix}Item" index="idx" separator="," open="(" close=")">AND id IN (#{id})</foreach>
+</trim>
+<include refid="${prefix}preservedColumns">
+<property name="prefix" value="${prefix}"/>
+</include>
+</where>
+</select>
+</mapper>
