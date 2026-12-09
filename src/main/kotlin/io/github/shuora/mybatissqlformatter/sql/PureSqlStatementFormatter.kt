@@ -3,6 +3,9 @@ package io.github.shuora.mybatissqlformatter.sql
 import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
+import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
@@ -13,12 +16,11 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  * SQL island between its open and close tags. This formatter:
  *
  *  1. locates each statement element in the mapper text by tag name (no PSI, no Project);
- *  2. offers the element body to the injected [SqlIslandEngine], which delegates to the platform
- *     SQL formatter through a detached in-memory `.sql` document;
- *  3. backfills the reformatted whitespace onto the original body with [TokenAnchoredBackfill],
- *     keeping every anchored token's text — and therefore every `#{...}` / `${...}` placeholder,
- *     string literal, CDATA section, XML comment and entity reference — character-for-character
- *     unchanged;
+ *  2. captures and masks MyBatis placeholders with [PlaceholderGuard], then offers the masked island
+ *     to the injected [SqlIslandEngine], which delegates to the platform SQL formatter through a
+ *     detached in-memory `.sql` document;
+ *  3. backfills the reformatted whitespace onto the masked body with [TokenAnchoredBackfill], keeps
+ *     every anchored token's text unchanged, and restores the captured placeholder slices verbatim;
  *  4. reassembles the mapper text, preserving the original open tag, close tag and every statement
  *     the baseline does not claim.
  *
@@ -31,8 +33,11 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *    is accepted on the signature for that ticket but not read by the baseline.
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable
- * engine outcome, an engine exception, or a token-anchor backfill failure all return the original
- * body unchanged. No slice of the formatted fragment is ever applied, and no exception escapes.
+ * engine outcome, an engine exception, a guard round-trip failure, or a token-anchor backfill
+ * failure all return the original body unchanged. No slice of the formatted fragment is ever
+ * applied, and no exception escapes. Each such degradation is also recorded on the injected
+ * [FailureSink] with a mapped [FailureCategory]; the sink only observes a failure that already kept
+ * the original bytes, and never changes the layer's return (issue #29, ADR-0014).
  *
  * Cancellation and progress (issue #30): eligible islands are collected before formatting, then
  * sent to the engine in chunks. A [FormatProgress] checkpoint runs before each chunk and before the
@@ -41,11 +46,12 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  * cancellation travels through the plain [FormatProgress] interface, not a platform indicator.
  *
  * This is the IDE-free orchestration seam: inputs and outputs are plain strings and immutable
- * style snapshots; the only collaborator is the injected engine, which the boundary layer binds to
- * the platform. Pure-JUnit tests exercise the orchestration with a fake engine.
+ * style snapshots; the only collaborator is the injected engine, which the boundary layer
+ * binds to the platform. Pure-JUnit tests exercise the orchestration with a fake engine.
  */
 class PureSqlStatementFormatter(
     private val engine: SqlIslandEngine,
+    private val failureSink: FailureSink = FailureSink.NONE,
 ) {
 
     /**
@@ -84,16 +90,22 @@ class PureSqlStatementFormatter(
     }
 
     /**
-     * Reformats one extracted statement [body]: engine format, then token-anchored backfill. On any
-     * unavailable or failed path the original [body] is returned unchanged.
+     * Reformats one extracted statement [body]: placeholders are captured and masked by
+     * [PlaceholderGuard], the masked island goes to the engine, the token-anchored backfill aligns
+     * masked against formatted, and the captured placeholder slices are restored verbatim. On any
+     * unavailable, engine, backfill or guard round-trip failure the original [body] is returned
+     * unchanged; no slice of the formatted island is applied.
      */
     fun formatBody(body: String, style: SqlCodeStyle): String {
+        val masked = PlaceholderGuard.mask(body)
+
         val outcome = try {
-            engine.formatIsland(body)
-        } catch (_: Throwable) {
+            engine.formatIsland(masked.masked)
+        } catch (t: Throwable) {
+            failureSink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
             return body
         }
-        return applyBody(body, style, outcome)
+        return applyBody(body, style, recordOutcome(outcome))
     }
 
     private fun outcomes(
@@ -109,36 +121,70 @@ class PureSqlStatementFormatter(
                 var done = 0
                 eligible.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
                     progress.checkCancelled()
-                    val chunkOutcomes = engine.formatBatch(chunk.map { regions[it].body })
+                    val chunkInputs = chunk.map { PlaceholderGuard.mask(regions[it].body).masked }
+                    val chunkOutcomes = engine.formatBatch(chunkInputs)
                     check(chunkOutcomes.size == chunk.size) {
                         "batch outcome count ${chunkOutcomes.size} != island count ${chunk.size}"
                     }
-                    chunk.forEachIndexed { k, regionIndex -> slots[regionIndex] = chunkOutcomes[k] }
+                    chunk.forEachIndexed { k, regionIndex ->
+                        slots[regionIndex] = recordOutcome(chunkOutcomes[k])
+                    }
                     done += chunk.size
                     progress.update(done, eligible.size)
                 }
             }
             else -> eligible.forEachIndexed { k, regionIndex ->
                 progress.checkCancelled()
-                slots[regionIndex] = try {
-                    engine.formatIsland(regions[regionIndex].body)
-                } catch (_: Throwable) {
+                val masked = PlaceholderGuard.mask(regions[regionIndex].body).masked
+                val outcome = try {
+                    engine.formatIsland(masked)
+                } catch (t: Throwable) {
+                    failureSink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
                     null
                 }
+                slots[regionIndex] = recordOutcome(outcome)
                 progress.update(k + 1, eligible.size)
             }
         }
         return slots.toList()
     }
 
-    private fun applyBody(body: String, style: SqlCodeStyle, outcome: SqlIslandOutcome?): String {
-        val formatted = (outcome as? SqlIslandOutcome.Available)?.formattedText ?: return body
-        if (formatted == body) return body
-
-        return when (val backfill = TokenAnchoredBackfill.backfill(body, formatted, BackfillPolicy.SQL_WORD_CASE)) {
-            is BackfillResult.Success -> backfill.text
-            is BackfillResult.Failure -> body
+    private fun recordOutcome(outcome: SqlIslandOutcome?): SqlIslandOutcome? {
+        if (outcome is SqlIslandOutcome.Unavailable) {
+            failureSink.onFailure(sqlCategory(outcome.reason), outcome.detail)
+            return null
         }
+        return outcome
+    }
+
+    private fun applyBody(body: String, style: SqlCodeStyle, outcome: SqlIslandOutcome?): String {
+        val available = outcome as? SqlIslandOutcome.Available ?: return body
+        val masked = PlaceholderGuard.mask(body)
+        val formatted = available.formattedText
+        if (formatted == masked.masked) return body
+
+        val backfill = TokenAnchoredBackfill.backfill(masked.masked, formatted, BackfillPolicy.SQL_WORD_CASE)
+        return when (backfill) {
+            is BackfillResult.Success ->
+                PlaceholderGuard.restore(backfill.text, masked.placeholders) ?: body
+            is BackfillResult.Failure -> {
+                failureSink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
+                body
+            }
+        }
+    }
+
+    /**
+     * Collapses the plain `SqlIslandOutcome.Unavailable.reason` string onto the closed failure
+     * category set. Environment-level preconditions are [FailureCategory.SQL_UNAVAILABLE];
+     * PSI creation, reformat and detached-command faults are [FailureCategory.SQL_PARSE_FAILED].
+     * An unrecognized forward-compat reason defaults to the format-fault category; the reason
+     * itself still reaches the notice through the Unavailable detail.
+     */
+    private fun sqlCategory(reason: String): FailureCategory = when (reason) {
+        "SQL_LANGUAGE_MISSING", "PROJECT_REQUIRED" -> FailureCategory.SQL_UNAVAILABLE
+        "PSI_CREATION_FAILED", "FORMAT_FAILED", "COMMAND_FAILED" -> FailureCategory.SQL_PARSE_FAILED
+        else -> FailureCategory.SQL_PARSE_FAILED
     }
 
     /**

@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter
 
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
@@ -25,12 +26,14 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
  * collaborator reformats baseline-eligible Pure SQL Statement islands first; the XML Layer then
  * lays out the whole mapper skeleton on the SQL-step output through the injected [xmlHost]. Each
  * collaborator being `null` keeps that layer out; both `null` reproduces the original pass-through
- * seam, which is what the default constructor and the pure-JUnit golden host use. The four-arg
- * overload is the collaborator injection seam; the five-arg overload adds the plan-phase
- * [FormatProgress] for issue #30 (phase names, island-level fraction and cooperative cancel
- * checkpoints). The stored constructor [progress] is the per-run default used by the three- and
- * four-arg overloads, so injected test fakes overriding those overloads keep intercepting the
- * entry without knowing about the progress parameter.
+ * seam, which is what the default constructor and the pure-JUnit golden host use.
+ *
+ * The four-arg overload is the collaborator injection seam. The stored constructor [failureSink]
+ * observes layer degradations without changing the return (issue #29, ADR-0014); the stored
+ * constructor [progress] is the per-run default used by the three- and four-arg overloads, so
+ * injected test fakes overriding those overloads keep intercepting the entry without knowing about
+ * the progress parameter. The five-arg overload supplies a plan-phase [FormatProgress] for issue
+ * #30 (phase names, island-level fraction and cooperative cancel checkpoints).
  *
  * The class and [format] are `open` only as a test seam (ADR-0004 §1, ADR-0007): the headless
  * integration tests inject a recording fake subclass to observe that the ReformatCode entry
@@ -41,16 +44,18 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
  * @param xmlHost boundary-supplied XML fragment formatter (issue #13); `null` skips the XML step.
  *   The production entry supplies a [PlatformXmlFragmentHost] bound to the current Project; pure
  *   JUnit tests inject a scripted fake.
+ * @param failureSink boundary-supplied degradation observer (issue #29); defaults to a no-op sink.
  * @param progress per-run plan-phase progress; defaults to [FormatProgress.NONE] for seams without
  *   a background task indicator (pure-JUnit fakes, golden hosts).
  */
 open class MapperXmlFormatter(
     private val sqlStatementFormatter: PureSqlStatementFormatter? = null,
     private val xmlHost: XmlFragmentHost? = null,
+    private val failureSink: FailureSink = FailureSink.NONE,
     private val progress: FormatProgress = FormatProgress.NONE,
 ) {
     open fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String =
-        format(text, xmlStyle, sqlStyle, sqlStatementFormatter, progress)
+        format(text, xmlStyle, sqlStyle, sqlStatementFormatter)
 
     /**
      * Four-arg overload kept open as the collaborator injection seam. The [sqlStatementFormatter]
@@ -82,6 +87,6 @@ open class MapperXmlFormatter(
         } else {
             sqlStatementFormatter.formatMapper(text, sqlStyle, progress)
         }
-        return XmlLayerFormatter(xmlHost, progress).format(afterSql)
+        return XmlLayerFormatter(xmlHost, failureSink, progress).format(afterSql)
     }
 }

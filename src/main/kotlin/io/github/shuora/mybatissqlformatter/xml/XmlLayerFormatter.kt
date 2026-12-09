@@ -3,6 +3,9 @@ package io.github.shuora.mybatissqlformatter.xml
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
+import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 
 /**
@@ -36,40 +39,70 @@ import io.github.shuora.mybatissqlformatter.progress.FormatProgress
  * if cancellation lands while the platform formatter runs on it, the real Document is untouched
  * because no write happens in the plan phase (ADR-0008 §"Invariant enforced by shape").
  *
+ * Failure reporting (issue #29, ADR-0014): malformed documents, host failures and backfill
+ * mismatches are recorded on the [FailureSink] with a mapped [FailureCategory]; the sink observes
+ * a degradation that already kept the original bytes and never changes the layer's return.
+ *
  * SQL Island boundary (ADR-0009 §"SQL Island preservation"): the XML Layer does not parse SQL and
  * does not call the SQL formatter. A statement element's SQL text reaches the output as original
  * token text; the XML formatter must not rewrite token text, and the backfill refuses to apply a
- * formatted fragment that did. SQL token casing, comma placement and SQL indentation belong to the
- * SQL Layer (issue #14) and are out of scope here.
+ * formatted fragment that did. SQL token casing, comma placement and SQL indentation belong to
+ * the SQL Layer (issue #14) and are out of scope here.
  *
  * This class holds no Project, PSI, `CodeStyleSettings` or service lookup; inputs and outputs are
  * plain strings.
  */
 internal class XmlLayerFormatter(
     private val host: XmlFragmentHost?,
+    private val failureSink: FailureSink = FailureSink.NONE,
     private val progress: FormatProgress = FormatProgress.NONE,
 ) {
 
     fun format(text: String): String {
         if (!MapperXmlDetector.isMapperXml(text)) return text
 
-        val doc = MapperDocument.parse(text) ?: return text
+        val doc = MapperDocument.parse(text) ?: run {
+            failureSink.onFailure(
+                FailureCategory.MALFORMED_DOCUMENT,
+                "mapper document exposed no anchorable <mapper> ... </mapper> region.",
+            )
+            return text
+        }
 
         progress.setPhase(PHASE_XML_LAYOUT)
         progress.checkCancelled()
 
+        var hostThrew = false
         val formattedFragment = try {
             host?.formatFragment(doc.body)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            hostThrew = true
+            failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
             null
-        } ?: return text
+        }
+        if (formattedFragment == null) {
+            // A `null` host is the disabled-seam case (layer intentionally skipped), not a
+            // failure; a supplied host that threw was already reported in the catch above, so
+            // only a supplied host that silently yielded no fragment is reported here.
+            if (host != null && !hostThrew) {
+                failureSink.onFailure(
+                    FailureCategory.XML_FRAGMENT_FAILED,
+                    "XML fragment host returned no formatted fragment.",
+                )
+            }
+            return text
+        }
 
         progress.checkCancelled()
 
         val originalTrimmed = doc.body.trim()
         val formattedTrimmed = formattedFragment.trim()
         val backfill = TokenAnchoredBackfill.backfill(originalTrimmed, formattedTrimmed)
-        if (backfill !is BackfillResult.Success) return text
+        if (backfill !is BackfillResult.Success) {
+            val failure = backfill as BackfillResult.Failure
+            failureSink.onFailure(FailureCategory.BACKFILL_MISMATCH, failure.message)
+            return text
+        }
 
         val eol = dominantEol(doc.body)
         val leadingGap = leadingGap(formattedFragment, eol)

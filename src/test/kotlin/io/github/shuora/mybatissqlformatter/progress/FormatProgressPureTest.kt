@@ -34,7 +34,10 @@ class FormatProgressPureTest {
         assertEquals("one batch call for the two eligible islands", 1, engine.batches.size)
         assertEquals(
             "batch carries eligible island bodies in document order",
-            listOf("select  id  from  users", "insert  into  t (id) values (#{id})"),
+            listOf(
+                "select  id  from  users",
+                "insert  into  t (id) values (_MsfPh0000_)",
+            ),
             engine.batches.single(),
         )
         assertEquals("fraction reaches the eligible island count", 2, progress.updates.last().first)
@@ -63,7 +66,7 @@ class FormatProgressPureTest {
     fun `xml layer reports its phase and checks the checkpoint before the detached reformat`() {
         val progress = RecordingProgress()
         val host = RecordingHost()
-        XmlLayerFormatter(host, progress).format(MAPPER)
+        XmlLayerFormatter(host, progress = progress).format(MAPPER)
 
         assertEquals(listOf("Formatting XML layout"), progress.phases)
         assertTrue("checkpoint runs before the platform host is called", progress.checkpoints >= 1)
