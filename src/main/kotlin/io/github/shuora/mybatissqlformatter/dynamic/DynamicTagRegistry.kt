@@ -122,18 +122,21 @@ object DynamicTagRegistry {
                 "paired tag is kept verbatim and is neither expanded nor collapsed.",
         )
 
-        // TODO(#21): <include> resolution stays opaque; <bind> variable binding stays opaque.
+        // #21: <include> stays an opaque reference — tag, <property> children and every attribute
+        // value are kept verbatim; the referenced <sql> fragment is neither resolved nor inlined.
         register(
             "include",
             DynamicTagFamily.OPAQUE,
-            DynamicSupport.DEFERRED,
-            "#21: <include> kept as an opaque reference; no SQL fragment is inlined or expanded.",
+            DynamicSupport.SUPPORTED,
+            "landed in #21: <include> and its <property> children are opaque parts; no SQL fragment is inlined and no referenced <sql> is resolved.",
         )
+        // <bind> remains deferred: when claimed it reuses the same OPAQUE_TAG part model as <include>;
+        // its OGNL value must never be rewritten as SQL.
         register(
             "bind",
             DynamicTagFamily.OPAQUE,
             DynamicSupport.DEFERRED,
-            "#21: <bind> kept as an opaque binding; the OGNL value must not be rewritten as SQL.",
+            "follow-up: <bind> opaque binding; reuse the #21 OPAQUE_TAG part model; the OGNL value must not be rewritten as SQL.",
         )
 
         // TODO(#24): <selectKey> nested SQL statement.

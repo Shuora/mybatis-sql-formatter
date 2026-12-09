@@ -54,6 +54,12 @@ import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
  * the original text when SQL support is absent or formatting fails. Detached-document PSI reformat
  * command placement is reconciled with the entry transaction in #16; see `notes/14-sql-layer.md`.
  *
+ * The session indicator is adapted to [IndicatorFormatProgress] inside the plan closure, so SQL
+ * chunks and the XML phase share phase text, island fraction and cooperative cancellation checkpoints
+ * (issue #30). A selection resolves to intersecting Minimal Complete Elements; the session's single
+ * write command then replaces either the whole Document or only those element blocks (issue #27,
+ * ADR-0017).
+ *
  * Failure contract: any throwable anywhere in the chain is caught, logged and swallowed. The
  * Document is left untouched and IDEA's own ReformatCode flow is never broken by this plugin.
  * Cancellation ([ProcessCanceledException]) is handled inside [FormatSession] as an expected
@@ -87,7 +93,7 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         if (!result.isPerformed) return
 
         // 2. Editor context: no Project / editor / VirtualFile means a non-editor invocation,
-        //    which MVP does not handle.
+        //    which is a pure-JUnit/headless case MVP does not handle.
         val project = event.getData(CommonDataKeys.PROJECT) ?: return
         val editor = event.getData(CommonDataKeys.EDITOR) ?: return
         val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
@@ -116,18 +122,23 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         }
         // Boundary wiring for the issue #14 SQL Layer: the Project-bound temp-document engine is
         // constructed here (the pure seam never sees a Project); the SQL Layer degrades to the
-        // original text when SQL support is absent or formatting fails. Detached-document PSI
-        // reformat command placement is reconciled with the entry transaction in #16; see
-        // `notes/14-sql-layer.md`.
+        // original text when SQL support is absent or formatting fails.
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project), failureSink)
-        val effectiveFormatter = formatter
-            ?: MapperXmlFormatter(
-                xmlHost = PlatformXmlFragmentHost(project, failureSink),
-                failureSink = failureSink,
-            )
         val selection = selectionRange(editor)
-        FormatSession(project, taskRunner, fileKey, failureReporter).run {
+
+        FormatSession(project, taskRunner, fileKey, failureReporter).run { indicator ->
+            val progress = IndicatorFormatProgress(indicator)
+            val effectiveFormatter = formatter
+                ?: MapperXmlFormatter(
+                    xmlHost = PlatformXmlFragmentHost(project, failureSink),
+                    failureSink = failureSink,
+                    progress = progress,
+                )
+            // The four-arg seam delegates to the stored per-run progress in the production
+            // formatter; injected test fakes keep overriding this historical seam without needing
+            // to know about #30 progress.
             val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql, sqlFormatter)
+
             when (val scope = SelectionResolver.resolve(original, selection)) {
                 SelectionScope.WholeFile -> {
                     if (formatted == original) FormatSession.Result.Unchanged
