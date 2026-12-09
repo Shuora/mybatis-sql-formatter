@@ -8,21 +8,21 @@ import org.junit.runners.Parameterized
 /**
  * External-behavior tests for Mapper XML recognition (issue #9).
  *
- * The only observed behavior is the boolean classification of plain file text plus an optional
- * file name. Tests do not reach into PSI, Project, VFS or the detector's internal parsing;
- * malformed and non-XML inputs must return `false` and must never throw.
+ * The only observed behavior is the boolean classification of plain file text. Tests do not reach
+ * into PSI, Project, VFS or the detector's internal parsing; malformed and non-XML inputs must return
+ * `false` and must never throw. File name / extension is an entry-layer fast pre-filter only and is
+ * not passed to the content-authoritative detector.
  */
 @RunWith(Parameterized::class)
 class MapperXmlDetectorTest(
     @Suppress("unused") private val caseName: String,
     private val text: String,
-    private val fileName: String?,
     private val expected: Boolean,
 ) {
 
     @Test
     fun classifiesAsMapperXml() {
-        val actual = MapperXmlDetector.isMapperXml(text, fileName)
+        val actual = MapperXmlDetector.isMapperXml(text)
         assertEquals("case '$caseName'", expected, actual)
     }
 
@@ -45,7 +45,6 @@ class MapperXmlDetectorTest(
                 |    </select>
                 |</mapper>
                 """.trimMargin(),
-                "UserMapper.xml",
                 true,
             ),
             arrayOf<Any?>(
@@ -59,7 +58,6 @@ class MapperXmlDetectorTest(
                 |    </select>
                 |</mapper>
                 """.trimMargin(),
-                "UserMapper.xml",
                 true,
             ),
             arrayOf<Any?>(
@@ -73,7 +71,6 @@ class MapperXmlDetectorTest(
                 |    </select>
                 |</mapper>
                 """.trimMargin(),
-                "UserMapper.xml",
                 true,
             ),
             arrayOf<Any?>(
@@ -85,7 +82,6 @@ class MapperXmlDetectorTest(
                 |    </select>
                 |</mapper>
                 """.trimMargin(),
-                "UserMapper.xml",
                 true,
             ),
 
@@ -93,19 +89,16 @@ class MapperXmlDetectorTest(
             arrayOf<Any?>(
                 "empty-file",
                 "",
-                "UserMapper.xml",
                 false,
             ),
             arrayOf<Any?>(
                 "whitespace-only-file",
                 "  \n\t  \r\n",
-                "UserMapper.xml",
                 false,
             ),
             arrayOf<Any?>(
                 "non-xml-text",
                 "SELECT id, name\nFROM users\nWHERE id = #{id}\nORDER BY name\n",
-                "UserMapper.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -116,7 +109,6 @@ class MapperXmlDetectorTest(
                 |    <select id="selectById" resultType="User">
                 |        SELECT id FROM users
                 """.trimMargin(),
-                "UserMapper.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -127,7 +119,6 @@ class MapperXmlDetectorTest(
                 |    <modelVersion>4.0.0</modelVersion>
                 |</project>
                 """.trimMargin(),
-                "pom.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -136,7 +127,6 @@ class MapperXmlDetectorTest(
                 |<!DOCTYPE html>
                 |<html lang="en"><body><p>hello</p></body></html>
                 """.trimMargin(),
-                "index.html",
                 false,
             ),
             arrayOf<Any?>(
@@ -148,7 +138,6 @@ class MapperXmlDetectorTest(
                 |    </select>
                 |</mapper>
                 """.trimMargin(),
-                "UserMapper.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -156,11 +145,10 @@ class MapperXmlDetectorTest(
                 """
                 |<mapper namespace="">
                 |    <select id="selectAll" resultType="User">
-                |        SELECT id FROM users
+                |        SELECT id, name FROM users
                 |    </select>
                 |</mapper>
                 """.trimMargin(),
-                "UserMapper.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -172,7 +160,6 @@ class MapperXmlDetectorTest(
                 |    <bean id="userMapper" class="com.example.mapper.UserMapper"/>
                 |</beans>
                 """.trimMargin(),
-                "application-context.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -189,7 +176,6 @@ class MapperXmlDetectorTest(
                 |    </environments>
                 |</configuration>
                 """.trimMargin(),
-                "mybatis-config.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -203,7 +189,6 @@ class MapperXmlDetectorTest(
                 |    <context id="mysql"/>
                 |</generatorConfiguration>
                 """.trimMargin(),
-                "generatorConfig.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -213,7 +198,6 @@ class MapperXmlDetectorTest(
                 |    <settings/>
                 |</configuration>
                 """.trimMargin(),
-                "mybatis-config.xml",
                 false,
             ),
             arrayOf<Any?>(
@@ -224,7 +208,6 @@ class MapperXmlDetectorTest(
                 |    <settings/>
                 |</configuration>
                 """.trimMargin(),
-                "mybatis-config.xml",
                 false,
             ),
         )

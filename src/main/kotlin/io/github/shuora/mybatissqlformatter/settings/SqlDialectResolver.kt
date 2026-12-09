@@ -29,12 +29,10 @@ interface SqlDialectMappingSource {
  */
 object SqlDialectResolver {
 
-    const val RESOLVED_GENERIC: String = SqlCodeStyle.DEFAULT_DIALECT
-
     fun resolve(source: SqlDialectMappingSource): String {
         source.perFileDialectName()?.takeIf { it.isNotBlank() }?.let { return it }
         source.ancestorDialectName()?.takeIf { it.isNotBlank() }?.let { return it }
         source.projectDefaultDialectName()?.takeIf { it.isNotBlank() }?.let { return it }
-        return RESOLVED_GENERIC
+        return SqlCodeStyle.DEFAULT_DIALECT
     }
 }

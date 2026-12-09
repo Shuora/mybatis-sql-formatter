@@ -11,8 +11,6 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  */
 internal object SqlDialectDisplayNames {
 
-    const val GENERIC: String = SqlCodeStyle.DEFAULT_DIALECT
-
     /** Display name of a `SqlLanguageDialect` reflective instance, or `null` when unreadable. */
     fun displayNameOfDialect(dialect: Any?): String? {
         return try {
@@ -24,16 +22,16 @@ internal object SqlDialectDisplayNames {
         }
     }
 
-    /** Display name resolved from a SQL PSI file; [GENERIC] when the file or dialect is unreadable. */
+    /** Display name resolved from a SQL PSI file; [SqlCodeStyle.DEFAULT_DIALECT] when unreadable. */
     fun displayNameOfFile(file: PsiFile?): String {
         return try {
-            file ?: return GENERIC
+            file ?: return SqlCodeStyle.DEFAULT_DIALECT
             val sqlFileClass = Class.forName("com.intellij.sql.psi.SqlFile")
-            if (!sqlFileClass.isInstance(file)) return GENERIC
-            val dialect = sqlFileClass.getMethod("getSqlLanguage").invoke(file) ?: return GENERIC
-            displayNameOfDialect(dialect) ?: GENERIC
+            if (!sqlFileClass.isInstance(file)) return SqlCodeStyle.DEFAULT_DIALECT
+            val dialect = sqlFileClass.getMethod("getSqlLanguage").invoke(file) ?: return SqlCodeStyle.DEFAULT_DIALECT
+            displayNameOfDialect(dialect) ?: SqlCodeStyle.DEFAULT_DIALECT
         } catch (_: Throwable) {
-            GENERIC
+            SqlCodeStyle.DEFAULT_DIALECT
         }
     }
 }

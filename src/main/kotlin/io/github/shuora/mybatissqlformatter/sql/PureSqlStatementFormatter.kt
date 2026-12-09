@@ -115,7 +115,7 @@ class PureSqlStatementFormatter(
         if (fragmentRegions.isNotEmpty()) {
             fragmentRegions.forEachIndexed { k, index ->
                 progress.checkCancelled()
-                reformed[index] = SqlFragmentReformer.reform(engine, regions[index].body, style, failureSink)
+                reformed[index] = SqlFragmentReformer.reform(engine, regions[index].body, failureSink)
                 progress.update(islandRegions.size + k + 1, pure.size)
             }
         }

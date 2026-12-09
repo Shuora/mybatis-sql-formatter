@@ -2,13 +2,9 @@ package io.github.shuora.mybatissqlformatter.xml
 
 import com.intellij.lang.xml.XMLLanguage
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiFileFactory
-import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.codeStyle.CodeStyleManager
-import com.intellij.psi.xml.XmlComment
 import com.intellij.psi.xml.XmlFile
-import com.intellij.psi.xml.XmlTag
 
 /**
  * Reformatting of a MyBatis Mapper XML fragment through a synthetic, non-`<mapper>` root
@@ -25,7 +21,7 @@ import com.intellij.psi.xml.XmlTag
  * --------------------------
  * * The caller must invoke [format] inside a write command action (`WriteCommandAction`
  *   or a `CommandProcessor` command), which implies a write action.
- *   `CodeStyleManager.reformat` opens a POM/PSI transaction: the platform rejects PSI
+ *   `CodeStyleManager.reformat` opens a PSI transaction: the platform rejects PSI
  *   changes made outside a command even inside a plain write action (verified by the
  *   spike stack trace: `IncorrectOperationException: Must not change PSI outside
  *   command or undo-transparent action`). [format] acquires neither a command nor a
@@ -66,10 +62,8 @@ import com.intellij.psi.xml.XmlTag
  *   CDATA body), [TokenAnchoredBackfill] reports `PROTECTED_SPAN_MISMATCH` and keeps the
  *   original fragment untouched; this utility never returns a half-rewritten fragment.
  *
- * Offsets in [Result.parts] are offsets inside [Result.innerText] (string offsets of the
- * formatted synthetic document), because a detached PSI file exposes no stable document
- * offsets. Backfill must anchor on the ordered sequence of top-level elements (tag name
- * + ordinal), never on line numbers or character offsets; see the research document.
+ * Backfill anchors on the ordered sequence of top-level elements (tag name + ordinal),
+ * never on line numbers or character offsets; see the research document.
  */
 object TempXmlFragmentFormatter {
 
@@ -79,34 +73,6 @@ object TempXmlFragmentFormatter {
     private val DOCTYPE_DECLARATION = Regex("<!DOCTYPE", RegexOption.IGNORE_CASE)
     private val XML_DECLARATION = Regex("<\\?xml(\\s|\\?>|$)", RegexOption.IGNORE_CASE)
 
-    /** A formatted top-level unit of the fragment, together with its leading whitespace. */
-    sealed interface FormattedPart {
-        /** Formatted source slice (leading indentation + element/comment) as it appears in [Result.innerText]. */
-        val formattedText: String
-
-        /** [formattedText]'s offset inside [Result.innerText]. */
-        val rangeInInner: TextRange
-    }
-
-    /** A top-level XML tag, formatted. */
-    data class TagPart(
-        val tagName: String,
-        override val formattedText: String,
-        override val rangeInInner: TextRange,
-    ) : FormattedPart
-
-    /** A top-level XML comment, formatted. */
-    data class CommentPart(
-        override val formattedText: String,
-        override val rangeInInner: TextRange,
-    ) : FormattedPart
-
-    /** Any other top-level content (text, CDATA, processing instruction) not classified as tag or comment. */
-    data class OtherPart(
-        override val formattedText: String,
-        override val rangeInInner: TextRange,
-    ) : FormattedPart
-
     /** Result of reformatting one fragment through the synthetic document. */
     data class Result(
         /** Full formatted synthetic document, for diagnostics only. */
@@ -114,12 +80,6 @@ object TempXmlFragmentFormatter {
 
         /** Formatted region between the synthetic root's open and close tags, excluding the root tags themselves. */
         val innerText: String,
-
-        /** [innerText]'s range inside [documentText]. */
-        val innerRangeInDocument: TextRange,
-
-        /** Top-level formatted units, in document order. Backfill maps them back by ordinal + tag name. */
-        val parts: List<FormattedPart>,
 
         /** Name of the synthetic root tag. */
         val rootTagName: String,
@@ -133,12 +93,12 @@ object TempXmlFragmentFormatter {
 
     /**
      * Wraps [fragment] in a synthetic `<root>` document, reformats it with the platform
-     * XML formatter, and returns the formatted inner region plus structured top-level parts.
+     * XML formatter, and returns the formatted inner region.
      *
      * @param project open project; supplies the current `CodeStyleSettings`.
      * @param fragment raw fragment XML as extracted from the source Mapper XML. Must not
-     *   carry a DOCTYPE declaration or XML declaration; the prolog is preserved outside
-     *   the anchored region (see the class-level prolog contract).
+     *   carry a DOCTYPE declaration or XML declaration; the prolog is preserved outside the
+     *   anchored region (see the class-level prolog contract).
      * @param rootTag root tag name for the synthetic document; must not be `mapper`.
      */
     fun format(
@@ -175,41 +135,9 @@ object TempXmlFragmentFormatter {
         val inner = text.substring(openEnd, closeStart)
 
         val root = file.rootTag
-        val parts = mutableListOf<FormattedPart>()
-        if (root != null) {
-            val children = root.children.toList()
-            var i = 0
-            var cursor = 0
-            while (i < children.size) {
-                val child = children[i]
-                if (child is PsiWhiteSpace) {
-                    i++
-                    continue
-                }
-                val prefix = buildString {
-                    var j = i - 1
-                    while (j >= 0 && children[j] is PsiWhiteSpace) {
-                        insert(0, children[j].text)
-                        j--
-                    }
-                }
-                val partText = prefix + child.text
-                val range = TextRange(cursor, cursor + partText.length)
-                cursor += partText.length
-                parts += when (child) {
-                    is XmlTag -> TagPart(child.name, partText, range)
-                    is XmlComment -> CommentPart(partText, range)
-                    else -> OtherPart(partText, range)
-                }
-                i++
-            }
-        }
-
         return Result(
             documentText = text,
             innerText = inner,
-            innerRangeInDocument = TextRange(openEnd, closeStart),
-            parts = parts,
             rootTagName = rootTag,
             rootHasNamespace = root?.getAttribute("namespace") != null,
             languageId = file.language.id,
