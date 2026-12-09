@@ -4,10 +4,11 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
  * Reassembly side of the dynamic statement pipeline (issue #17, ADR-0016; issue #21 opaque
- * `<include>`; issue #24 `<selectKey>`): takes the parts carved by [DynamicStatementSplitter],
- * reformats each non-empty SQL island through the injected [reformIsland] closure (the shared
- * engine + token-anchored backfill pipeline from the SQL Layer), and lays boundary tags, opaque
- * reference elements and SQL-bearing elements out on their own lines at XML nesting depth.
+ * `<include>`, issue #23 opaque CDATA, issue #24 `<selectKey>`): takes the parts carved by
+ * [DynamicStatementSplitter], reformats each non-empty SQL island through the injected [reformIsland]
+ * closure (the shared engine + token-anchored backfill pipeline from the SQL Layer), and lays
+ * boundary tags, opaque reference elements, CDATA sections and SQL-bearing elements out on their
+ * own lines at XML nesting depth.
  *
  * SQL-bearing elements (`NestedStatementPart`, e.g. `<selectKey>`) format their interior through the
  * injected [formatNestedBody] closure, which runs the same strict statement-body split + island
@@ -23,10 +24,11 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  * slice is applied without its siblings.
  *
  * Boundary tag and opaque-element layout follows XML nesting, not SQL rules: source — tag name,
- * every attribute name and value, and for `<include>` its `<property>` children, for `<selectKey>`
- * its `order`/`keyProperty`/`resultType` — is copied verbatim from the source. The SQL engine never
- * sees a tag: island text is carved before the engine call, so an attribute value such as
- * `separator=","` or an include `refid` can never be parsed as SQL.
+ * every attribute name and value, for `<include>` its `<property>` children, for `<selectKey>`
+ * its `order`/`keyProperty`/`resultType`, and a CDATA section's whole source slice — is copied
+ * verbatim from the source. The SQL engine never sees a tag: island text is carved before the
+ * engine call, so an attribute value such as `separator=","` or an include `refid` can never be
+ * parsed as SQL.
  *
  * @param reformIsland shared island pipeline: raw island text + style → backfilled island text, or
  *   `null` when the island must fail safe. Supplied by the SQL Layer over its injected engine.
@@ -71,9 +73,9 @@ class DynamicStatementFormatter(
             when (part) {
                 is BoundaryTagPart -> outcomes += Outcome.Tag(part)
 
-                is OpaquePart -> when (part.kind) {
-                    OpaqueKind.OPAQUE_TAG -> outcomes += Outcome.Opaque(part)
-                    OpaqueKind.CDATA, OpaqueKind.XML_COMMENT -> return null
+                is OpaquePart -> outcomes += when (part.kind) {
+                    OpaqueKind.CDATA, OpaqueKind.OPAQUE_TAG -> Outcome.Opaque(part)
+                    OpaqueKind.XML_COMMENT -> return null
                 }
 
                 is SqlIslandPart -> {
@@ -98,7 +100,12 @@ class DynamicStatementFormatter(
             }
         }
 
-        if (outcomes.isEmpty()) return null
+        // No SQL island is owned at any level (a top-level island or a nested statement body): keep
+        // the original body rather than recomputing the tag / opaque / bearing layout. This covers an
+        // opaque-only statement, a tag-only gap body and a bearing-only gap body, and keeps the
+        // SQL-unavailable degradation byte-identical to the XML-only composition; [formatBody] wraps
+        // the `null` back to the original body at the top level.
+        if (outcomes.none { it is Outcome.Island || it is Outcome.BearingBody }) return null
 
         val leadingEol = when {
             body.startsWith("\r\n") -> "\r\n"

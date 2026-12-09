@@ -22,8 +22,9 @@ import java.nio.file.Path
 
 /**
  * Platform coverage for issue #17 (dynamic statement islands, ADR-0016), issue #18 (set / trim
- * containers) and issue #21 (`<include>` as an opaque reference), extending [MybatisPlatformTestBase]
- * like every other platform test (notes/14 §test seam).
+ * containers), issue #19 (choose / when / otherwise branches), issue #21 (`<include>` as an opaque
+ * reference), issue #23 (CDATA as an opaque part) and issue #24 (`<selectKey>` nested statement),
+ * extending [MybatisPlatformTestBase] like every other platform test (notes/14 §test seam).
  *
  * Split by platform, matching the SQL Layer baseline:
  *  * **IU (Database Tools present).** Each checked-in golden case is formatted through the
@@ -31,8 +32,10 @@ import java.nio.file.Path
  *    call. The checked-in `expected.xml` is the output of that real chain (regeneration procedure
  *    is recorded in `notes/17-dynamic-core.md`; it is never hand-written). Boundary tags sit on
  *    their own lines, open tags with every attribute survive byte-for-byte, `<include>` and its
- *    `<property>` children stay verbatim opaque units (the referenced `<sql>` fragment is never
- *    inlined), the token inventory is conserved, and a second pass is byte-for-byte stable.
+ *    `<property>` children and a CDATA section stay verbatim opaque units (the referenced `<sql>`
+ *    fragment is never inlined, and CDATA interior never reaches the engine), `<selectKey>` keeps
+ *    its nested statement as an independent island, the token inventory is conserved, and a
+ *    second pass is byte-for-byte stable.
  *  * **IC (no SQL support).** SQL degrades to pass-through; the chained output equals the XML-only
  *    composition, the inventory stays conserved, and no exception escapes.
  */
@@ -172,6 +175,9 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-selectkey-after",
             "dynamic-selectkey-unsupported-nested",
             "dynamic-ognl-preserved",
+            "dynamic-cdata-islands-around",
+            "dynamic-cdata-inside-if",
+            "dynamic-cdata-only",
         )
 
         val DYNAMIC_OPEN_TAGS = mapOf(

@@ -51,7 +51,7 @@ class DynamicStatementFormatter(
 ```
 
 - **切分**：`DynamicStatementSplitter.split` 识别 open / close / self-close 标签；属性值引号感知扫描（`test="age > 18"` 里的 `>` 不结束标签）；`<` 后为字母或下划线才算标签起始，否则按 SQL 比较运算符处理；嵌套栈记录深度；标签间空白不产生空 island 行。
-- **拒绝即原样**：deferred / 未注册标签、CDATA 段、XML 注释、`<…!` 声明、嵌套不平衡 / 不匹配、未闭合标签 → `SplitResult.Rejected`，调用方保留整个 body。切分器从不返回可被汇编器部分落地的残片。
+- **拒绝即原样**：deferred / 未注册标签、未闭合 CDATA 段、XML 注释、`<…!` 声明、嵌套不平衡 / 不匹配、未闭合标签 → `SplitResult.Rejected`，调用方保留整个 body。切分器从不返回可被汇编器部分落地的残片。
 - **汇编**：`DynamicStatementFormatter.formatBody` 把每个非空 island 交给注入的共享岛管线；**任一岛失败即返回原 whole body**——不允许一个被改写的岛和未改动的兄弟岛混在一起。成功后边界标签各占一行、按 XML 嵌套深度 `depth × indentSize` 缩进；标签源码（标签名、每个属性名与值）逐字复制，引擎永远看不到标签字节。
 
 ### 2. 共享岛管线抽到 `sql/SqlIslandReformer`
@@ -74,11 +74,12 @@ fun formatMapper(text: String, style: SqlCodeStyle, indentSize: Int): String
 fun formatBody(body: String, style: SqlCodeStyle): String              // #14 基线 seam 不变
 internal fun reformIsland(raw: String, style: SqlCodeStyle): String?
 
-private fun formatStatementBody(body, style, indentSize): String {
+private fun formatStatementBodyStrict(body, style, indentSize): String? {
     val split = DynamicStatementSplitter.split(body)
-    if (split is Rejected) return body
-    if (parts.none { it is BoundaryTagPart || it is OpaquePart }) return SqlIslandReformer.reform(...) ?: body
-    return dynamicFormatter.formatBody(body, style, indentSize)
+    if (split is Rejected) return null
+    if (parts.none { it is BoundaryTagPart || it is OpaquePart || it is NestedStatementPart })
+        return SqlIslandReformer.reform(engine, body, style, failureSink)
+    return dynamicFormatter.formatBodyOrNull(body, style, indentSize)
 }
 ```
 
@@ -94,7 +95,7 @@ private fun formatStatementBody(body, style, indentSize): String {
 
 ### 5. 标签族注册表与扩展点（给 #21/#23/#24/#25）
 
-已落地为 `SUPPORTED`：`if` / `where` / `foreach`（#17）、`set` / `trim`（§6）、`include`（#21，OPAQUE 不透明）、`choose` / `when` / `otherwise`（§8）、`selectKey`（§9，SQL_BEARING 嵌套语句）；`bind`（follow-up）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
+已落地为 `SUPPORTED`：`if` / `where` / `foreach`（#17）、`set` / `trim`（#18）、`include`（#21，OPAQUE 不透明）、`choose` / `when` / `otherwise`（#19，BRANCH）、`selectKey`（#24，SQL_BEARING 嵌套语句）、闭合 CDATA（#23，OPAQUE 不透明 part，见 §10）；`bind`（follow-up）为 `DEFERRED`，带 TODO 与 follow-up 文本；未闭合 CDATA、XML 注释与畸形 markup 由切分器拒绝。
 
 **加一个新标签族要改 3 处**（与 `DynamicTagRegistry` KDoc 一致）：
 
@@ -158,6 +159,16 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 - **可复用断言设施**：`test/AttributeConservation.kt` 按文档顺序提取 `name="value"` / `name='value'` 切片（属性名、引号字符、内层原始字节），`assertConserved` 逐位比对计数、名称、引号与值字节；CDATA 与 XML 注释内部不计入库存。口径与 `test/PlaceholderConservation.kt`、`test/EntityConservationAssert.kt` 对齐，供 #28 幂等 / 失败去重复用，不重复造库存解析。
 - **为什么不需要新 ADR**：本票不改变岛归属、part 模型、失败语义或用户可见行为；OGNL 守恒只是 ADR-0006 受保护 span 契约、ADR-0012 空白所有权（只让空白在锚点之间变化）与 ADR-0015 占位符守卫在动态标签属性上的显式锁定。新决策缺失，故在 0016 追加本节，而不是另立 ADR。
 
+### 11. #23 落地 CDATA：CDATA 不透明 part，内部字节不进引擎
+
+闭合的 `<![CDATA[ ... ]]>` 不再触发整条 statement 跳过，而是与 #21 的 `OPAQUE_TAG` 复用同一 `OpaquePart` 模型：
+
+- **表示**：切分器在 `<![CDATA[` 起点先 `flushIsland(i)`（前面的 SQL 片段各自成岛），把整段源码切片（含 `<![CDATA[` 与 `]]>` 边界）刻成 `OpaquePart(source, OpaqueKind.CDATA, depth)`，游标跳到 `]]>` 之后；CDATA 后面的 SQL 片段同样各自成岛。`depth` 取当前 XML 嵌套深度，汇编器按 `depth × indentSize` 缩进行、逐字复制 `source`。
+- **内部不解析**：CDATA 切片内部的 `<`、`>`、`&`、SQL 关键字、换行、`#{}`/`${}`、`]]` 紧贴 `]]>` 的形状都不被解析、不送 SQL 引擎、不经 `PlaceholderGuard` 遮蔽或还原；引擎收到的岛文本里不得出现 `<`、`CDATA` 或内部 SQL 片段。
+- **未闭合仍拒绝**：找不到 `]]>`（含 `]] >` 这类非闭合形状）按 `MALFORMED` 整条 statement 原样落地，保守失败口径与 deferred 标签、XML 注释、不平衡嵌套一致；`RejectReason.CDATA_SECTION` 移除，未闭合归入 `MALFORMED`。
+- **路由与失败安全**：`classify` 把 `OpaquePart`（`CDATA` 与 `OPAQUE_TAG` 同口径）连同 `NestedStatementPart` 一起归为 `Dynamic`，不走纯岛批量；CDATA 与岛混排的 statement 任一岛 reform / 回填失败，整条 statement 原文落地，不写半个岛。XML 注释行为不变：仍整条拒绝，不产生 `OpaquePart`。
+- 组合 fixture 的 `selectArchivedInCdata` 移出 `DEFERRED_IDS`；golden 三例：`dynamic-cdata-islands-around`（CDATA 前后各一岛，内部含 `<`、`&`、SQL 关键字与占位符）、`dynamic-cdata-inside-if`（CDATA 嵌在 `<if>` 内，按深度缩进）、`dynamic-cdata-only`（整段 CDATA，内部换行与占位符原样），期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
+
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
 - IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
@@ -166,7 +177,8 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 
 ## 未验证 / 留给后续
 
-- deferred 家族落地：`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）、#23 CDATA 体、#25 其余注释 / 保留类扩展；set/trim（§6）、include（#21）、choose/when/otherwise（§8）与 selectKey（§9）已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。`<selectKey>` 内部嵌套受支持动态标签的组合路径本票未加专用用例覆盖。
+- deferred 家族落地：`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）、#25 其余注释 / 保留类扩展；set/trim（§6）、include（#21）、choose/when/otherwise（§8）、selectKey（§9）与 CDATA（§10）已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。`<selectKey>` 内部嵌套受支持动态标签的组合路径本票未加专用用例覆盖。
+- CDATA 残留：内部 CRLF 无专门 fixture（按构造保留原文，未实测）；出现在 #21 include/property 内部或 #24 `<selectKey>` 嵌套语句内的 CDATA 随对应 ticket 收口；切分器不做 SQL 字符串字面量引号感知（与 #17 / #21 / #24 同口径），SQL 词法解析超出本范围。
 - 占位符只由哨兵 + 回填保护；动态岛内部 SQL 片段（如纯条件片段 `AND x = #{x}`）在平台 SQL formatter 下的换行 / 对齐差异，按 ADR-0012 空白所有权口径未做逐行对齐承诺。
 - 切分器是保守文本扫描，不解析 DOCTYPE / 命名空间；未覆盖非标准 MyBatis 方言标签、标签名大小写以外的畸形拼写。
 - 动态标签出现在 statement 开放标签属性 / resultMap 等非 SQL 区域：归 XML 层与后续结构 ticket。

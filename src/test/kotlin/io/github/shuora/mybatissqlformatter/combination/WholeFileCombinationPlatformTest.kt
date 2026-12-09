@@ -338,12 +338,12 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
             "updateWithSet",
             "selectWithTrim",
             "selectWithInclude",
+            "selectArchivedInCdata",
             "selectWithChoose",
             "insertWithSelectKeyBefore",
             "updateWithSelectKeyAfter",
         )
         val DEFERRED_IDS = setOf(
-            "selectArchivedInCdata",
             "selectOrdersWithInlineComment",
             "insertWithSelectKeyDeferred",
         )

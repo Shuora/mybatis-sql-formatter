@@ -71,11 +71,12 @@ data class NestedStatementPart(
 }
 
 /**
- * An opaque structure kept verbatim inside the statement body: a registered opaque reference
- * element and its children ([OpaqueKind.OPAQUE_TAG], issue #21 `<include>` / `<property>`), or a
- * CDATA section / XML comment ([OpaqueKind.CDATA] / [OpaqueKind.XML_COMMENT], rejected by the
- * splitter before any part is carved). Opaque interior never becomes a SQL island and never reaches
- * the SQL engine.
+ * An opaque structure carved by the splitter and copied byte-for-byte by the assembler: a registered
+ * opaque reference element and its children ([OpaqueKind.OPAQUE_TAG], issue #21 `<include>` /
+ * `<property>`) or a closed CDATA section ([OpaqueKind.CDATA], issue #23). Its interior is never sent
+ * to the SQL engine and never reformatted; only the exact source slice is laid out at [depth], like
+ * a boundary tag. XML comments are still rejected upstream and do not produce an [OpaquePart];
+ * [OpaqueKind.XML_COMMENT] is retained as a defensive enum value only.
  */
 data class OpaquePart(
     override val source: String,
@@ -110,9 +111,6 @@ sealed interface SplitResult {
 enum class RejectReason {
     /** Body carries a tag this release defers (or an unregistered tag name). */
     DEFERRED_TAG,
-
-    /** Body carries a CDATA section (#23). */
-    CDATA_SECTION,
 
     /** Body carries an XML comment (comment preservation, #22). */
     XML_COMMENT,
