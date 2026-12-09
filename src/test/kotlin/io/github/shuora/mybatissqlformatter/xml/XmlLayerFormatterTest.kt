@@ -34,7 +34,7 @@ class XmlLayerFormatterTest {
     }
 
     private fun format(text: String, host: XmlFragmentHost? = null): String =
-        MapperXmlFormatter(host).format(text, XmlCodeStyle(), SqlCodeStyle())
+        MapperXmlFormatter(xmlHost = host).format(text, XmlCodeStyle(), SqlCodeStyle())
 
     @Test
     fun mapperBodyIsBackfilledFromHost_prologAndOpenCloseTagsPreserved() {

@@ -12,6 +12,8 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
+import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
 
 /**
@@ -36,9 +38,12 @@ import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
  *     text under cancellable read-only progress, phase 2 applies it in one write command. Equal
  *     text reports [FormatSession.Result.Unchanged] and produces no command and no undo point.
  *
- * An injected [MapperXmlFormatter] is the test seam (ADR-0004 §1) and is used as-is; the
- * production default (`null`) resolves a [PlatformXmlFragmentHost] bound to the current Project,
- * so the XML Layer (issue #13) runs against the live project `Code Style | XML`.
+ * An injected [MapperXmlFormatter] is the test seam (ADR-0004 §1) and is used as-is; the production
+ * default (`null`) binds a [PlatformXmlFragmentHost] to the current Project, so the XML Layer
+ * (issue #13) runs against the live project `Code Style | XML`. The SQL Layer collaborator
+ * (issue #14) is constructed per run and passed through the four-arg seam overload; it degrades to
+ * the original text when SQL support is absent or formatting fails. Detached-document PSI reformat
+ * command placement is reconciled with the entry transaction in #16; see `notes/14-sql-layer.md`.
  *
  * Failure contract: any throwable anywhere in the chain is caught, logged and swallowed. The
  * Document is left untouched and IDEA's own ReformatCode flow is never broken by this plugin.
@@ -90,11 +95,10 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         //    command the session opens; selection-shaped replacements arrive with #13 and plug into
         //    the same session.
         val snapshots = snapshotProvider.snapshots(project)
-        // An injected formatter (test seam) is used as-is; the production default resolves the
-        // XML fragment host against the current Project.
-        val effectiveFormatter = formatter ?: MapperXmlFormatter(PlatformXmlFragmentHost(project))
+        val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
+        val effectiveFormatter = formatter ?: MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project))
         FormatSession(project, taskRunner).run {
-            val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql)
+            val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql, sqlFormatter)
             if (formatted == original) {
                 FormatSession.Result.Unchanged
             } else {

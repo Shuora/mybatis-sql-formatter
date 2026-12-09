@@ -98,7 +98,7 @@ class XmlLayerFormatterPlatformTest : MybatisPlatformTestBase() {
 
     private fun formatReal(text: String): String =
         WriteCommandAction.runWriteCommandAction(project, Computable {
-            MapperXmlFormatter(PlatformXmlFragmentHost(project))
+            MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project))
                 .format(text, XmlCodeStyle(), SqlCodeStyle())
         })
 

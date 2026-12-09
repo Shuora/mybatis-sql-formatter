@@ -36,7 +36,7 @@ class GoldenFormatTest(
         val host = XmlFragmentHost { _ ->
             MapperDocument.parse(case.expected)?.body ?: case.expected
         }
-        val formatter = MapperXmlFormatter(host)
+        val formatter = MapperXmlFormatter(xmlHost = host)
 
         val actual = formatter.format(case.input, XmlCodeStyle(), SqlCodeStyle())
         GoldenAssert.assertEqualsGolden(case, actual)
