@@ -139,8 +139,6 @@ class DynamicStatementFormatterTest {
 
         val mapper = mapper(
             """
-            <select id="setCase"><set>name = #{name}</set></select>
-            <select id="trimCase"><trim prefix="WHERE" prefixOverrides="AND">AND a = #{a}</trim></select>
             <select id="chooseCase"><choose><when test="x != null">AND a = #{a}</when><otherwise>AND b = #{b}</otherwise></choose></select>
             <select id="includeCase"><include refid="userColumns"/></select>
             <select id="bindCase"><bind name="orderColumn" value="name"/></select>
@@ -155,6 +153,128 @@ class DynamicStatementFormatterTest {
         assertEquals("deferred statements must reach the SQL Layer untouched", mapper, output)
         assertTrue("deferred statements must not reach the SQL engine", engine.islands.isEmpty())
     }
+
+    @Test
+    fun `set keeps leading and trailing commas anchored in place and adds no comma`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="setCase">
+            UPDATE users
+            <set>
+            name = #{name},
+            age = #{age},
+            , status = #{status}
+            </set>
+            WHERE id = #{id}
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "setCase")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "UPDATE users",
+                "<set>",
+                "    name = #{name}, age = #{age}, , status = #{status}",
+                "</set>",
+                "WHERE id = #{id}",
+            ),
+            lines,
+        )
+
+        // Commas are anchored punctuation, not MyBatis runtime suffixOverrides work: the formatter
+        // neither strips the trailing comma after the last SET assignment nor moves it elsewhere,
+        // and it never adds a comma the source did not carry.
+        assertEquals("comma count must be conserved", mapper.countOccurrence(','), output.countOccurrence(','))
+        assertTrue(
+            "trailing comma after the last SET assignment stays in place",
+            output.contains("age = #{age},"),
+        )
+        assertTrue(
+            "leading comma of the kept assignment stays ahead of its column",
+            output.contains(", status = #{status}"),
+        )
+        assertEquals("three carved islands reach the SQL engine", 3, engine.islands.size)
+        assertTrue(engine.islands.none { it.contains("<") })
+        assertTrue(engine.islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
+        assertConserved("set comma statements", collect(mapper), collect(output))
+    }
+
+    @Test
+    fun `empty paired and self-closing set tags are retained, not deleted, and own no island`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="emptyPaired"><set></set></select>
+            <select id="emptySelfClose"><set/></select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertTrue("paired empty <set> open and close tags must survive", output.contains("<set>") && output.contains("</set>"))
+        assertTrue("self-closing empty <set/> must survive byte-for-byte", output.contains("<set/>"))
+        assertTrue("an empty <set> carries no SQL island", engine.islands.isEmpty())
+        assertConserved("empty set statements", collect(mapper), collect(output))
+
+        val second = formatter.formatMapper(output, style, indentSize)
+        assertEquals("empty set output must be idempotent", output, second)
+    }
+
+    @Test
+    fun `trim tag source and override attribute values stay byte-identical, nested island carved`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val trimOpen = "<trim prefix=\"WHERE\" prefixOverrides=\"AND |OR \" suffixOverrides=\",\">"
+        val mapper = mapper(
+            """
+            <select id="trimCase">
+            SELECT id FROM users
+            $trimOpen
+            <if test="name != null">AND name = #{name}</if>
+            </trim>
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "trimCase")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "SELECT id FROM users",
+                trimOpen,
+                "    <if test=\"name != null\">",
+                "        AND name = #{name}",
+                "    </if>",
+                "</trim>",
+            ),
+            lines,
+        )
+
+        // prefix / suffix / prefixOverrides / suffixOverrides attribute bytes — including the
+        // trailing space and pipe inside prefixOverrides — are copied verbatim; the SQL engine
+        // never sees an attribute value.
+        assertTrue("trim open tag and every attribute value survive byte-for-byte", output.contains(trimOpen))
+        assertTrue(output.contains("</trim>"))
+        assertEquals("two carved islands reach the SQL engine", 2, engine.islands.size)
+        assertTrue(engine.islands.none {
+            it.contains("prefixOverrides") || it.contains("suffixOverrides") || it.contains("prefix=")
+        })
+        assertConserved("trim statements", collect(mapper), collect(output))
+    }
+
+    private fun String.countOccurrence(c: Char): Int = count { it == c }
 
     @Test
     fun `one failed island aborts the whole statement with no half reformatted island`() {
