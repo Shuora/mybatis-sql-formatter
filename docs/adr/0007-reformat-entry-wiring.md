@@ -9,6 +9,7 @@ Status: accepted
 - ADR-0001（spike #4 追加 Decision）：生产入口选 `AnActionListener`，订阅 `AnActionListener.TOPIC`，在动作派发层观察 `ReformatCode`；`PostFormatProcessor` 仅留作未来辅助后处理，不进生产注册。
 - ADR-0004：`MapperXmlFormatter.format(text, XmlCodeStyle, SqlCodeStyle)` 是 IDE-free 纯函数；样式在平台边界层从当前 `CodeStyleSettings` 拷贝成不可变快照；入口不把 Project / PSI / `CodeStyleSettings` 传进纯函数。
 - ADR-0005（#9）：`MapperXmlDetector.isMapperXml(text, fileName)` 纯文本判定；文件类型 / 扩展名只是读取前快筛，内容判定权威。
+- spike #8（`docs/research/spike-undo-cancel-perf.md`）：一个 `WriteCommandAction` 包住全部文档事件即合并为 1 个撤销步骤；取消是协作式的，计划阶段只读、逐岛检查点、写命令前再检查；2000 行 XML 层代理路径中位 65 ms，SQL Layer 成本本机未测。
 - Coexistence Contract：不注册 `lang.formatter`、不实现 `CustomFormattingModelBuilder`、不碰 `LanguageFormattingRestriction`。
 - 入口必须无副作用失败：任何异常记录日志、文档不动，不冒泡到 IDEA 的 ReformatCode 流程。
 
@@ -41,7 +42,7 @@ Status: accepted
 4. **Mapper 内容判定**：取 `Document` 原文调用 `MapperXmlDetector.isMapperXml(text, file.name)`；false 直接返回，文档不动。
 5. **取快照 + 调用纯函数**：每次格式化都从当前 `CodeStyleSettings` 重新拷贝 `XmlCodeStyle` / `SqlCodeStyle`，不跨次缓存；调用 `formatter.format(original, xml, sql)`。
 6. **相同则不写**：`formatted == original` 时不写 Document——避免空编辑与无意义撤销点；也不产生命令。
-7. **整体替换**：文本不同时，在一个写命令内把整个 Document 替换为 `formatted`。撤销单位留给 #12 精修；本票保证一次 Reformat 只产生一个写命令，不写多个碎片区域。
+7. **整体替换**：文本不同时，在一个 `WriteCommandAction` 内把整个 Document 替换为 `formatted`。spike #8 §3（1b）实测一个写命令包住全部文档事件即合并为 1 个撤销步骤；#12 精修替换粒度（顶层元素 / SQL Island 级）时必须保持同一命令边界，不退化出 N 个撤销步骤（spike #8 §3 1c、风险 3）。本票不写多个碎片区域。
 
 顺序理由：先廉价且无副作用的身份 / 上下文判断，再读文本与样式；识别否定发生在任何写操作之前；样式快照只对已识别的 Mapper 读取。
 
@@ -81,8 +82,11 @@ headless IC 2026.2.6 实测：在 `fireAfterActionPerformed` 期间同步跑写�
 ## 后果与未验证
 
 - 选区 / Minimal Complete Element 的 TextRange 尚未解析：当前入口把整个 Document 文本交给纯函数；选区扩展与元素级范围归 #13。Issue #10 AC 中“有选区传正确 TextRange、无选区传整文件”在本票以整文件范围落地，选区路径待 #13。
-- 撤销粒度、取消、大文件性能、失败提示去重：归 #12 / #16。
+- 撤销：当前整文件 `setText` 在一个写命令内，撤销步数符合 spike #8 1b；元素 / Island 级替换与命令分组由 #12 落地，保持一次格式化一个撤销单位。
+- 取消与进度：协作式取消需要计划阶段只读、逐岛检查点、写命令前再检查（spike #8 §4、§7 推荐形状）；本票格式化器仍是透传，未引入进度指示器与检查点，归两层格式化 ticket。`ProcessCanceledException` 与其他异常一样由入口兜底，文档保持原样。
+- 性能边界：spike #8 §5 实测 XML 层代理 2000 行中位 65 ms（目标 1 秒内有 ~15 倍余量）；SQL Layer 临时文档 / formatter / 方言成本本机未测，分段阈值待 SQL spike。
+- 失败提示去重：归 #16。
 - 延迟写与平台 ReformatCode 自身格式化的先后组合：本票格式化器仍是透传，组合顺序留给两层排版 ticket；入口先观察动作、延迟写在平台动作之后。
-- MBC 3.7.3 + IDEA 2026.2 真机验证未做（spike §7 清单）；动作被禁用 / 被 MBC 动作吞掉的失败模式未在本机复现。
+- MBC 3.7.3 + IDEA 2026.2 真机验证未做（spike #4 §7 清单）；动作被禁用 / 被 MBC 动作吞掉的失败模式未在本机复现。
 - `CodeStyleSettingsManager.currentSettings` 在当前平台标 deprecated；功能可用，若后续平台移除再换 provider 路径。
 - 生产 `plugin.xml` listener 由容器实例化：headless 测试以相同 TOPIC 手动订阅并注入 fake；真实 IDE 启动后的 listener 装载未在 headless 复核。
