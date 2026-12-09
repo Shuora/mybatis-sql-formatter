@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter
 
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
@@ -25,9 +26,14 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
  * collaborator reformats baseline-eligible Pure SQL Statement islands first; the XML Layer then
  * lays out the whole mapper skeleton on the SQL-step output through the injected [xmlHost]. Each
  * collaborator being `null` keeps that layer out; both `null` reproduces the original pass-through
- * seam, which is what the default constructor and the pure-JUnit golden host use. The four-arg
- * overload is the collaborator injection seam; the three-arg [format] shape and the detector gate
- * are unchanged.
+ * seam, which is what the default constructor and the pure-JUnit golden host use.
+ *
+ * The four-arg overload is the collaborator injection seam. The stored constructor [failureSink]
+ * observes layer degradations without changing the return (issue #29, ADR-0014); the stored
+ * constructor [progress] is the per-run default used by the three- and four-arg overloads, so
+ * injected test fakes overriding those overloads keep intercepting the entry without knowing about
+ * the progress parameter. The five-arg overload supplies a plan-phase [FormatProgress] for issue
+ * #30 (phase names, island-level fraction and cooperative cancel checkpoints).
  *
  * The class and [format] are `open` only as a test seam (ADR-0004 §1, ADR-0007): the headless
  * integration tests inject a recording fake subclass to observe that the ReformatCode entry
@@ -38,11 +44,15 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
  * @param xmlHost boundary-supplied XML fragment formatter (issue #13); `null` skips the XML step.
  *   The production entry supplies a [PlatformXmlFragmentHost] bound to the current Project; pure
  *   JUnit tests inject a scripted fake.
+ * @param failureSink boundary-supplied degradation observer (issue #29); defaults to a no-op sink.
+ * @param progress per-run plan-phase progress; defaults to [FormatProgress.NONE] for seams without
+ *   a background task indicator (pure-JUnit fakes, golden hosts).
  */
 open class MapperXmlFormatter(
     private val sqlStatementFormatter: PureSqlStatementFormatter? = null,
     private val xmlHost: XmlFragmentHost? = null,
     private val failureSink: FailureSink = FailureSink.NONE,
+    private val progress: FormatProgress = FormatProgress.NONE,
 ) {
     open fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String =
         format(text, xmlStyle, sqlStyle, sqlStatementFormatter)
@@ -56,6 +66,18 @@ open class MapperXmlFormatter(
         xmlStyle: XmlCodeStyle,
         sqlStyle: SqlCodeStyle,
         sqlStatementFormatter: PureSqlStatementFormatter?,
+    ): String = format(text, xmlStyle, sqlStyle, sqlStatementFormatter, progress)
+
+    /**
+     * Five-arg overload: the [progress] receives SQL-island and XML-layout phase updates and the
+     * cancellation checkpoints between chunks and layers (issue #30).
+     */
+    open fun format(
+        text: String,
+        xmlStyle: XmlCodeStyle,
+        sqlStyle: SqlCodeStyle,
+        sqlStatementFormatter: PureSqlStatementFormatter?,
+        progress: FormatProgress,
     ): String {
         if (!MapperXmlDetector.isMapperXml(text)) return text
         // SQL step first (ADR-0010 §5), XML step second; the XML layer preserves SQL island token
@@ -65,8 +87,8 @@ open class MapperXmlFormatter(
         val afterSql = if (sqlStatementFormatter == null) {
             text
         } else {
-            sqlStatementFormatter.formatMapper(text, sqlStyle, xmlStyle.indentSize)
+            sqlStatementFormatter.formatMapper(text, sqlStyle, xmlStyle.indentSize, progress)
         }
-        return XmlLayerFormatter(xmlHost, failureSink).format(afterSql)
+        return XmlLayerFormatter(xmlHost, failureSink, progress).format(afterSql)
     }
 }

@@ -338,6 +338,7 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
             "updateWithSet",
             "selectWithTrim",
             "selectWithInclude",
+            "selectWithChoose",
             "insertWithSelectKeyBefore",
             "updateWithSelectKeyAfter",
         )
