@@ -146,6 +146,18 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 - **保守边界**：嵌套内部出现本票未支持的标签（`bind`、#23 CDATA、注释、未注册标签）时，嵌套 strict 管线返回 `null`，父整条 statement 原样；golden `dynamic-selectkey-unsupported-nested` 覆盖该路径。嵌套内部复用受支持标签（`if` / `where` / `set` / `trim` / `foreach` / `include` / `choose` 分支）理论上走同一条嵌套 strict 路径，但本票无专用 JUnit / golden 覆盖。
 - 组合 fixture 的 `insertWithSelectKeyBefore` / `updateWithSelectKeyAfter` 归入 `DYNAMIC_IDS`，`insertWithSelectKeyDeferred` 留在 `DEFERRED_IDS`；golden 三例：`dynamic-selectkey-before`、`dynamic-selectkey-after`、`dynamic-selectkey-unsupported-nested`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
 
+### 10. #22 OGNL 表达式与属性值字节守恒：锁定既有保护边界，不新增 part 模型
+
+本票（GitHub issue #22）核查后**未发现**某条生产路径会把属性值送进 SQL 引擎，或让 `BackfillPolicy.SQL_WORD_CASE` 的大小写放宽改写 OGNL：既有保护边界已由 #17 / #18 / #21 / #24 建立，本票只补测试锁定、一个可复用的属性值守恒断言设施与一个 IU 真实链路 golden，**生产代码零改动**，也不引入新 `DynamicPart` 类型、新岛归属规则、新失败类别或新设置项。
+
+- **标签源码不进岛**：切分器把 open / close / self-close 标签（标签名 + 每个属性名 + 属性值）作为 `BoundaryTagPart` / `OpaquePart` / `NestedStatementPart` 的精确源码切片；汇编器逐字复制切片，`reformIsland` 只收到标签之间雕刻出来的岛文本。`test` 表达式、`collection` / `item` / `index` / `separator` / `open` / `close`、`refid`、`prefixOverrides` / `suffixOverrides`、`<property>` 的 `name` / `value` 都不会被 SQL formatter 看见。
+- **属性值是回填保护 span**：`TokenAnchoredBackfill` 把引号属性值归类为 `ATTR_VALUE`，与 `PLACEHOLDER` / `CDATA` / `COMMENT` / `ENTITY` 同属 `PROTECTED_KINDS`，在 `STRICT` 与 `SQL_WORD_CASE` 两种策略下都逐字节严格锚定；SQL 层允许的“普通 WORD 仅大小写不同”放宽不跨进保护 span。因此 OGNL 里长得像 SQL 关键字的 token（`and`、`in`、`like`、`order`、`group`）不会被当关键字改大小写，属性引号类型（单 / 双）也不会被切换。
+- **属性值内的 `${...}` 随标签源码复制**：`PlaceholderGuard` 只遮蔽岛文本里的占位符；属性值中的 `${prefix}List`、`${prefix}columns` 等替换切片不经过哨兵、不经过引擎，随标签切片逐字保留。
+- **失败安全而非静默改写**：若平台 XML host 切换了属性引号、解码了属性值内实体或重排了属性，回填在 `ATTR_VALUE` 锚点失配（`PROTECTED_SPAN_MISMATCH`），按 ADR-0006 整条 statement / 文档原文落地；格式化器不会写出半个被改写的属性。
+- **覆盖形态**（纯 JUnit `dynamic/OgnlConservationTest.kt` + golden `dynamic-ognl-preserved`）：`and` / `or` / `!=` / `==` / `''` / 括号嵌套 / `.length()` / `.size()` / `@Class@method()` / 三元 `?:` / 单双引号混用 / `&amp;&amp;` / `&lt;` / `&gt;` / `&quot;` / `&apos;` 实体形式；属性值 `${...}`；关键字形状 OGNL token 的小写原貌；单 / 双引号属性；trim override 字符串（含尾空格与 `|`）。
+- **可复用断言设施**：`test/AttributeConservation.kt` 按文档顺序提取 `name="value"` / `name='value'` 切片（属性名、引号字符、内层原始字节），`assertConserved` 逐位比对计数、名称、引号与值字节；CDATA 与 XML 注释内部不计入库存。口径与 `test/PlaceholderConservation.kt`、`test/EntityConservationAssert.kt` 对齐，供 #28 幂等 / 失败去重复用，不重复造库存解析。
+- **为什么不需要新 ADR**：本票不改变岛归属、part 模型、失败语义或用户可见行为；OGNL 守恒只是 ADR-0006 受保护 span 契约、ADR-0012 空白所有权（只让空白在锚点之间变化）与 ADR-0015 占位符守卫在动态标签属性上的显式锁定。新决策缺失，故在 0016 追加本节，而不是另立 ADR。
+
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
 - IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
@@ -162,6 +174,6 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 ## 相关位置
 
 - 生产：`dynamic/DynamicTagFamily.kt`、`dynamic/DynamicTagRegistry.kt`、`dynamic/DynamicStatement.kt`、`dynamic/DynamicStatementSplitter.kt`、`dynamic/DynamicStatementFormatter.kt`、`sql/SqlIslandReformer.kt`、`sql/PureSqlStatementFormatter.formatStatementBody`、`MapperXmlFormatter.format`。
-- 测试：`dynamic/DynamicStatementFormatterTest.kt`、`dynamic/DynamicStatementPlatformTest.kt`、`sql/PureSqlStatementFormatterTest.kt`、`combination/WholeFileCombinationTest.kt`、`combination/WholeFileCombinationPlatformTest.kt`、`testData/golden/dynamic-*/`。
-- 交接：`notes/17-dynamic-core.md`（扩展点复现命令、未验证项、给后续 ticket 的一句话指引）。
+- 测试：`dynamic/DynamicStatementFormatterTest.kt`、`dynamic/DynamicStatementPlatformTest.kt`、`dynamic/OgnlConservationTest.kt`（#22）、`test/AttributeConservation.kt`（#22 属性值守恒设施，#28 复用）、`sql/PureSqlStatementFormatterTest.kt`、`combination/WholeFileCombinationTest.kt`、`combination/WholeFileCombinationPlatformTest.kt`、`testData/golden/dynamic-*/`。
+- 交接：`notes/17-dynamic-core.md`（扩展点复现命令、未验证项、给后续 ticket 的一句话指引）、`notes/22-ognl.md`（#22 OGNL 守恒边界、测试设施与复现命令）。
 - 上游：ADR-0006 受保护 span 与失败安全、ADR-0010 SQL Layer 编排、ADR-0012 空白所有权、ADR-0015 占位符哨兵守卫。

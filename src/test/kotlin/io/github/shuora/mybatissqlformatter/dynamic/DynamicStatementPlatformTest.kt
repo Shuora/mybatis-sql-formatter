@@ -9,6 +9,7 @@ import io.github.shuora.mybatissqlformatter.sql.TempSqlDocumentFormatter
 import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
+import io.github.shuora.mybatissqlformatter.test.AttributeConservation
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.assertConserved
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.collect
 import io.github.shuora.mybatissqlformatter.test.TestDataPaths
@@ -47,6 +48,9 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
 
             val output = runInWriteCommand { chainedFormatter().format(input, xmlStyle, sqlStyle) }
             assertConserved("whole file '$case'", collect(input), collect(output))
+            // Issue #22: ordered attribute inventory (name, quote, inner bytes) conserved on the
+            // real SQL + XML chain — OGNL expressions and `${...}` substitutions never rewrite.
+            AttributeConservation.assertConserved("whole file '$case'", input, output)
 
             if (TempSqlDocumentFormatter.isSqlSupportPresent()) {
                 val expectedFile = dir.resolve("expected.xml")
@@ -167,6 +171,7 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-selectkey-before",
             "dynamic-selectkey-after",
             "dynamic-selectkey-unsupported-nested",
+            "dynamic-ognl-preserved",
         )
 
         val DYNAMIC_OPEN_TAGS = mapOf(
@@ -184,6 +189,8 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
                 """<selectKey keyProperty="id" order="BEFORE" resultType="long" keyColumn="id">""",
             "dynamic-selectkey-after" to
                 """<selectKey keyProperty="id" order="AFTER" resultType="java.lang.Integer" databaseId="mysql">""",
+            "dynamic-ognl-preserved" to
+                """<foreach collection="${'$'}{prefix}List" item="${'$'}{prefix}Item" index="idx" separator="," open="(" close=")">""",
         )
 
         val BRANCH_OPEN_TAGS = mapOf(
@@ -196,11 +203,13 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-include-self-close" to """<include refid="userColumns"/>""",
             "dynamic-include-middle" to """<include refid="userColumns"/>""",
             "dynamic-include-prefix-refid" to """<include refid="${'$'}{prefix}userColumns">""",
+            "dynamic-ognl-preserved" to """<include refid="${'$'}{prefix}preservedColumns">""",
         )
 
         val INCLUDE_PROPERTY_TAGS = mapOf(
             "dynamic-include-property" to """<property name="prefix" value="u"/>""",
             "dynamic-include-prefix-refid" to """<property name="prefix" value="${'$'}{prefix}"/>""",
+            "dynamic-ognl-preserved" to """<property name="prefix" value="${'$'}{prefix}"/>""",
         )
     }
 }
