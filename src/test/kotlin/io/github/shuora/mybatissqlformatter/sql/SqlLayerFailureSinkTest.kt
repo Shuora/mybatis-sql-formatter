@@ -109,16 +109,26 @@ class SqlLayerFailureSinkTest {
     fun `successful formatting records no failure`() {
         val sink = RecordingSink()
         val body = "select  id,  name from  users where id = #{id} and status = 'ACTIVE'"
-        val formatted = "select\n  id,\n  name\nfrom\n  users\nwhere\n  id = #{id} and status = 'ACTIVE'"
-        val expected = TokenAnchoredBackfill.backfill(body, formatted, BackfillPolicy.SQL_WORD_CASE) as BackfillResult.Success
-        val engine = FixedEngine(SqlIslandOutcome.Available(formatted, "Generic"))
+        // The engine receives the placeholder-masked island (issue #20 / ADR-0015): the fake
+        // canonicalizes whitespace on the masked text, and the expected result restores the
+        // captured placeholder slices through the same PlaceholderGuard round-trip the formatter
+        // uses. The assertion therefore does not depend on how the engine treats placeholders.
+        val masked = PlaceholderGuard.mask(body)
+        val formattedMasked = canonicalize(masked.masked)
+        val backfill = TokenAnchoredBackfill.backfill(masked.masked, formattedMasked, BackfillPolicy.SQL_WORD_CASE)
+            as BackfillResult.Success
+        val expected = PlaceholderGuard.restore(backfill.text, masked.placeholders)!!
+        val engine = FixedEngine(SqlIslandOutcome.Available(formattedMasked, "Generic"))
         val formatter = PureSqlStatementFormatter(engine, sink.sink())
 
         val result = formatter.formatBody(body, style)
 
-        assertEquals(expected.text, result)
+        assertEquals(expected, result)
         assertTrue("a successful layer records no sink event", sink.events.isEmpty())
     }
+
+    private fun canonicalize(sql: String): String =
+        Regex("\\s+").replace(sql.trim(), " ")
 
     private companion object {
         val MAPPER_WITH_SELECT = """
