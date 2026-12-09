@@ -1,0 +1,18 @@
+IU 2026.2.6 target set: gw cleanTest test --no-build-cache -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 --tests *Mbc* --tests *Golden* --tests *Combination* --tests *Idempot*
+TOTAL tests=72 failures=0 errors=0 skipped=0 suites=15
+
+TEST-io.github.shuora.mybatissqlformatter.combination.WholeFileCombinationPlatformTest.xml: tests=3 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.combination.WholeFileCombinationTest.xml: tests=5 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementPlatformTest.xml: tests=1 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.entry.MapperCoexistencePlatformTest.xml: tests=1 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.entry.MbcCoexistencePlatformTest.xml: tests=3 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.golden.GoldenAssertTest.xml: tests=1 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.golden.GoldenFormatTest.xml: tests=19 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.idempotency.IdempotencyCoverageTest.xml: tests=5 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.idempotency.IdempotencyPlatformTest.xml: tests=3 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.idempotency.IdempotencyPureSeamTest.xml: tests=23 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.spike.PerformanceIdempotencySpikeTest.xml: tests=3 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.sql.PlaceholderPreservationPlatformTest.xml: tests=1 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatterPlatformTest.xml: tests=1 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.sql.SqlFragmentWrapPlatformTest.xml: tests=1 failures=0 errors=0 skipped=0
+TEST-io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatterPlatformTest.xml: tests=2 failures=0 errors=0 skipped=0

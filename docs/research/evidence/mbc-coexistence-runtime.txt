@@ -1,0 +1,33 @@
+# Issue #31 MBC coexistence runtime report
+
+IDEA build: IU-262.13037.15
+SQL support present: true
+
+This plugin: id=io.github.shuora.mybatissqlformatter descriptorInstalled=true
+MBC plugin: id=com.ccnode.codegenerator.MyBatisCodeHelperPro descriptorInstalled=true version=3.7.3+2321
+MBC evidence in runtime: restriction=true completion=true navigationAction=true generationAction=true
+
+LanguageFormattingRestriction extensions (owner, class):
+- owner=com.intellij class=com.intellij.formatting.ExcludedFileFormattingRestriction
+- owner=com.intellij class=com.intellij.lang.InvalidPsiAutoFormatRestriction
+- owner=com.ccnode.codegenerator.MyBatisCodeHelperPro class=com.ccnode.codegenerator.V.j
+
+CompletionContributor extensions owned by MBC:
+- class=com.ccnode.codegenerator.view.completion.g
+- class=com.ccnode.codegenerator.view.completion.e
+- class=com.ccnode.codegenerator.view.completion.a.i
+- class=com.ccnode.codegenerator.view.completion.a.f
+- class=com.ccnode.codegenerator.view.completion.f
+- class=com.ccnode.codegenerator.view.completion.l
+- class=com.intellij.lang.a.a.a
+- class=com.ccnode.codegenerator.O.a
+- class=com.ccnode.codegenerator.P.o
+- class=com.ccnode.codegenerator.C.d
+
+MBC actions registered:
+- navigation 'MybatisProGoToXml': true
+- generation 'MybatisCodeHelperProgencodeusingalt': true
+
+Logged errors captured by the test framework: 0
+
+MBC formatter setting probe: MBC formatter state not reachable as an application/project service from the headless runtime; left at out-of-box default (see docs/research/mbc-coexistence-e2e.md)

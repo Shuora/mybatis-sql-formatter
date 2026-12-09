@@ -59,6 +59,18 @@ Status: accepted
 
 撤销栈边界（与 #13 / #16 的分工）：真实 XML 层在临时内存 PSI 上开自己的 detached `WriteCommandAction`；该命令不引用 Mapper Document，但 headless `UndoManagerImpl` 仍把它记为项目级命令。入口自身 `Unchanged` 不开写命令的保证，由 `FormatSessionTransactionTest.testUnchangedResult_noUndoPointAndNoDocumentWrite` 和本票 entry no-undo 用例锁定；层内 detached 命令的撤销归属属于 #13 / #16 复核范围，本票不改 `xml/`、`sql/` 内部。
 
+### 5. Issue #31：MBC 3.7.3 真实插件装载共存实测（2026-12-10）
+
+#31 在 headless IU 2026.2.6 测试运行时里通过 `testLocalPlugin` 同时装载 MBC `com.ccnode.codegenerator.MyBatisCodeHelperPro` 3.7.3+2321 与本插件，对 §1 的隔离决策补了一层真实插件证据；**没有引入新的共存规则，也没有放宽 §1 的注册面审计**，因此证据追加在本 ADR 而不是新开 ADR：
+
+- **装载无错误**：`idea.log` 同时记录 `MyBatisCodeHelperPro (3.7.3+2321)` 与 `Mybatis SQL Formatter (0.1.0)`；ERROR 级 0 行、`PluginException` 0 行；TestLogger 捕获的 MBC 归属 ERROR 为 0。
+- **restriction 在场但不阻断本插件整文件回填**：MBC 的 `LanguageFormattingRestriction` 实现 `com.ccnode.codegenerator.V.j` 已注册；本插件仍不注册任何 restriction（既有断言保持），Mapper XML 在该 restriction 在场条件下经真实 ReformatCode 动作整文件格式化，产出与不装 MBC 时由 IU 真实链路抽取的 golden `mbc-coexistence-basic/expected.xml` 逐字符一致，第二遍稳定（`IdempotencyAssert`）。
+- **普通 XML 在 MBC 在场下仍等于平台基线**：4 类非 Mapper XML（Spring beans、Maven project、logback、无 namespace 伪 mapper）经真实 ReformatCode 后与独立 `CodeStyleManager.reformat` 基线逐字符相等。
+- **MBC 扩展/动作注册证据**：10 条 MBC `CompletionContributor`、跳转动作 `MybatisProGoToXml`、生成动作 `MybatisCodeHelperProgencodeusingalt` 在运行时存在；Pro 功能受付费授权约束，其功能性未在 headless 验证（许可限制，非冲突）。
+- **`No formatter` 前提**：MBC formatter state 在 headless 运行时不可反射取得，未伪造开关；本插件不进入 MBC formatter 选择链路的隔离论证见 `docs/research/mbc-coexistence-e2e.md` §4。
+
+完整命令、计数（IC 355 / IU 72，均 0 failures / 0 errors / 0 skipped）、日志摘录、前后 diff 与未验证清单见 `docs/research/mbc-coexistence-e2e.md`。
+
 ## 拒绝的替代
 
 - **注册 `lang.formatter` 用 `order` 压过 MybatisX**：ADR-0001 已拒绝；一个语言只有一个 builder 生效，再写第三个 formatter 是三方竞争。

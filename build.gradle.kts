@@ -18,6 +18,28 @@ val platformHasDatabaseTools: Boolean = platformPath?.let {
     File(it).resolve("plugins/DatabaseTools").isDirectory
 } ?: false
 
+// Issue #31: optional local MyBatisCodeHelperPro 3.7.3 plugin directory attached to the test
+// runtime so the coexistence E2E runs against two real plugin descriptors (MBC + this plugin), not a
+// descriptor-level simulation. MBC depends on com.intellij.modules.java, which Community does not
+// provide, so the attachment is gated on the local Ultimate platform (DatabaseTools present) and on
+// the prepared plugin directory existing on disk. `-PattachMbc=false` disables it;
+// `-PmbcPluginPath=/path/to/MyBatisCodeHelper-Pro` overrides the prepared directory. The test class
+// degrades to skipped assertions when MBC is absent rather than failing the IC leg.
+//
+// The prepared directory is produced by `scripts/prepare-mbc-test-plugin.sh`: MBC 3.7.3 bundles a
+// Kotlin 1.9 stdlib/reflect that shadows the platform Kotlin 2.4 stdlib on the shared headless test
+// classpath and trips "Debug metadata version mismatch: Expected 1, got 2" fatal coroutine errors
+// during project setup (see docs/research/mbc-coexistence-e2e.md §5). The script prunes those bundled
+// Kotlin and JetBrains annotations jars so the platform Kotlin runtime wins.
+val mbcPluginDir: File? = run {
+    val configured = providers.gradleProperty("mbcPluginPath").orNull?.takeIf { it.isNotBlank() }
+    val candidate = configured?.let { File(it) } ?: File("/home/shuora/.cache/msf-agent/mbc/v373/attached/MyBatisCodeHelper-Pro")
+    candidate.takeIf { it.isDirectory }
+}
+val attachMbc: Boolean = providers.gradleProperty("attachMbc").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?.let { it != "false" && it != "0" } ?: true
+
 dependencies {
     testImplementation("junit:junit:4.13.2")
 
@@ -32,6 +54,11 @@ dependencies {
 
         if (platformHasDatabaseTools) {
             bundledPlugin("com.intellij.database")
+        }
+
+        // Issue #31: real MBC 3.7.3 plugin in the IU test runtime, side by side with this plugin.
+        if (platformHasDatabaseTools && mbcPluginDir != null && attachMbc) {
+            testLocalPlugin(mbcPluginDir)
         }
     }
 }
