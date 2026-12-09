@@ -37,9 +37,9 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *    every attribute value stay verbatim and never become SQL islands; the referenced `<sql>` fragment
  *    is neither resolved nor inlined, and no other mapper file is read. A body holding an opaque
  *    markup part is routed to the dynamic formatter, never to the pure-island batch.
- *  * Deferred families — `<choose>`/`<when>/<otherwise>` (#19), `<bind>` (follow-up), `<selectKey>`
- *    (#24) — and bodies carrying a CDATA section (#23) or an XML comment stay completely untouched,
- *    as does anything the splitter rejects as malformed. Tag eligibility is table-driven by
+ *  * Deferred families — `<bind>` (follow-up), `<selectKey>` (#24) — and bodies carrying a CDATA
+ *    section (#23) or an XML comment stay completely untouched, as does anything the splitter rejects
+ *    as malformed. Tag eligibility is table-driven by
  *    [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable

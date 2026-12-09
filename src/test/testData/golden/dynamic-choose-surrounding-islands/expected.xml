@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.DynamicChooseIslandMapper">
+    <select id="searchWithChoose" resultType="com.example.User">
+        SELECT id, email
+        FROM users
+        <choose>
+            <when test="vip != null">
+                AND vip = #{vip}
+            </when>
+            <otherwise>
+                AND vip = false
+            </otherwise>
+        </choose>
+        ORDER BY email
+    </select>
+</mapper>

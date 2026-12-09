@@ -99,24 +99,27 @@ object DynamicTagRegistry {
                 "byte-identical; the trim wrapper does not compute its runtime prefix / suffix.",
         )
 
-        // TODO(#19): <choose>/<when>/<otherwise> branch group.
+        // Landed in #18: mutually exclusive branch group; <choose> groups branches and carries
+        // no SQL island of its own.
         register(
             "choose",
             DynamicTagFamily.BRANCH,
-            DynamicSupport.DEFERRED,
-            "#19: <choose> branch group; only the selected <when>/<otherwise> body is a SQL island at runtime.",
+            DynamicSupport.SUPPORTED,
+            "landed in #18: <choose> groups <when>/<otherwise> branches and owns no SQL island itself; " +
+                "whitespace between <choose> and the first branch produces no empty island line.",
         )
         register(
             "when",
             DynamicTagFamily.BRANCH,
-            DynamicSupport.DEFERRED,
-            "#19: <when> branch condition and body.",
+            DynamicSupport.SUPPORTED,
+            "landed in #18: <when> keeps its test attribute byte-identical; the branch body is one SQL island.",
         )
         register(
             "otherwise",
             DynamicTagFamily.BRANCH,
-            DynamicSupport.DEFERRED,
-            "#19: <otherwise> fallback branch body.",
+            DynamicSupport.SUPPORTED,
+            "landed in #18: the <otherwise> fallback body is one SQL island; an empty self-closing or empty " +
+                "paired tag is kept verbatim and is neither expanded nor collapsed.",
         )
 
         // #21: <include> stays an opaque reference — tag, <property> children and every attribute
