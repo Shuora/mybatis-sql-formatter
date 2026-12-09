@@ -4,6 +4,7 @@ build/
 out/
 .idea/
 *.iml
+.kotlin/
 
 # Local reference copies (third-party docs and other project docs)
 docs/intellij-sdk-docs/
