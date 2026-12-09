@@ -1,0 +1,36 @@
+Spike #4 evidence: ReformatCode entry-point probes
+
+Repository: Shuora/mybatis-sql-formatter, worktree wt/t4, branch ticket/4-spike-reformat-entry
+Command: /home/shuora/.cache/msf-agent/bin/gw test --tests "*ReformatEntrySpikeTest*"
+Result: BUILD SUCCESSFUL (GW_EXIT=0); 6 testcases; 0 failures/errors.
+Platform: headless local IntelliJ Community 2026.2.6 (/home/shuora/.local/ide-ic), JDK 25,
+IntelliJ Platform Gradle Plugin 2.20.1, Kotlin 2.4.21, test-framework 262.13037.15.
+MBC 3.7.3 is NOT installed in this environment; restriction behavior is inference-only.
+
+XML: TEST-io.github.shuora.mybatissqlformatter.spike.ReformatEntrySpikeTest.xml  testcases=6 failure/error elements=0
+  - testcase: testMapperXmlWithSelection_actionListenerRecordsSelection
+  - testcase: testPlainXmlWithSelection_actionListenerRecordsSelection
+  - testcase: testPlainXmlWithoutSelection_actionListenerFires
+  - testcase: testMapperXmlWithoutSelection_bothProbesFire
+  - testcase: testNonXmlJavaFile_actionListenerStillFires
+  - testcase: testReformatTwice_listenerFiresOncePerAction_postCountStablePerRun
+
+--- probe observations (test system-out) ---
+<system-out><![CDATA[SPIKE-OBSERVATION(PostFormatProcessor/processText) file=UserMapper.xml fileType=XML language=XML rootTag=mapper explicit=true
+SPIKE-OBSERVATION(AnActionListener/afterActionPerformed) actionId=ReformatCode actionClass=com.intellij.codeInsight.actions.ReformatCodeAction file=UserMapper.xml fileType=XML selection=true selectionLength=10 explicit=false
+SPIKE-OBSERVATION(PostFormatProcessor/processText) file=plain.xml fileType=XML language=XML rootTag=configuration explicit=true
+SPIKE-OBSERVATION(AnActionListener/afterActionPerformed) actionId=ReformatCode actionClass=com.intellij.codeInsight.actions.ReformatCodeAction file=plain.xml fileType=XML selection=true selectionLength=6 explicit=false
+SPIKE-OBSERVATION(PostFormatProcessor/processText) file=plain.xml fileType=XML language=XML rootTag=configuration explicit=true
+SPIKE-OBSERVATION(AnActionListener/afterActionPerformed) actionId=ReformatCode actionClass=com.intellij.codeInsight.actions.ReformatCodeAction file=plain.xml fileType=XML selection=false explicit=false
+SPIKE-SUMMARY plainXmlWithoutSelection postProcessorCount=1 actionListenerCount=1
+SPIKE-OBSERVATION(PostFormatProcessor/processText) file=UserMapper.xml fileType=XML language=XML rootTag=mapper explicit=true
+SPIKE-OBSERVATION(AnActionListener/afterActionPerformed) actionId=ReformatCode actionClass=com.intellij.codeInsight.actions.ReformatCodeAction file=UserMapper.xml fileType=XML selection=false explicit=false
+SPIKE-OBSERVATION(PostFormatProcessor/processText) file=Sample.java fileType=JAVA language=Java explicit=true
+SPIKE-OBSERVATION(AnActionListener/afterActionPerformed) actionId=ReformatCode actionClass=com.intellij.codeInsight.actions.ReformatCodeAction file=Sample.java fileType=JAVA selection=false explicit=false
+SPIKE-SUMMARY javaFile postProcessorCount=1 fileType=JAVA
+SPIKE-OBSERVATION(PostFormatProcessor/processText) file=UserMapper.xml fileType=XML language=XML rootTag=mapper explicit=true
+SPIKE-OBSERVATION(AnActionListener/afterActionPerformed) actionId=ReformatCode actionClass=com.intellij.codeInsight.actions.ReformatCodeAction file=UserMapper.xml fileType=XML selection=false explicit=false
+SPIKE-OBSERVATION(PostFormatProcessor/processText) file=UserMapper.xml fileType=XML language=XML rootTag=mapper explicit=true
+SPIKE-OBSERVATION(AnActionListener/afterActionPerformed) actionId=ReformatCode actionClass=com.intellij.codeInsight.actions.ReformatCodeAction file=UserMapper.xml fileType=XML selection=false explicit=false
+SPIKE-SUMMARY twice postPerRun=1 postTotal=2 listenerTotal=2
+
