@@ -334,6 +334,6 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
         const val REPORT_DIR = "build/reports/whole-file-combination"
         val ELIGIBLE_IDS = setOf("selectById", "insertUser", "updateStatus", "deleteUser")
         val DYNAMIC_IDS = setOf("selectByCondition")
-        val DEFERRED_IDS = setOf("selectArchivedInCdata", "selectOrdersWithInlineComment")
+        val DEFERRED_IDS = setOf("selectOrdersWithInlineComment")
     }
 }

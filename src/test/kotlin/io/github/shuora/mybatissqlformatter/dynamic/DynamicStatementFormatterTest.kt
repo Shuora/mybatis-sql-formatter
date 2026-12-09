@@ -8,6 +8,7 @@ import io.github.shuora.mybatissqlformatter.test.PlaceholderConservation
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.assertConserved
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.collect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,8 +20,9 @@ import org.junit.Test
  *  * boundary tags each land on their own line at XML nesting depth;
  *  * every SQL island goes to the engine separately, and tag source (attributes included) never does;
  *  * `<where>` keeps its leading AND / OR in place;
- *  * deferred families, CDATA and XML comments leave the whole statement untouched and reach no
- *    engine call;
+ *  * deferred families and XML comments leave the whole statement untouched and reach no engine
+ *    call; a CDATA section is carved as an opaque part: its bytes stay verbatim and its interior
+ *    never reaches the SQL engine, while surrounding SQL islands are reformed;
  *  * one failed island backfills aborts the whole statement — no half-reformatted island survives;
  *  * token inventory (placeholders, literals, attribute values, tag names, CDATA, comments,
  *    entities) is conserved, and a second pass is byte-for-byte stable.
@@ -133,7 +135,7 @@ class DynamicStatementFormatterTest {
     }
 
     @Test
-    fun `deferred families, CDATA and XML comments leave the statement untouched and reach no engine call`() {
+    fun `deferred families and XML comments leave the statement untouched and reach no engine call`() {
         val engine = RecordingEngine()
         val formatter = PureSqlStatementFormatter(engine)
 
@@ -145,7 +147,6 @@ class DynamicStatementFormatterTest {
             <select id="includeCase"><include refid="userColumns"/></select>
             <select id="bindCase"><bind name="orderColumn" value="name"/></select>
             <select id="selectKeyCase"><selectKey keyProperty="id" order="BEFORE">SELECT nextval('users_seq')</selectKey></select>
-            <insert id="cdataCase"><![CDATA[delete from t where id < #{id}]]></insert>
             <update id="commentCase"><!-- audit query -->update t set a = 1</update>
             """.trimIndent(),
         )
@@ -154,6 +155,155 @@ class DynamicStatementFormatterTest {
 
         assertEquals("deferred statements must reach the SQL Layer untouched", mapper, output)
         assertTrue("deferred statements must not reach the SQL engine", engine.islands.isEmpty())
+    }
+
+    @Test
+    fun `cdata section is an opaque part, bytes verbatim, outside islands reformed, cdata bytes never reach the engine`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="q" resultType="User">
+            SELECT   id,   user_name   FROM   users
+            <![CDATA[WHERE a < #{a} AND b > 2 AND c & 1]]>
+            ORDER BY   id   DESC
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val lines = bodyOf(output, "q").lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "SELECT id, user_name FROM users",
+                "<![CDATA[WHERE a < #{a} AND b > 2 AND c & 1]]>",
+                "ORDER BY id DESC",
+            ),
+            lines,
+        )
+
+        assertEquals(2, engine.islands.size)
+        assertTrue(engine.islands.none { it.contains("<") })
+        assertTrue(engine.islands.none { it.contains("CDATA") })
+        assertTrue(engine.islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
+        assertTrue(engine.islands.none { it.contains("WHERE a") || it.contains("AND b") || it.contains("c & 1") })
+        assertEquals("SELECT id, user_name FROM users", collapse(engine.islands[0]))
+        assertEquals("ORDER BY id DESC", collapse(engine.islands[1]))
+
+        assertTrue(output.contains("<![CDATA[WHERE a < #{a} AND b > 2 AND c & 1]]>"))
+        assertTrue(output.contains("#{a}"))
+        assertConserved("cdata statement", collect(mapper), collect(output))
+    }
+
+    @Test
+    fun `cdata boundary shapes, bracket-close inside, newline and placeholder inside, closing glued to following SQL`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="brackets"><![CDATA[ a ]] b ]]></select>
+            <select id="multiline"><![CDATA[
+            AND x = #{x}
+            ]]></select>
+            <select id="glued"><![CDATA[a < b]]> AND status = #{status}</select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertTrue(output.contains("<![CDATA[ a ]] b ]]>"))
+        assertTrue(output.contains("<![CDATA[\nAND x = #{x}\n]]>"))
+        assertTrue(output.contains("<![CDATA[a < b]]>"))
+        assertTrue(output.contains("#{x}") && output.contains("#{status}"))
+
+        assertEquals(1, engine.islands.size)
+        val island = engine.islands.single()
+        assertFalse(island.contains("<") || island.contains("CDATA") || PlaceholderConservation.hasPlaceholderSyntax(island))
+        assertFalse(island.contains("a < b") || island.contains("AND x"))
+        assertTrue(collapse(island).startsWith("AND status ="))
+    }
+
+    @Test
+    fun `one failed outside island aborts the whole statement carrying cdata`() {
+        val engine = RecordingEngine().apply { secondIsland = "second_col" }
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="f">
+                SELECT   a   FROM   t
+                <![CDATA[x < y]]>
+                AND second_col = #{second}
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertEquals("any island failure keeps the whole statement body original", mapper, output)
+        assertEquals("both outside islands were attempted before the abort", 2, engine.islands.size)
+        assertTrue(output.contains("SELECT   a   FROM   t"))
+        assertTrue(output.contains("<![CDATA[x < y]]>"))
+    }
+
+    @Test
+    fun `unclosed cdata leaves the statement untouched and reaches no engine call`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="unclosed"><![CDATA[WHERE a < 1 AND b > 2</select>
+            <select id="closeSpaced"><![CDATA[a ]] > b</select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertEquals(mapper, output)
+        assertTrue(engine.islands.isEmpty())
+    }
+
+    @Test
+    fun `cdata nested in a boundary tag keeps its xml depth indent, only outside islands reach the engine`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="q">
+            SELECT id FROM users
+            <where><if test="x != null"><![CDATA[AND a < #{a}]]></if><if test="status != null">AND status = #{status}</if></where>
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val lines = bodyOf(output, "q").lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "SELECT id FROM users",
+                "<where>",
+                "    <if test=\"x != null\">",
+                "        <![CDATA[AND a < #{a}]]>",
+                "    </if>",
+                "    <if test=\"status != null\">",
+                "        AND status = #{status}",
+                "    </if>",
+                "</where>",
+            ),
+            lines,
+        )
+
+        assertEquals(2, engine.islands.size)
+        assertTrue(engine.islands.none { it.contains("<") || it.contains("CDATA") || PlaceholderConservation.hasPlaceholderSyntax(it) })
+        assertTrue(engine.islands.none { it.contains("AND a") })
+        assertTrue(output.contains("<![CDATA[AND a < #{a}]]>"))
+        assertConserved("cdata nested in tag", collect(mapper), collect(output))
     }
 
     @Test
@@ -245,6 +395,9 @@ class DynamicStatementFormatterTest {
         )
         assertTrue("no line mixes a boundary tag with SQL", lines.none { it.contains("<if") && it.contains("AND a") })
     }
+
+    private fun collapse(sql: String): String =
+        Regex("\\s+").replace(sql.trim(), " ")
 
     private companion object {
         private fun mapper(statements: String): String =

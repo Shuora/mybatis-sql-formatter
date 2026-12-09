@@ -132,6 +132,9 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-where-leading-or",
             "dynamic-foreach-separator-comma",
             "dynamic-foreach-open-close",
+            "dynamic-cdata-islands-around",
+            "dynamic-cdata-inside-if",
+            "dynamic-cdata-only",
         )
 
         val FOREACH_OPEN_TAGS = mapOf(

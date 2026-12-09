@@ -117,14 +117,18 @@ class WholeFileCombinationTest {
 
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
-        // Deferred statements (CDATA body, inline XML comment) keep their source body interior
-        // verbatim: the SQL Layer must not split, reformat or swallow their islands. The dynamic
-        // statement's body inventory is conserved per statement in the previous test.
+        // Deferred statements (inline XML comment) keep their source body interior verbatim: the
+        // SQL Layer must not split, reformat or swallow their islands. The dynamic statement's
+        // body inventory is conserved per statement in the previous test. The CDATA section carved
+        // as an opaque part (#23) keeps its whole source slice verbatim as well.
         for (statement in deferred) {
             assertTrue(
                 "deferred statement '${statement.id}' body must reach the output verbatim",
                 output.contains(statement.body.trim()),
             )
+        }
+        for (cdata in collect(input).cdata) {
+            assertTrue("CDATA section must survive verbatim", output.contains(cdata))
         }
 
         val inputResultMap = MapperFixtureSupport.namedElement(input, "resultMap")!!
@@ -196,6 +200,6 @@ class WholeFileCombinationTest {
     private companion object {
         val ELIGIBLE_IDS = setOf("selectById", "insertUser", "updateStatus", "deleteUser")
         val DYNAMIC_IDS = setOf("selectByCondition")
-        val DEFERRED_IDS = setOf("selectArchivedInCdata", "selectOrdersWithInlineComment")
+        val DEFERRED_IDS = setOf("selectOrdersWithInlineComment")
     }
 }
