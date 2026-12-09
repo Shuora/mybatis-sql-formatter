@@ -94,7 +94,12 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         //    two-phase transaction. The write closure replaces the whole Document in the single
         //    command the session opens; selection-shaped replacements arrive with #13 and plug into
         //    the same session.
-        val snapshots = snapshotProvider.snapshots(project)
+        val snapshots = snapshotProvider.snapshots(project, file)
+        // Boundary wiring for the issue #14 SQL Layer: the Project-bound temp-document engine is
+        // constructed here (the pure seam never sees a Project); the SQL Layer degrades to the
+        // original text when SQL support is absent or formatting fails. Detached-document PSI
+        // reformat command placement is reconciled with the entry transaction in #16; see
+        // `notes/14-sql-layer.md`.
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
         val effectiveFormatter = formatter ?: MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project))
         FormatSession(project, taskRunner).run {

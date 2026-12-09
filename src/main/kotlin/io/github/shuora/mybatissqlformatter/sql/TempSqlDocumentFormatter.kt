@@ -139,26 +139,8 @@ object TempSqlDocumentFormatter {
      * Reflectively reads the dialect display name from the SQL PSI file. Any mismatch between the
      * Database plugin's classes and this release degrades to the Generic default instead of throwing.
      */
-    private fun resolveDialectName(file: PsiFile): String {
-        return try {
-            val sqlFileClass = Class.forName("com.intellij.sql.psi.SqlFile")
-            if (!sqlFileClass.isInstance(file)) return SqlCodeStyle.DEFAULT_DIALECT
-
-            val dialectLanguage = sqlFileClass.getMethod("getSqlLanguage").invoke(file)
-                ?: return SqlCodeStyle.DEFAULT_DIALECT
-            val databaseDialect = dialectLanguage.javaClass
-                .getMethod("getDatabaseDialect")
-                .invoke(dialectLanguage)
-                ?: return SqlCodeStyle.DEFAULT_DIALECT
-            val displayName = databaseDialect.javaClass
-                .getMethod("getDisplayName")
-                .invoke(databaseDialect) as? String
-
-            displayName?.takeIf { it.isNotBlank() } ?: SqlCodeStyle.DEFAULT_DIALECT
-        } catch (t: Throwable) {
-            SqlCodeStyle.DEFAULT_DIALECT
-        }
-    }
+    private fun resolveDialectName(file: PsiFile): String =
+        SqlDialectDisplayNames.displayNameOfFile(file)
 
     private fun describe(t: Throwable): String =
         "${t.javaClass.name}: ${t.message ?: "(no message)"}"
