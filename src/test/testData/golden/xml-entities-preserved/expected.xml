@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.EntityGoldenMapper">
+    <select id="findWithEntities" resultType="User">
+        SELECT id FROM users
+        WHERE a &lt; b
+        AND c &gt; d
+        AND e &amp; f
+        AND g = &quot;q&quot;
+        AND h = &apos;y&apos;
+        AND nl = &#10;
+        AND hex = &#x41;
+        AND name = #{name}
+    </select>
+    <select id="findByOgnlEntity">
+        <where>
+            <if test="a &lt; b and c &amp;&amp; d">
+                AND x = #{x}
+            </if>
+        </where>
+    </select>
+</mapper>
