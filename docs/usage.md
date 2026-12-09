@@ -43,7 +43,7 @@
 - `.sql`、`.properties` 等其它文件类型；
 - 文件名不参与判定，只作为边界层快速预过滤。
 
-Code 菜单中的占位动作 *Mybatis SQL Formatter: Smoke Test* 只证明描述符有效、动作已注册；它不做格式化，不是生产排版管线的一部分。
+插件不注册自有 action 或菜单项；早期骨架的 Smoke Test 占位动作已在 issue #39 从描述符注销（遗留源码文件待确认后删除），格式化入口仍是唯一的 Reformat Code 动作监听。
 
 ## 3. 排版模型
 
@@ -106,7 +106,7 @@ Code 菜单中的占位动作 *Mybatis SQL Formatter: Smoke Test* 只证明描�
 
 ### 7.2 隔离事实（注册面审计）
 
-本插件的注册面被 `PluginDescriptorScopeAuditTest` 锁死：`plugin.xml` 仅有 `id` / `name` / `vendor` / `description` / `change-notes` / `depends` / `applicationListeners` / `actions`；唯一一个 listener 挂 Application 总线、topic `AnActionListener`；唯一一个 action 是 Smoke Test 占位动作。主源码不出现 `CustomFormattingModelBuilder`、`LanguageFormattingRestriction`、`PostFormatProcessor`、`InjectedFormattingOptionsProvider`、`FormattingModelBuilder`、`com.intellij.lang.formatter`（[ADR-0013](adr/0013-scope-guard-mybatisx.md) §1、[scope-guard-evidence.md](research/scope-guard-evidence.md) §3）。
+本插件的注册面被 `PluginDescriptorScopeAuditTest` 锁死：`plugin.xml` 仅有 `id` / `name` / `vendor` / `description` / `change-notes` / `depends` / `applicationListeners`；唯一一个 listener 挂 Application 总线、topic `AnActionListener`；插件不注册任何自有 action（早期 Smoke Test 占位动作已在 issue #39 从描述符注销）。主源码（actions 遗留包自身除外）不引用 actions 包，也不出现 `CustomFormattingModelBuilder`、`LanguageFormattingRestriction`、`PostFormatProcessor`、`InjectedFormattingOptionsProvider`、`FormattingModelBuilder`、`com.intellij.lang.formatter`（[ADR-0013](adr/0013-scope-guard-mybatisx.md) §1、[scope-guard-evidence.md](research/scope-guard-evidence.md) §3）。
 
 因此 MBC 的补全、跳转、生成扩展与动作不在本插件的竞争面上；本插件不改动这些功能，MBC Pro 授权也不受本插件影响。
 
@@ -147,7 +147,7 @@ Code 菜单中的占位动作 *Mybatis SQL Formatter: Smoke Test* 只证明描�
 | 3 | 期待 SQL 变化但 IDE 无 Database Tools（Community） | SQL 岛原样是预期降级；XML 层仍排版；SQL 排版需 Ultimate 2026.2+ | [plugin-verification.md](research/plugin-verification.md) §6.2 |
 | 4 | MBC formatter 仍为 `Plugin formatter`，或其它 XML formatter 介入 | 按 §7.1 把 MBC formatter 设为 `No formatter`；普通非 Mapper XML 不受本插件影响 | [scope-guard-evidence.md](research/scope-guard-evidence.md) §2 |
 | 5 | 第二遍 Reformat Code 无改动 | 幂等预期：`Unchanged` 不产生文档修改、不增加撤销点 | [ADR-0019](adr/0019-idempotency-release-gate.md) |
-| 6 | 怀疑插件未装载 | Code 菜单存在 Smoke Test 占位动作即描述符与动作注册正常；该动作不做格式化 | `plugin.xml`、`SmokeTestAction` |
+| 6 | 怀疑插件未装载 | 插件不注册自有动作或菜单项；注册面由 `PluginDescriptorScopeAuditTest` 正向断言：描述符不含 `<actions>` / `<action>`、不引用 `...actions.*` 类（issue #39） | `plugin.xml`、`PluginDescriptorScopeAuditTest` |
 
 ### 9.2 文件被排版了，但 SQL 没动
 

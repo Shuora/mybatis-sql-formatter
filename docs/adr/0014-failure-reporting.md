@@ -54,7 +54,7 @@ enum class FailureCategory {
 }
 ```
 
-类别映射（单一映射点在 `PureSqlStatementFormatter.sqlCategory`，避免规则分散在适配器里）：
+类别映射（Unavailable reason → `FailureCategory` 的单一映射点在 `SqlIslandReformer.categoryFor`，并由 `SqlFragmentReformer` 复用，避免规则分散在适配器里；本节原记录的 `PureSqlStatementFormatter.sqlCategory` 与当前代码类名不符，按 issue #39 交付前评审修正）：
 
 | 来源 | 原因 / 条件 | 类别 |
 |---|---|---|

@@ -13,7 +13,7 @@ Issue #9（parent #1）：ReformatCode 入口只应接管 MyBatis Mapper XML；�
 
 ### 1. 识别器是纯文本函数
 
-`io.github.shuora.mybatissqlformatter.MapperXmlDetector.isMapperXml(text: String, fileName: String? = null): Boolean`：输入原始文件文本与可选文件名，输出布尔；内部只用字符串扫描与正则，不启动 XML 解析器，不引用平台类。`fileName` 是边界层提示，**不参与判定**：文件名既不能把内容为负的结果升级为 true，也不能把内容为正的结果降级为 false；入口适配器可以在读取文本前用扩展名做快速跳过。
+`io.github.shuora.mybatissqlformatter.MapperXmlDetector.isMapperXml(text: String): Boolean`：输入原始文件文本，输出布尔；内部只用字符串扫描与正则，不启动 XML 解析器，不引用平台类。判定内容权威：文件名 / 扩展名只是入口适配器在读取文本前的快筛提示，**不传入识别器**——文件名既不能把内容为负的结果升级为 true，也不能把内容为正的结果降级为 false。早期版本曾在识别器签名上保留一个未使用的 `fileName` 形参，issue #39（交付前评审收口）将其删除；扩展名快筛仍在入口适配器一侧。
 
 ### 2. 判定规则（强 / 弱分层）
 
