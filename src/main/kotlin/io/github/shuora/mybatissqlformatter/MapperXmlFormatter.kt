@@ -20,9 +20,14 @@ import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
  * Issue #3 landed the seam as an empty implementation that returns the input unchanged. The
  * detector gate above is the only behavior issue #9 adds; real XML / SQL formatting arrives with
  * the later formatting tickets.
+ *
+ * The class and [format] are `open` only as a test seam (ADR-0004 §1, ADR-0007): the headless
+ * integration tests inject a recording fake subclass to observe that the ReformatCode entry
+ * reached the formatter. Production depends on this concrete class; no other subclassing point is
+ * intended.
  */
-class MapperXmlFormatter {
-    fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String {
+open class MapperXmlFormatter {
+    open fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String {
         if (!MapperXmlDetector.isMapperXml(text)) return text
         return text
     }
