@@ -102,6 +102,18 @@ private fun formatStatementBody(body, style, indentSize): String {
 2. **切分语义**：`dynamic/DynamicStatementSplitter.kt` 的 `split` / `readOpenTag` / `readCloseTag` —— 仅当新家族拥有当前 open/close/self-close 模型 captures 不了的子结构（如 `<include>` 无子节点、`<selectKey>` 内嵌独立 statement、`<trim>` 的 prefix/suffix 计算）时，才新增 part 种类与扫描规则；纯容器类标签不需要改这里。
 3. **汇编 / 岛归属**：`dynamic/DynamicStatementFormatter.kt` 的 `formatBody` 与 `sql/PureSqlStatementFormatter.formatStatementBody` —— 仅当家族改变 island 的提取、缩进或回填归属（如嵌套 statement 作为独立 SQL island）时加规则；然后把该标签 fixture 从 `WholeFileCombinationTest` / `WholeFileCombinationPlatformTest` 的 deferred ids 移出，补纯 JUnit 用例与 golden 用例。
 
+### 6. #19 落地：BRANCH 家族 `<choose>` / `<when>` / `<otherwise>`（2026-12-09，worktree t19）
+
+registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`；未新增 `DynamicPart` 子类，切分主循环、栈式嵌套与汇编岛归属规则保持 #17 不变：
+
+- **`<choose>` 不是 SQL 岛容器**：它只分组 `<when>` / `<otherwise>`。`<choose>` 与其后第一个分支标签之间的空白间隙沿用 #17 规则——不产生 `SqlIslandPart`，汇编器也不会在两个相邻边界标签之间插入空岛行或空行。
+- **分支 body 各成一岛**：`<when>` / `<otherwise>` 的 body 是一个普通 SQL island，深度缩进复用现有栈式 `depth`；分支标签各占一行，分支顺序逐字保留。
+- **`test` 属性字节不变**：标签源码逐字复制，`&amp;&amp;` / `&lt;` / `&gt;`、引号、括号嵌套、`#{}` 占位符都不进 SQL 引擎；实体不归本票处理，属性值不被重排。
+- **空 `<otherwise/>` 与空 `<otherwise></otherwise>` 两种形态各自保留**：自闭合切片不被展开成开闭对，空开闭对也不被折叠成自闭合；标签标记来自切分器保留的精确切片，汇编器从不重建标签标记。
+- 失败安全、幂等、token 守恒沿用 #17 同一套不变量：任一岛失败整条 statement 原文；二次格式化逐字节稳定；占位符 / 字面量 / 属性值 / 标签名 / 实体计数守恒。
+
+测试：纯 JUnit `DynamicStatementFormatterTest` 覆盖分支布局与顺序、空 otherwise 两种形态、when 嵌 if、幂等、引擎只见雕刻岛；golden 4 例 `dynamic-choose-when-otherwise`、`dynamic-choose-empty-otherwise`、`dynamic-choose-when-nested-if`、`dynamic-choose-surrounding-islands`，expected 由 IU 真实链路生成（`platform-only.flag`，生成流程同 §1 与 `notes/19-choose-when.md`）。
+
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
 - IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
@@ -110,7 +122,7 @@ private fun formatStatementBody(body, style, indentSize): String {
 
 ## 未验证 / 留给后续
 
-- deferred 家族落地：#18 `<set>` / `<trim>`（前导逗号保护镜像 `<where>` AND/OR 规则）、#19 `<choose>` / `<when>` / `<otherwise>`、#21 `<include>` / `<bind>` 不透明、#24 `<selectKey>` 嵌套语句、#23 CDATA 体、#25 其余注释 / 保留类扩展（具体语义以对应 issue 为准，接入方式同上 3 步）。
+- deferred 家族落地：#18 `<set>` / `<trim>`（前导逗号保护镜像 `<where>` AND/OR 规则）、#21 `<include>` / `<bind>` 不透明、#24 `<selectKey>` 嵌套语句、#23 CDATA 体、#25 其余注释 / 保留类扩展（具体语义以对应 issue 为准，接入方式同上 3 步）。
 - 占位符只由哨兵 + 回填保护；动态岛内部 SQL 片段（如纯条件片段 `AND x = #{x}`）在平台 SQL formatter 下的换行 / 对齐差异，按 ADR-0012 空白所有权口径未做逐行对齐承诺。
 - 切分器是保守文本扫描，不解析 DOCTYPE / 命名空间；未覆盖非标准 MyBatis 方言标签、标签名大小写以外的畸形拼写。
 - 动态标签出现在 statement 开放标签属性 / resultMap 等非 SQL 区域：归 XML 层与后续结构 ticket。
