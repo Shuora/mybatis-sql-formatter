@@ -5,13 +5,14 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.AnActionResult
-import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
 
 /**
  * Production ReformatCode entry point (issue #10, `docs/adr/0007-reformat-entry-wiring.md`;
@@ -35,13 +36,17 @@ import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
  *     text under cancellable read-only progress, phase 2 applies it in one write command. Equal
  *     text reports [FormatSession.Result.Unchanged] and produces no command and no undo point.
  *
+ * An injected [MapperXmlFormatter] is the test seam (ADR-0004 §1) and is used as-is; the
+ * production default (`null`) resolves a [PlatformXmlFragmentHost] bound to the current Project,
+ * so the XML Layer (issue #13) runs against the live project `Code Style | XML`.
+ *
  * Failure contract: any throwable anywhere in the chain is caught, logged and swallowed. The
  * Document is left untouched and IDEA's own ReformatCode flow is never broken by this plugin.
  * Cancellation ([ProcessCanceledException]) is handled inside [FormatSession] as an expected
  * cooperative cancel, not as a failure.
  */
 class ReformatCodeEntryListener @JvmOverloads constructor(
-    private val formatter: MapperXmlFormatter = MapperXmlFormatter(),
+    private val formatter: MapperXmlFormatter? = null,
     private val snapshotProvider: CodeStyleSnapshotProvider = DefaultCodeStyleSnapshotProvider,
     private val taskRunner: FormatTaskRunner = BackgroundableFormatTaskRunner,
 ) : AnActionListener {
@@ -85,8 +90,11 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         //    command the session opens; selection-shaped replacements arrive with #13 and plug into
         //    the same session.
         val snapshots = snapshotProvider.snapshots(project)
+        // An injected formatter (test seam) is used as-is; the production default resolves the
+        // XML fragment host against the current Project.
+        val effectiveFormatter = formatter ?: MapperXmlFormatter(PlatformXmlFragmentHost(project))
         FormatSession(project, taskRunner).run {
-            val formatted = formatter.format(original, snapshots.xml, snapshots.sql)
+            val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql)
             if (formatted == original) {
                 FormatSession.Result.Unchanged
             } else {
