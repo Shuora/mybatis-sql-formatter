@@ -14,6 +14,7 @@ import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
+import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.spike.SpikeUndoAccess
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
@@ -49,7 +50,12 @@ class ReformatCodeEntryListenerTest : MybatisPlatformTestBase() {
         var lastSqlStyle: SqlCodeStyle? = null
             private set
 
-        override fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String {
+        override fun format(
+            text: String,
+            xmlStyle: XmlCodeStyle,
+            sqlStyle: SqlCodeStyle,
+            sqlStatementFormatter: PureSqlStatementFormatter?,
+        ): String {
             calls++
             lastInput = text
             lastXmlStyle = xmlStyle
@@ -211,7 +217,12 @@ class ReformatCodeEntryListenerTest : MybatisPlatformTestBase() {
         val original = documentText()
         val baseline = stacks()
         val broken = object : MapperXmlFormatter() {
-            override fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String {
+            override fun format(
+                text: String,
+                xmlStyle: XmlCodeStyle,
+                sqlStyle: SqlCodeStyle,
+                sqlStatementFormatter: PureSqlStatementFormatter?,
+            ): String {
                 throw RuntimeException("boom from formatter")
             }
         }
