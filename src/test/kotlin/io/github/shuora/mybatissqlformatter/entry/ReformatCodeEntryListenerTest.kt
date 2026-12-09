@@ -10,26 +10,32 @@ import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
+import io.github.shuora.mybatissqlformatter.spike.SpikeUndoAccess
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 
 /**
- * Headless integration tests for the ReformatCode entry point (issue #10, ADR-0007).
+ * Headless integration tests for the ReformatCode entry point (issue #10, ADR-0007), wired to the
+ * two-phase transaction skeleton added by issue #12 (ADR-0008).
  *
  * The production formatter is still passthrough, so to observe that the entry was reached the
  * tests inject a recording fake [MapperXmlFormatter] that transforms the text and counts
  * invocations. The entry under test is subscribed to the real [AnActionListener.TOPIC] bus, the
- * same channel the production registration uses.
+ * same channel the production registration uses. The transaction runner is injected as a test
+ * seam: production queues a cancellable backgroundable task; tests run the plan on the calling
+ * thread under an explicit indicator.
  *
- * Only external behavior is asserted: formatter call count, the resulting Document text, and the
- * style snapshots handed to the formatter. PSI structure, undo internals and platform formatter
- * output are out of scope. Per the test seam (ADR-0004 §3), assertions read the Document, not the
- * PSI file: a write command does not refresh the cached PSI synchronously in the headless fixture.
+ * Only external behavior is asserted: formatter call count, the resulting Document text, undo
+ * stack depths, and the style snapshots handed to the formatter. PSI structure, undo internals and
+ * platform formatter output are out of scope. Per the test seam (ADR-0004 §3), assertions read the
+ * Document, not the PSI file: a write command does not refresh the cached PSI synchronously in the
+ * headless fixture.
  */
-class ReformatCodeEntryListenerTest : BasePlatformTestCase() {
+class ReformatCodeEntryListenerTest : MybatisPlatformTestBase() {
 
     private class RecordingFormatter(
         private val transform: (String) -> String,
@@ -53,15 +59,23 @@ class ReformatCodeEntryListenerTest : BasePlatformTestCase() {
     }
 
     private lateinit var formatter: RecordingFormatter
+    private lateinit var runner: ImmediateFormatTaskRunner
     private lateinit var entry: ReformatCodeEntryListener
 
     override fun setUp() {
         super.setUp()
+        SpikeUndoAccess.resetHistory(myFixture.project)
         formatter = RecordingFormatter { original -> "$PREFIX\n$original" }
-        entry = ReformatCodeEntryListener(formatter)
+        runner = ImmediateFormatTaskRunner()
+        entry = ReformatCodeEntryListener(formatter, taskRunner = runner)
         ApplicationManager.getApplication().messageBus
             .connect(testRootDisposable)
             .subscribe(AnActionListener.TOPIC, entry)
+    }
+
+    override fun tearDown() {
+        SpikeUndoAccess.resetHistory(myFixture.project)
+        super.tearDown()
     }
 
     private fun performReformat() {
@@ -73,13 +87,19 @@ class ReformatCodeEntryListenerTest : BasePlatformTestCase() {
 
     private fun documentText(): String = myFixture.editor.document.text
 
+    private fun stacks(): Pair<Int, Int> = SpikeUndoAccess.stacks(myFixture.project, myFixture.editor.document)
+
+    private fun commit() {
+        PsiDocumentManager.getInstance(myFixture.project).commitDocument(myFixture.editor.document)
+    }
+
     /**
      * Dispatches the production entry against the fixture's current file through a real
      * ReformatCode action, without invoking the action itself. This keeps the platform formatter's
      * own Document changes out of the no-op assertions: the test observes only what this entry
      * did to the Document.
      */
-    private fun dispatchEntryOnFixtureFile() {
+    private fun dispatch(entryUnderTest: ReformatCodeEntryListener = entry) {
         val action = ActionManager.getInstance().getAction(IdeActions.ACTION_EDITOR_REFORMAT)
             ?: error("ReformatCode action not registered")
         val dataContext = DataContext { dataId ->
@@ -92,7 +112,7 @@ class ReformatCodeEntryListenerTest : BasePlatformTestCase() {
             }
         }
         val event = AnActionEvent.createFromDataContext(PLACE, Presentation(), dataContext)
-        entry.afterActionPerformed(action, event, AnActionResult.PERFORMED)
+        entryUnderTest.afterActionPerformed(action, event, AnActionResult.PERFORMED)
     }
 
     fun testMapperXml_reformat_invokesFormatterOnceAndAppliesResultToWholeDocument() {
@@ -114,7 +134,7 @@ class ReformatCodeEntryListenerTest : BasePlatformTestCase() {
         myFixture.configureByText("beans.xml", SPRING_BEANS_XML)
         val original = documentText()
 
-        dispatchEntryOnFixtureFile()
+        dispatch()
 
         assertEquals(0, formatter.calls)
         assertEquals(original, documentText())
@@ -136,7 +156,7 @@ class ReformatCodeEntryListenerTest : BasePlatformTestCase() {
         myFixture.configureByText(fileName, text)
         val original = documentText()
 
-        dispatchEntryOnFixtureFile()
+        dispatch()
 
         assertEquals(0, formatter.calls)
         assertEquals(original, documentText())
@@ -166,6 +186,63 @@ class ReformatCodeEntryListenerTest : BasePlatformTestCase() {
         assertEquals(2, formatter.calls)
         assertNotNull(formatter.lastInput)
         assertEquals("$PREFIX\n${formatter.lastInput}", documentText())
+    }
+
+    /** Identity formatting: result equals the original, so no command and no undo point is produced. */
+    fun testFormatterReturnsOriginal_documentAndUndoStackUntouched() {
+        myFixture.configureByText("UserMapper.xml", MAPPER_XML)
+        val original = documentText()
+        val baseline = stacks()
+        val identity = RecordingFormatter { it }
+        val localEntry = ReformatCodeEntryListener(identity, taskRunner = runner)
+
+        dispatch(localEntry)
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        commit()
+
+        assertEquals(1, identity.calls)
+        assertEquals(original, documentText())
+        assertEquals(baseline, stacks())
+    }
+
+    /** Formatter failure: Document bytes and undo stack untouched; nothing escapes the entry. */
+    fun testFormatterThrows_documentUntouchedAndEntryDoesNotThrow() {
+        myFixture.configureByText("UserMapper.xml", MAPPER_XML)
+        val original = documentText()
+        val baseline = stacks()
+        val broken = object : MapperXmlFormatter() {
+            override fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String {
+                throw RuntimeException("boom from formatter")
+            }
+        }
+        val localEntry = ReformatCodeEntryListener(broken, taskRunner = runner)
+
+        try {
+            dispatch(localEntry)
+        } catch (t: Throwable) {
+            fail("entry must swallow formatter failure, but escaped: $t")
+        }
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        commit()
+
+        assertEquals(original, documentText())
+        assertEquals(baseline, stacks())
+    }
+
+    /** Cancellation before the plan: formatter is never called, Document and undo stack untouched. */
+    fun testCanceledBeforePlan_formatterNotCalled_documentAndUndoUntouched() {
+        myFixture.configureByText("UserMapper.xml", MAPPER_XML)
+        val original = documentText()
+        val baseline = stacks()
+        runner.indicator.cancel()
+
+        dispatch()
+        PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+        commit()
+
+        assertEquals(0, formatter.calls)
+        assertEquals(original, documentText())
+        assertEquals(baseline, stacks())
     }
 
     companion object {

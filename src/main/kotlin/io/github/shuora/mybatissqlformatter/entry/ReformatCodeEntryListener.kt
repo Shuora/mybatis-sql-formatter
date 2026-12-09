@@ -8,15 +8,14 @@ import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
-import com.intellij.openapi.application.ApplicationManager
-import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 
 /**
- * Production ReformatCode entry point (issue #10, `docs/adr/0007-reformat-entry-wiring.md`).
+ * Production ReformatCode entry point (issue #10, `docs/adr/0007-reformat-entry-wiring.md`;
+ * transaction skeleton from issue #12, `docs/adr/0008-format-transaction.md`).
  *
  * Registered on the **application** message bus for [AnActionListener.TOPIC] (see `plugin.xml`).
  * The listener keeps no state and derives Project / editor / file from the action event, so one
@@ -26,31 +25,25 @@ import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
  * recorded in ADR-0007:
  *
  *  1. **Action identity + performed result.** Only [IdeActions.ACTION_EDITOR_REFORMAT] proceeds,
- *     and only when the action result is [AnActionResult.isPerformed]. Save-on-reformat,
- *     pre-commit and Project-view bulk formatting run the formatter pipeline directly and do not
- *     dispatch this action, so they never reach this listener. `FormatterUtil.isFormatterCalledExplicitly()`
- *     is deliberately **not** consulted: spike #4 measured it reads `false` at the action layer;
- *     it is a formatter-pipeline-local marker and cannot answer the explicit-call question here.
- *  2. **Editor context.** Project, editor and [VirtualFile] must all be present. MVP handles
- *     editor-triggered ReformatCode only; no-editor contexts (Project view bulk, tool windows)
- *     are a no-op.
+ *     and only when the action result is [AnActionResult.isPerformed].
+ *  2. **Editor context.** Project, editor and [VirtualFile] must all be present.
  *  3. **XML file type fast pre-filter.** Non-XML files are skipped before any text is read.
- *     Detection itself stays content-authoritative (issue #9): file type / extension never upgrades
- *     a content-negative file to Mapper.
  *  4. **Mapper content gate.** [MapperXmlDetector] decides on the raw Document text; a negative
  *     result returns here with the Document untouched.
- *  5. **Format and write.** Fresh style snapshots are taken on every run (nothing cached across
- *     runs), the text goes through the injected [MapperXmlFormatter], and when the result equals
- *     the original text the Document is **not written at all** — no empty edit, no meaningless
- *     undo unit. Otherwise the whole Document is replaced inside one write command; undo
- *     granularity is refined by #12, but this entry never emits several undo units for one Reformat.
+ *  5. **Format through the transaction.** Fresh style snapshots are taken on every run (nothing
+ *     cached across runs), then the work is handed to [FormatSession]: phase 1 produces the new
+ *     text under cancellable read-only progress, phase 2 applies it in one write command. Equal
+ *     text reports [FormatSession.Result.Unchanged] and produces no command and no undo point.
  *
  * Failure contract: any throwable anywhere in the chain is caught, logged and swallowed. The
  * Document is left untouched and IDEA's own ReformatCode flow is never broken by this plugin.
+ * Cancellation ([ProcessCanceledException]) is handled inside [FormatSession] as an expected
+ * cooperative cancel, not as a failure.
  */
 class ReformatCodeEntryListener @JvmOverloads constructor(
     private val formatter: MapperXmlFormatter = MapperXmlFormatter(),
     private val snapshotProvider: CodeStyleSnapshotProvider = DefaultCodeStyleSnapshotProvider,
+    private val taskRunner: FormatTaskRunner = BackgroundableFormatTaskRunner,
 ) : AnActionListener {
 
     override fun afterActionPerformed(
@@ -86,23 +79,18 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         // 4. Mapper content gate on raw Document text.
         if (!MapperXmlDetector.isMapperXml(original, file.name)) return
 
-        // 5. Fresh snapshots every run; format; skip the write when nothing changed.
+        // 5. Fresh snapshots every run (read on the entry thread; the pure formatter runs in the
+        //    session's plan phase), then hand the read-only plan and the deferred write to the
+        //    two-phase transaction. The write closure replaces the whole Document in the single
+        //    command the session opens; selection-shaped replacements arrive with #13 and plug into
+        //    the same session.
         val snapshots = snapshotProvider.snapshots(project)
-        val formatted = formatter.format(original, snapshots.xml, snapshots.sql)
-        if (formatted == original) return
-
-        // The platform fires afterAction listeners before the action dispatch leaves its
-        // prohibition scope: a synchronous write command there flushes the event queue and posts
-        // an AWT event, which the platform forbids inside fireAfterActionPerformed. Defer the
-        // Document write to the next EDT cycle; the pure formatting above already ran against the
-        // text captured at action time.
-        ApplicationManager.getApplication().invokeLater {
-            try {
-                WriteCommandAction.runWriteCommandAction(project) {
-                    document.setText(formatted)
-                }
-            } catch (t: Throwable) {
-                logger.warn("Mybatis SQL Formatter: deferred Document write failed; Document left untouched", t)
+        FormatSession(project, taskRunner).run {
+            val formatted = formatter.format(original, snapshots.xml, snapshots.sql)
+            if (formatted == original) {
+                FormatSession.Result.Unchanged
+            } else {
+                FormatSession.Result.Changed { document.setText(formatted) }
             }
         }
     }
