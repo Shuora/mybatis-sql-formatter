@@ -25,6 +25,16 @@
 
     <depends>com.intellij.modules.platform</depends>
 
+    <!--
+      Application-level, not project-level: AnActionListener.TOPIC lives on the Application bus,
+      the listener keeps no per-project state, and the Project / editor / file are read from the
+      action event (ADR-0007, section "Entry registration").
+    -->
+    <applicationListeners>
+        <listener topic="com.intellij.openapi.actionSystem.ex.AnActionListener"
+                  class="io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener"/>
+    </applicationListeners>
+
     <actions>
         <action id="MybatisSqlFormatter.SmokeTest"
                 class="io.github.shuora.mybatissqlformatter.actions.SmokeTestAction"
