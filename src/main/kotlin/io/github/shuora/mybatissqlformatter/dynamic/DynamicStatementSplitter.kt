@@ -1,0 +1,187 @@
+package io.github.shuora.mybatissqlformatter.dynamic
+
+/**
+ * Plain-text scanner that carves one statement body into alternating [SqlIslandPart] and
+ * [BoundaryTagPart] segments (issue #17, ADR-0016).
+ *
+ * The scanner deliberately avoids any XML parser, PSI or Project: it recognizes open / close /
+ * self-closing boundary tags, quoted attribute values (so a `>` inside an OGNL expression such as
+ * `test="age > 18"` does not end the tag early), nested dynamic tags, whitespace-only gaps between
+ * tags, CDATA sections and XML comments. A `<` followed by a space, digit, `=` or `>` is a SQL
+ * comparison operator, not a tag start.
+ *
+ * Conservative failure contract: anything the scanner cannot place on the supported registry path —
+ * a deferred / unregistered tag, a CDATA section, an XML comment, unbalanced or mismatched nesting,
+ * or malformed markup — produces a [SplitResult.Rejected], and the caller keeps the whole statement
+ * body untouched. The scanner never returns a partial carving that the assembler could apply.
+ */
+internal object DynamicStatementSplitter {
+
+    fun split(body: String): SplitResult {
+        val parts = mutableListOf<DynamicPart>()
+        val stack = mutableListOf<String>()
+        var i = 0
+        val n = body.length
+        var depth = 0
+        var islandStart = 0
+
+        fun flushIsland(end: Int) {
+            val raw = body.substring(islandStart, end)
+            if (raw.any { !it.isWhitespace() }) parts += SqlIslandPart(raw, depth)
+        }
+
+        while (i < n) {
+            when {
+                body.startsWith("<![CDATA[", i, ignoreCase = true) -> {
+                    return SplitResult.Rejected(
+                        RejectReason.CDATA_SECTION,
+                        "CDATA section at offset $i is deferred to #23; the statement stays untouched.",
+                    )
+                }
+
+                body.startsWith("<!--", i) -> {
+                    return SplitResult.Rejected(
+                        RejectReason.XML_COMMENT,
+                        "XML comment at offset $i is deferred; the statement stays untouched.",
+                    )
+                }
+
+                body.startsWith("<!", i) -> {
+                    return SplitResult.Rejected(
+                        RejectReason.MALFORMED,
+                        "unrecognized markup declaration at offset $i; the statement stays untouched.",
+                    )
+                }
+
+                body.startsWith("</", i) -> {
+                    val tag = readCloseTag(body, i)
+                        ?: return malformed(i, "close tag")
+                    flushIsland(i)
+                    val descriptor = DynamicTagRegistry.descriptorOf(tag.name)
+                        ?: return deferredTag(tag.name, i)
+                    if (stack.isEmpty() || stack.last() != tag.name) {
+                        return SplitResult.Rejected(
+                            RejectReason.MALFORMED,
+                            "close </${tag.name}> at offset $i does not match the open tag stack " +
+                                "[${stack.joinToString()}]; the statement stays untouched.",
+                        )
+                    }
+                    stack.removeAt(stack.lastIndex)
+                    depth--
+                    parts += BoundaryTagPart(tag.source, descriptor, TagKind.CLOSE, depth)
+                    i = tag.end
+                    islandStart = i
+                }
+
+                isOpenTagStart(body, i) -> {
+                    val tag = readOpenTag(body, i)
+                        ?: return malformed(i, "open tag")
+                    val descriptor = DynamicTagRegistry.descriptorOf(tag.name)
+                        ?: return deferredTag(tag.name, i)
+                    if (!descriptor.supported) {
+                        return SplitResult.Rejected(
+                            RejectReason.DEFERRED_TAG,
+                            "tag <${tag.name}> at offset $i is deferred: ${descriptor.followUp}",
+                        )
+                    }
+                    flushIsland(i)
+                    if (tag.selfClose) {
+                        parts += BoundaryTagPart(tag.source, descriptor, TagKind.SELF_CLOSE, depth)
+                    } else {
+                        parts += BoundaryTagPart(tag.source, descriptor, TagKind.OPEN, depth)
+                        stack += tag.name
+                        depth++
+                    }
+                    i = tag.end
+                    islandStart = i
+                }
+
+                else -> i++
+            }
+        }
+
+        flushIsland(n)
+        if (stack.isNotEmpty()) {
+            return SplitResult.Rejected(
+                RejectReason.MALFORMED,
+                "unclosed boundary tag(s): ${stack.joinToString(", ")}; the statement stays untouched.",
+            )
+        }
+        return SplitResult.Parts(parts)
+    }
+
+    private data class ReadTag(
+        val source: String,
+        val name: String,
+        val selfClose: Boolean,
+        val end: Int,
+    )
+
+    private fun isOpenTagStart(s: String, i: Int): Boolean {
+        if (s[i] != '<') return false
+        val next = s.getOrNull(i + 1) ?: return false
+        return next.isLetter() || next == '_'
+    }
+
+    private fun readOpenTag(s: String, start: Int): ReadTag? {
+        var i = start + 1
+        val nameStart = i
+        while (i < s.length && isNameChar(s[i])) i++
+        val name = s.substring(nameStart, i).lowercase()
+        if (name.isEmpty()) return null
+
+        var quote: Char? = null
+        while (i < s.length) {
+            val c = s[i]
+            if (quote != null) {
+                if (c == quote) quote = null
+                i++
+                continue
+            }
+            when {
+                c == '\'' || c == '"' -> {
+                    quote = c
+                    i++
+                }
+                c == '>' -> {
+                    var close = i - 1
+                    while (close > nameStart && s[close].isWhitespace()) close--
+                    val selfClose = s[close] == '/'
+                    return ReadTag(s.substring(start, i + 1), name, selfClose, i + 1)
+                }
+                else -> i++
+            }
+        }
+        return null
+    }
+
+    private fun readCloseTag(s: String, start: Int): ReadTag? {
+        var i = start + 2
+        val nameStart = i
+        while (i < s.length && isNameChar(s[i])) i++
+        val name = s.substring(nameStart, i).lowercase()
+        if (name.isEmpty()) return null
+        while (i < s.length && s[i].isWhitespace()) i++
+        if (i >= s.length || s[i] != '>') return null
+        return ReadTag(s.substring(start, i + 1), name, false, i + 1)
+    }
+
+    private fun isNameChar(c: Char): Boolean =
+        c.isLetterOrDigit() || c == '_' || c == '-' || c == '.'
+
+    private fun malformed(offset: Int, what: String): SplitResult.Rejected =
+        SplitResult.Rejected(
+            RejectReason.MALFORMED,
+            "malformed $what at offset $offset; the statement stays untouched.",
+        )
+
+    private fun deferredTag(name: String, offset: Int): SplitResult.Rejected {
+        val descriptor = DynamicTagRegistry.descriptorOf(name)
+        val detail = if (descriptor != null) {
+            "tag <$name> at offset $offset is deferred: ${descriptor.followUp}"
+        } else {
+            "unregistered markup <$name> at offset $offset; add it to DynamicTagRegistry before claiming it."
+        }
+        return SplitResult.Rejected(RejectReason.DEFERRED_TAG, detail)
+    }
+}

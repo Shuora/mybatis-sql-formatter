@@ -1,0 +1,261 @@
+package io.github.shuora.mybatissqlformatter.dynamic
+
+import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
+import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
+import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
+import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.test.PlaceholderConservation
+import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.assertConserved
+import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.collect
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Pure JUnit4 orchestration tests for issue #17 (dynamic statement islands, ADR-0016). The platform
+ * SQL formatter is hidden behind [SqlIslandEngine]; these cover the IDE-free splitter / assembler
+ * contract without a Project, PSI or `CodeStyleSettings`:
+ *
+ *  * boundary tags each land on their own line at XML nesting depth;
+ *  * every SQL island goes to the engine separately, and tag source (attributes included) never does;
+ *  * `<where>` keeps its leading AND / OR in place;
+ *  * deferred families, CDATA and XML comments leave the whole statement untouched and reach no
+ *    engine call;
+ *  * one failed island backfills aborts the whole statement — no half-reformatted island survives;
+ *  * token inventory (placeholders, literals, attribute values, tag names, CDATA, comments,
+ *    entities) is conserved, and a second pass is byte-for-byte stable.
+ *
+ * Real platform formatting fidelity and checked-in golden output live in
+ * [DynamicStatementPlatformTest].
+ */
+class DynamicStatementFormatterTest {
+
+    private val style = SqlCodeStyle()
+    private val indentSize = 4
+
+    private class RecordingEngine : SqlIslandEngine {
+        val islands: MutableList<String> = mutableListOf()
+        var secondIsland: String? = null
+
+        override fun formatIsland(sql: String): SqlIslandOutcome {
+            islands += sql
+            return when {
+                secondIsland != null && sql.contains(secondIsland!!) ->
+                    SqlIslandOutcome.Available("select", "Generic")
+                else -> SqlIslandOutcome.Available(canonical(sql), "Generic")
+            }
+        }
+
+        private fun canonical(sql: String): String =
+            Regex("\\s+").replace(sql.trim(), " ")
+    }
+
+    @Test
+    fun `boundary tags on their own lines at nesting depth, islands reformatted, tag bytes verbatim`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="q" resultType="User">
+            SELECT id, user_name FROM users
+            <where>
+            <if test="name != null">AND user_name = #{name}</if>
+            <foreach collection="ids" item="id" index="i" separator="," open="(" close=")">AND id IN (#{id})</foreach>
+            </where>
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "q")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            "boundary tags and islands must alternate one per line",
+            listOf(
+                "SELECT id, user_name FROM users",
+                "<where>",
+                "    <if test=\"name != null\">",
+                "        AND user_name = #{name}",
+                "    </if>",
+                "    <foreach collection=\"ids\" item=\"id\" index=\"i\" separator=\",\" open=\"(\" close=\")\">",
+                "        AND id IN (#{id})",
+                "    </foreach>",
+                "</where>",
+            ),
+            lines,
+        )
+
+        // The SQL engine receives carved, placeholder-masked islands only: no tag, no attribute,
+        // no separator value, and no MyBatis placeholder syntax (the #20 guard masks before the
+        // engine seam; placeholder slices are restored on the formatter side).
+        assertEquals(3, engine.islands.size)
+        assertTrue(engine.islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
+        assertTrue(engine.islands.none { it.contains("<") })
+        assertTrue(engine.islands.none { it.contains("separator") || it.contains("open=") || it.contains("close=") })
+        assertTrue(output.contains("#{name}") && output.contains("#{id}"))
+
+        assertTrue(
+            "foreach open tag (every attribute and value) must survive byte-for-byte",
+            output.contains(
+                """<foreach collection="ids" item="id" index="i" separator="," open="(" close=")">""",
+            ),
+        )
+        assertConserved("dynamic statement", collect(mapper), collect(output))
+    }
+
+    @Test
+    fun `leading AND and OR stay in place inside where`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="andCase"><where>AND a = #{a}</where></select>
+            <select id="orCase"><where>OR b = #{b}</where></select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        val andLines = bodyOf(output, "andCase").lines().filter { it.isNotBlank() }
+        assertEquals("<where>", andLines[0].trim())
+        assertEquals("AND a = #{a}", andLines[1].trim())
+        assertTrue("AND must stay ahead of its condition", andLines[1].indexOf("AND") < andLines[1].indexOf("a ="))
+
+        val orLines = bodyOf(output, "orCase").lines().filter { it.isNotBlank() }
+        assertEquals("<where>", orLines[0].trim())
+        assertEquals("OR b = #{b}", orLines[1].trim())
+        assertTrue("OR must stay ahead of its condition", orLines[1].indexOf("OR") < orLines[1].indexOf("b ="))
+
+        assertConserved("where conjunction statements", collect(mapper), collect(output))
+    }
+
+    @Test
+    fun `deferred families, CDATA and XML comments leave the statement untouched and reach no engine call`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="setCase"><set>name = #{name}</set></select>
+            <select id="trimCase"><trim prefix="WHERE" prefixOverrides="AND">AND a = #{a}</trim></select>
+            <select id="chooseCase"><choose><when test="x != null">AND a = #{a}</when><otherwise>AND b = #{b}</otherwise></choose></select>
+            <select id="includeCase"><include refid="userColumns"/></select>
+            <select id="bindCase"><bind name="orderColumn" value="name"/></select>
+            <select id="selectKeyCase"><selectKey keyProperty="id" order="BEFORE">SELECT nextval('users_seq')</selectKey></select>
+            <insert id="cdataCase"><![CDATA[delete from t where id < #{id}]]></insert>
+            <update id="commentCase"><!-- audit query -->update t set a = 1</update>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertEquals("deferred statements must reach the SQL Layer untouched", mapper, output)
+        assertTrue("deferred statements must not reach the SQL engine", engine.islands.isEmpty())
+    }
+
+    @Test
+    fun `one failed island aborts the whole statement with no half reformatted island`() {
+        val engine = RecordingEngine().apply { secondIsland = "second_col" }
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="f">
+                SELECT   a   FROM   t
+                <where><if test="x != null">AND second_col = #{second}</if></where>
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertEquals("any island failure keeps the whole statement body original", mapper, output)
+        assertTrue(
+            "the sibling island must not have been reformatted either",
+            output.contains("SELECT   a   FROM   t"),
+        )
+        assertEquals("both islands were attempted before the anchor failure aborted the statement", 2, engine.islands.size)
+    }
+
+    @Test
+    fun `unbalanced, mismatched or unregistered tags leave the body untouched`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="closeOnly">x = 1 </where></select>
+            <select id="mismatched"><if test="x">AND a = #{a}</foreach></if></select>
+            <select id="unknown"><foo>AND a = #{a}</foo></select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertEquals(mapper, output)
+        assertTrue(engine.islands.isEmpty())
+    }
+
+    @Test
+    fun `second format pass is byte-for-byte stable`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+        val mapper = mapper(
+            """
+            <select id="q" resultType="User">
+            SELECT id FROM users
+            <where><if test="name != null">AND name = #{name}</if></where>
+            </select>
+            """.trimIndent(),
+        )
+
+        val first = formatter.formatMapper(mapper, style, indentSize)
+        val second = formatter.formatMapper(first, style, indentSize)
+
+        assertEquals("dynamic statement output must be idempotent", first, second)
+        assertConserved("idempotent second pass", collect(mapper), collect(second))
+    }
+
+    @Test
+    fun `tag glued to SQL on one line and whitespace-only gaps are segmented without empty island lines`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="glued"><where><if test="x != null">AND a = #{a}</if></where></select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val lines = bodyOf(output, "glued").lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "<where>",
+                "    <if test=\"x != null\">",
+                "        AND a = #{a}",
+                "    </if>",
+                "</where>",
+            ),
+            lines,
+        )
+        assertTrue("no line mixes a boundary tag with SQL", lines.none { it.contains("<if") && it.contains("AND a") })
+    }
+
+    private companion object {
+        private fun mapper(statements: String): String =
+            """<mapper namespace="com.example.mapper.DynamicMapper">
+$statements
+</mapper>"""
+
+        private fun bodyOf(mapper: String, id: String): String {
+            val open = Regex("""<select id="$id"[^>]*>""").find(mapper) ?: error("statement '$id' not found")
+            val close = mapper.indexOf("</select>", open.range.last)
+            return mapper.substring(open.range.last + 1, close)
+        }
+    }
+}

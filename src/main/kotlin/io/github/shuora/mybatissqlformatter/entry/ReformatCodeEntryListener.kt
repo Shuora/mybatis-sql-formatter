@@ -9,12 +9,18 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.editor.Document
+import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.failure.DefaultFormatFailureReporter
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.failure.FormatFailureReporter
+import io.github.shuora.mybatissqlformatter.selection.RegionEdit
+import io.github.shuora.mybatissqlformatter.selection.RegionReplacement
+import io.github.shuora.mybatissqlformatter.selection.SelectionResolver
+import io.github.shuora.mybatissqlformatter.selection.SelectionScope
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
@@ -41,18 +47,18 @@ import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
  *     text under cancellable read-only progress, phase 2 applies it in one write command. Equal
  *     text reports [FormatSession.Result.Unchanged] and produces no command and no undo point.
  *
- * Progress and cancellation (issue #30): the plan receives an [IndicatorFormatProgress] bound to
- * the background task indicator; the SQL Layer reports island chunks and the XML Layer reports its
- * own phase, with cancellation checkpoints between chunks and layers. The heavy detached-document
- * work stays in the read-only plan phase; the real Document is written only in the deferred single
- * write command.
- *
  * An injected [MapperXmlFormatter] is the test seam (ADR-0004 §1) and is used as-is; the production
  * default (`null`) binds a [PlatformXmlFragmentHost] to the current Project, so the XML Layer
  * (issue #13) runs against the live project `Code Style | XML`. The SQL Layer collaborator
  * (issue #14) is constructed per run and passed through the four-arg seam overload; it degrades to
  * the original text when SQL support is absent or formatting fails. Detached-document PSI reformat
  * command placement is reconciled with the entry transaction in #16; see `notes/14-sql-layer.md`.
+ *
+ * The session indicator is adapted to [IndicatorFormatProgress] inside the plan closure, so SQL
+ * chunks and the XML phase share phase text, island fraction and cooperative cancellation checkpoints
+ * (issue #30). A selection resolves to intersecting Minimal Complete Elements; the session's single
+ * write command then replaces either the whole Document or only those element blocks (issue #27,
+ * ADR-0017).
  *
  * Failure contract: any throwable anywhere in the chain is caught, logged and swallowed. The
  * Document is left untouched and IDEA's own ReformatCode flow is never broken by this plugin.
@@ -87,7 +93,7 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         if (!result.isPerformed) return
 
         // 2. Editor context: no Project / editor / VirtualFile means a non-editor invocation,
-        //    which MVP does not handle.
+        //    which is a pure-JUnit/headless case MVP does not handle.
         val project = event.getData(CommonDataKeys.PROJECT) ?: return
         val editor = event.getData(CommonDataKeys.EDITOR) ?: return
         val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
@@ -103,9 +109,9 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
 
         // 5. Fresh snapshots every run (read on the entry thread; the pure formatter runs in the
         //    session's plan phase), then hand the read-only plan and the deferred write to the
-        //    two-phase transaction. The write closure replaces the whole Document in the single
-        //    command the session opens; selection-shaped replacements arrive with #13 and plug into
-        //    the same session.
+        //    two-phase transaction. A selection resolves to the intersecting Minimal Complete
+        //    Elements; the session's single write command then replaces either the whole Document
+        //    or only those element blocks (issue #27, ADR-0017).
         val snapshots = snapshotProvider.snapshots(project, file)
         // Issue #29 failure reporting: one file-bound sink forwards layer degradations to the
         // reporter, which dedups per (file, category) and shows a platform notice once. The
@@ -116,10 +122,10 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         }
         // Boundary wiring for the issue #14 SQL Layer: the Project-bound temp-document engine is
         // constructed here (the pure seam never sees a Project); the SQL Layer degrades to the
-        // original text when SQL support is absent or formatting fails. Detached-document PSI
-        // reformat command placement is reconciled with the entry transaction in #16; see
-        // `notes/14-sql-layer.md`.
+        // original text when SQL support is absent or formatting fails.
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project), failureSink)
+        val selection = selectionRange(editor)
+
         FormatSession(project, taskRunner, fileKey, failureReporter).run { indicator ->
             val progress = IndicatorFormatProgress(indicator)
             val effectiveFormatter = formatter
@@ -128,12 +134,46 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
                     failureSink = failureSink,
                     progress = progress,
                 )
+            // The four-arg seam delegates to the stored per-run progress in the production
+            // formatter; injected test fakes keep overriding this historical seam without needing
+            // to know about #30 progress.
             val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql, sqlFormatter)
-            if (formatted == original) {
-                FormatSession.Result.Unchanged
-            } else {
-                FormatSession.Result.Changed { document.setText(formatted) }
+
+            when (val scope = SelectionResolver.resolve(original, selection)) {
+                SelectionScope.WholeFile -> {
+                    if (formatted == original) FormatSession.Result.Unchanged
+                    else FormatSession.Result.Changed { document.setText(formatted) }
+                }
+                is SelectionScope.Regions -> {
+                    val edits = RegionReplacement.plan(original, formatted, scope)
+                    when {
+                        edits == null -> {
+                            // Selected elements could not be matched onto the formatted text: fail
+                            // safe to the whole-file replacement rather than splicing a wrong slice.
+                            if (formatted == original) FormatSession.Result.Unchanged
+                            else FormatSession.Result.Changed { document.setText(formatted) }
+                        }
+                        edits.isEmpty() -> FormatSession.Result.Unchanged
+                        else -> FormatSession.Result.Changed { applyRegionEdits(document, edits) }
+                    }
+                }
             }
+        }
+    }
+
+    private fun selectionRange(editor: Editor): IntRange? {
+        val model = editor.selectionModel
+        if (!model.hasSelection()) return null
+        val start = model.selectionStart
+        val end = model.selectionEnd
+        if (start == end) return null
+        return minOf(start, end)..maxOf(start, end)
+    }
+
+    private fun applyRegionEdits(document: Document, edits: List<RegionEdit>) {
+        // Descending offsets keep earlier replacements from shifting later original offsets.
+        edits.sortedByDescending { it.start }.forEach { edit ->
+            document.replaceString(edit.start, edit.end, edit.replacement)
         }
     }
 

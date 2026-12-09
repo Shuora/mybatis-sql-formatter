@@ -57,8 +57,11 @@ class FormatPerformanceBenchmarkTest : MybatisPlatformTestBase() {
                 formatter.format(current, xmlStyle, sqlStyle)
             })
 
-        // Warm-up: JIT / PSI warm-up, excluded from the recorded reps.
-        var current = formatOnce(original)
+        // Warm-up: JIT, PSI and platform formatter warm-up, excluded from the recorded reps. The
+        // large mixed fixture needs more than one untimed pass before detached SQL PSI creation and
+        // dialect reflection are on steady state; cold-start skew must not become the recorded worst.
+        var current = original
+        repeat(WARMUP_REPS) { current = formatOnce(current) }
 
         val planMs = mutableListOf<Long>()
         repeat(REPS) {
@@ -202,6 +205,7 @@ class FormatPerformanceBenchmarkTest : MybatisPlatformTestBase() {
     """.trimMargin()
 
     private companion object {
+        private const val WARMUP_REPS = 3
         private const val REPS = 7
         private const val P95_QUANTILE = 0.95
         private const val HARD_CEILING_MS = 5_000L

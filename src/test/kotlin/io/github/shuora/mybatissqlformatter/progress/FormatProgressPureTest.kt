@@ -97,6 +97,11 @@ class FormatProgressPureTest {
     private class RecordingBatchedEngine : BatchedSqlIslandEngine {
         val batches = mutableListOf<List<String>>()
 
+        // Dynamic islands go through the single-island seam even on a batch-capable fake; only
+        // pure-island chunks are recorded as batch calls by this test.
+        override fun formatIsland(sql: String): SqlIslandOutcome =
+            SqlIslandOutcome.Available(sql, "Generic")
+
         override fun formatBatch(sqls: List<String>): List<SqlIslandOutcome> {
             batches += sqls
             return sqls.map { SqlIslandOutcome.Available(it, "Generic") }

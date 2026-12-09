@@ -1,0 +1,9 @@
+# Ultimate post-#17 merge benchmark, 2026-12-09, worktree t30
+# Command: gw test -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 --tests '*FormatPerformanceBenchmarkTest*'
+MSF-PERF-BENCH label=10 statements=1 elements=1 topLevelStatements=1 lines=16 planMs=54/42/39/51/36/44/42 min=36 median=42 p95=54 worst=54 idempotent=true sqlSupport=true
+MSF-PERF-BENCH label=200 statements=30 elements=30 topLevelStatements=24 lines=145 planMs=472/362/279/263/253/244/252 min=244 median=263 p95=472 worst=472 idempotent=true sqlSupport=true
+MSF-PERF-BENCH label=2000 statements=430 elements=430 topLevelStatements=356 lines=1986 planMs=3027/2948/2682/2718/2640/2593/3023 min=2593 median=2718 p95=3027 worst=3027 idempotent=true sqlSupport=true
+MSF-PERF-CANCEL label=10 cancelLatencyMs=0 docUnchanged=true
+MSF-PERF-CANCEL label=200 cancelLatencyMs=0 docUnchanged=true
+MSF-PERF-CANCEL label=2000 cancelLatencyMs=0 docUnchanged=true
+MSF-PERF-CANCEL-LATENCY islands=20 latencyMs=1 docUnchanged=true
