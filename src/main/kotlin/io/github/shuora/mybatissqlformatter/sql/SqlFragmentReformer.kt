@@ -6,7 +6,6 @@ import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
-import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
  * Wrapped-fragment reform pipeline for issue #25 ("`<sql>` 片段包裹格式化", ADR-0016 §12).
@@ -74,7 +73,6 @@ internal object SqlFragmentReformer {
     fun reform(
         engine: SqlIslandEngine,
         raw: String,
-        @Suppress("UNUSED_PARAMETER") style: SqlCodeStyle,
         sink: FailureSink,
     ): String? {
         if (raw.isBlank()) return ""

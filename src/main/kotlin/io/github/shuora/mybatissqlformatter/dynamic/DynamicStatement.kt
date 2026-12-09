@@ -88,6 +88,12 @@ data class OpaquePart(
 
 enum class OpaqueKind {
     CDATA,
+
+    /**
+     * Defensive enum value only: XML comments are rejected upstream and never produce an
+     * [OpaquePart], so the splitter never emits this value. It is retained for a future
+     * comment-preservation route and must not be treated as dead code to delete.
+     */
     XML_COMMENT,
 
     /** Registered opaque reference element (`<include>` and its `<property>` children, issue #21). */

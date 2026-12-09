@@ -12,13 +12,14 @@ import java.nio.file.Paths
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Registration-surface audit for issue #32 (`docs/adr/0013-scope-guard-mybatisx.md`).
+ * Registration-surface audit for issue #32 (`docs/adr/0013-scope-guard-mybatisx.md`); the no-own-action
+ * invariant below was fixed in issue #39 (pre-release review follow-up).
  *
  * Coexistence contract with MybatisX / MyBatisCodeHelperPro (ADR-0001, ADR-0007): the plugin must
  * not compete for the formatting pipeline. That means it registers no `lang.formatter`, no
- * `CustomFormattingModelBuilder`, no `LanguageFormattingRestriction`, no `PostFormatProcessor` and no
- * injected-options provider; its only entry is the action-layer [AnActionListener] wired in
- * `plugin.xml`.
+ * `CustomFormattingModelBuilder`, no `LanguageFormattingRestriction`, no `PostFormatProcessor`, no
+ * injected-options provider and no own action; its only entry is the action-layer [AnActionListener]
+ * wired in `plugin.xml`.
  *
  * This audit is a pure JUnit test on purpose: it reads `plugin.xml` and the `src/main/kotlin` tree
  * without a platform fixture, so the registration surface is pinned on every build rather than only
@@ -41,8 +42,8 @@ class PluginDescriptorScopeAuditTest {
 
     /**
      * The descriptor's element/attribute surface is the allowlist. Any new registration — an
-     * `<extensions>` block, a service, a second listener, a keymap, a startup activity — fails
-     * here until ADR-0013 records why it does not compete with a third-party formatter.
+     * `<extensions>` block, a service, a second listener, an action, a keymap, a startup activity —
+     * fails here until ADR-0013 records why it does not compete with a third-party formatter.
      */
     @Test
     fun descriptorDeclaresOnlyTheAllowedRegistrationSurface() {
@@ -84,22 +85,50 @@ class PluginDescriptorScopeAuditTest {
         assertTrue("no project-level listener", root.childElements().none { it.nodeName == "projectListeners" })
     }
 
+    /**
+     * Release invariant: the descriptor registers no own `<actions>` / `<action>` and the production
+     * tree declares no `...actions` classes. The only shipped entry is the listener asserted above;
+     * the early Smoke Test placeholder action was removed in issue #39 without changing any runtime
+     * behavior.
+     */
     @Test
-    fun descriptorRegistersOnlyTheSmokePlaceholderAction_withoutShortcutCapture() {
+    fun descriptorRegistersNoOwnAction() {
         val root = parseRoot()
-        val actionSections = root.childElements().filter { it.nodeName == "actions" }
-        assertEquals("exactly one <actions> section", 1, actionSections.size)
-        val actions = actionSections.single().childElements()
-        assertEquals("exactly one action", 1, actions.size)
 
-        val action = actions.single()
-        assertEquals(SMOKE_ACTION_ID, action.getAttribute("id"))
-        assertEquals(SMOKE_ACTION_CLASS, action.getAttribute("class"))
         assertFalse(
-            "the placeholder action must not capture a shared shortcut",
-            action.attributeNames().any { it == "use-shortcut-of" || it == "override-text" },
+            "plugin.xml must declare no <actions> section",
+            root.childElements().any { it.nodeName == "actions" },
         )
+        assertFalse(
+            "plugin.xml must declare no <actions> element",
+            root.getElementsByTagName("actions").length > 0,
+        )
+        assertFalse(
+            "plugin.xml must declare no <action> element",
+            root.getElementsByTagName("action").length > 0,
+        )
+        assertFalse(
+            "plugin.xml must not reference any class in the actions package",
+            withoutComments(pluginXml).contains(ACTIONS_PACKAGE),
+        )
+
+        // The legacy actions package itself (issue #39 pending file deletion) is the only place
+        // allowed to mention that package; every other production source must not reference it.
+        kotlinFiles().forEach { file ->
+            val underActionsPackage = file.parent?.fileName?.toString() == "actions"
+            if (!underActionsPackage) {
+                val text = Files.readString(file, Charsets.UTF_8)
+                assertFalse(
+                    "${file.fileName} must not reference the actions package '$ACTIONS_PACKAGE'",
+                    text.contains(ACTIONS_PACKAGE),
+                )
+            }
+        }
     }
+
+    private fun withoutComments(xmlPath: Path): String =
+        Files.readString(xmlPath, Charsets.UTF_8)
+            .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), "")
 
     @Test
     fun mainSourcesImplementNoFormatterBuilderRestrictionOrPostProcessor() {
@@ -154,20 +183,11 @@ class PluginDescriptorScopeAuditTest {
         return out
     }
 
-    private fun Element.attributeNames(): List<String> {
-        val out = mutableListOf<String>()
-        val map = attributes
-        for (i in 0 until map.length) out += map.item(i).nodeName
-        return out
-    }
-
     private companion object {
         const val TOPIC = "com.intellij.openapi.actionSystem.ex.AnActionListener"
         const val ENTRY_LISTENER_CLASS =
             "io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener"
-        const val SMOKE_ACTION_ID = "MybatisSqlFormatter.SmokeTest"
-        const val SMOKE_ACTION_CLASS =
-            "io.github.shuora.mybatissqlformatter.actions.SmokeTestAction"
+        const val ACTIONS_PACKAGE = "io.github.shuora.mybatissqlformatter.actions"
 
         val ALLOWED_ROOT_CHILDREN = setOf(
             "id",
@@ -177,7 +197,6 @@ class PluginDescriptorScopeAuditTest {
             "change-notes",
             "depends",
             "applicationListeners",
-            "actions",
         )
 
         val FORBIDDEN_DESCRIPTOR_TOKENS = listOf(

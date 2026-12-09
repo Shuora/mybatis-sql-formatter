@@ -139,7 +139,7 @@ ORDER BY id DESC
 3. **SQL 插件缺失时你期待 SQL 变化**：Community 无 Database Tools，SQL 岛原样；XML 层仍会排版。先核对 [§1 前置条件](#1-前置条件)。
 4. **MBC 或其他插件接管了 Reformat 链路**：MBC formatter 未设为 `No formatter` 时，其 formatter / restriction 可能先介入；按 [§4](#4-与-mybatiscodehelperpro-mbc-共存) 处理。普通非 Mapper XML 的格式化结果不受本插件影响——与平台基线 `CodeStyleManager.reformat` 逐字符相等（[`docs/research/scope-guard-evidence.md`](docs/research/scope-guard-evidence.md)）。
 5. **第二次 Reformat Code 没有改动**：这是幂等行为——第二遍输出等于输入时，入口在写命令之前判定 `Unchanged`，不产生文档修改、不增加撤销点（[ADR-0019](docs/adr/0019-idempotency-release-gate.md)），不是故障。
-6. **确认插件已加载**：Code 菜单里存在占位动作 *Mybatis SQL Formatter: Smoke Test*（它只记录一条日志，不做格式化，不是排版入口）。
+6. **确认插件已加载**：插件不注册自有 action 或菜单项；装载与注册面由 `PluginDescriptorScopeAuditTest` 正向锁定（描述符零自有 action，issue #39）。
 
 ### B. 文件被排版了，但 SQL 没动
 

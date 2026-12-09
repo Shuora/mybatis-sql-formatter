@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter.golden
 
+import io.github.shuora.mybatissqlformatter.test.CaseAssertionSupport
 import org.junit.Assert
 
 /**
@@ -10,7 +11,7 @@ object GoldenAssert {
     fun assertEqualsGolden(case: GoldenCase, actual: String) {
         if (case.expected == actual) return
 
-        val offset = firstMismatch(case.expected, actual)
+        val offset = CaseAssertionSupport.firstMismatchOffset(case.expected, actual)
         val detail = buildString {
             append("Golden case '${case.name}' output does not match the expected file.\n")
             append("expected: ${case.expected.length} chars; actual: ${actual.length} chars; ")
@@ -20,13 +21,5 @@ object GoldenAssert {
             append(UnifiedDiff.diff(case.expected, actual))
         }
         Assert.fail(detail)
-    }
-
-    private fun firstMismatch(expected: String, actual: String): Int {
-        val common = minOf(expected.length, actual.length)
-        for (position in 0 until common) {
-            if (expected[position] != actual[position]) return position
-        }
-        return if (expected.length == actual.length) -1 else common
     }
 }

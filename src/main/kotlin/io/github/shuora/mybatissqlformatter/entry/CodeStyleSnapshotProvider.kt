@@ -21,17 +21,13 @@ import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
  * mappings are resolved against it, because the detached temporary SQL document has no VirtualFile.
  */
 interface CodeStyleSnapshotProvider {
-    fun snapshots(project: Project?): BoundarySnapshots
-
-    fun snapshots(project: Project?, file: VirtualFile?): BoundarySnapshots = snapshots(project)
+    fun snapshots(project: Project?, file: VirtualFile?): BoundarySnapshots
 }
 
 /** Immutable pair of style snapshots handed to the pure formatter for one formatting run. */
 data class BoundarySnapshots(val xml: XmlCodeStyle, val sql: SqlCodeStyle)
 
 object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
-
-    override fun snapshots(project: Project?): BoundarySnapshots = snapshots(project, null)
 
     override fun snapshots(project: Project?, file: VirtualFile?): BoundarySnapshots {
         val settings = project?.let { CodeStyleSettingsManager.getInstance(it).currentSettings }

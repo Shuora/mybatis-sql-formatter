@@ -1,9 +1,9 @@
 <!--
   Plugin descriptor for Mybatis SQL Formatter.
 
-  The plugin deliberately registers no `lang.formatter` extension and no
-  `LanguageFormattingRestriction`: formatting is invoked through IDEA's own
-  Reformat Code action only.
+  The plugin deliberately registers no `lang.formatter` extension, no
+  `LanguageFormattingRestriction` and no own action: formatting is invoked
+  through IDEA's own Reformat Code action only, observed by the listener below.
 -->
 <idea-plugin>
     <id>io.github.shuora.mybatissqlformatter</id>
@@ -43,13 +43,4 @@
         <listener topic="com.intellij.openapi.actionSystem.ex.AnActionListener"
                   class="io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener"/>
     </applicationListeners>
-
-    <actions>
-        <action id="MybatisSqlFormatter.SmokeTest"
-                class="io.github.shuora.mybatissqlformatter.actions.SmokeTestAction"
-                text="Mybatis SQL Formatter: Smoke Test"
-                description="Placeholder action proving that the plugin is loaded and its actions are registered.">
-            <add-to-group group-id="CodeMenu" anchor="last"/>
-        </action>
-    </actions>
 </idea-plugin>

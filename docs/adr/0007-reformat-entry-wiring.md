@@ -8,7 +8,7 @@ Status: accepted
 
 - ADR-0001（spike #4 追加 Decision）：生产入口选 `AnActionListener`，订阅 `AnActionListener.TOPIC`，在动作派发层观察 `ReformatCode`；`PostFormatProcessor` 仅留作未来辅助后处理，不进生产注册。
 - ADR-0004：`MapperXmlFormatter.format(text, XmlCodeStyle, SqlCodeStyle)` 是 IDE-free 纯函数；样式在平台边界层从当前 `CodeStyleSettings` 拷贝成不可变快照；入口不把 Project / PSI / `CodeStyleSettings` 传进纯函数。
-- ADR-0005（#9）：`MapperXmlDetector.isMapperXml(text, fileName)` 纯文本判定；文件类型 / 扩展名只是读取前快筛，内容判定权威。
+- ADR-0005（#9）：`MapperXmlDetector.isMapperXml(text)` 纯文本判定；文件类型 / 扩展名只是读取前快筛，内容判定权威。
 - spike #8（`docs/research/spike-undo-cancel-perf.md`）：一个 `WriteCommandAction` 包住全部文档事件即合并为 1 个撤销步骤；取消是协作式的，计划阶段只读、逐岛检查点、写命令前再检查；2000 行 XML 层代理路径中位 65 ms，SQL Layer 成本本机未测。
 - Coexistence Contract：不注册 `lang.formatter`、不实现 `CustomFormattingModelBuilder`、不碰 `LanguageFormattingRestriction`。
 - 入口必须无副作用失败：任何异常记录日志、文档不动，不冒泡到 IDEA 的 ReformatCode 流程。
@@ -39,7 +39,7 @@ Status: accepted
 1. **动作身份 + 结果**：`ActionManager.getId(action) == IdeActions.ACTION_EDITOR_REFORMAT`，且 `result.isPerformed`。非 ReformatCode 动作直接返回；被忽略 / 未执行的动作不触发格式化。
 2. **编辑器上下文**：事件数据里 Project、`Editor`、`VirtualFile` 三者齐备才继续。MVP 只处理编辑器内触发的 ReformatCode；Project 视图批量、无编辑器上下文（工具窗口等）no-op。
 3. **XML 文件类型快筛**：`fileType === XmlFileType.INSTANCE` 或文件名以 `.xml` 结尾。这只是读文本前的快路径；识别仍以 `MapperXmlDetector` 的内容判定为准（ADR-0005）。
-4. **Mapper 内容判定**：取 `Document` 原文调用 `MapperXmlDetector.isMapperXml(text, file.name)`；false 直接返回，文档不动。
+4. **Mapper 内容判定**：取 `Document` 原文调用 `MapperXmlDetector.isMapperXml(text)`；false 直接返回，文档不动。
 5. **取快照 + 调用纯函数**：每次格式化都从当前 `CodeStyleSettings` 重新拷贝 `XmlCodeStyle` / `SqlCodeStyle`，不跨次缓存；调用 `formatter.format(original, xml, sql)`。
 6. **相同则不写**：`formatted == original` 时不写 Document——避免空编辑与无意义撤销点；也不产生命令。
 7. **整体替换**：文本不同时，在一个 `WriteCommandAction` 内把整个 Document 替换为 `formatted`。spike #8 §3（1b）实测一个写命令包住全部文档事件即合并为 1 个撤销步骤；#12 精修替换粒度（顶层元素 / SQL Island 级）时必须保持同一命令边界，不退化出 N 个撤销步骤（spike #8 §3 1c、风险 3）。本票不写多个碎片区域。
@@ -69,6 +69,12 @@ headless IC 2026.2.6 实测：在 `fireAfterActionPerformed` 期间同步跑写�
 ### 6. 失败兜底
 
 过滤链或延迟写中的任何 `Throwable` 被捕获、记 `warn` 日志并吞掉；Document 保持原样，IDEA 自身的 ReformatCode 流程不被本插件破坏。识别否定（非 Mapper）属于零副作用路径，不记错误日志、不产生提示计数（提示去重归 #16）。
+
+### 7. 占位动作收口（issue #39）
+
+早期骨架（issue #2）在 `<actions>` 下注册过一个 Smoke Test 占位动作（id `MybatisSqlFormatter.SmokeTest`），仅用于证明插件装载，不参与格式化管线。issue #39（交付前评审修复）将其从 `plugin.xml` 注销：**描述符不再注册任何自有 action**，注册面只剩 §1 的 `AnActionListener` 监听。这是发布前收口，不改变任何运行时行为——入口仍是同一个监听，格式化命令、快捷键与事件语义不变。
+
+审计测试随之由「断言存在唯一占位动作」改为正向不变量：描述符不含 `<actions>` / `<action>`，不引用 `io.github.shuora.mybatissqlformatter.actions.*` 类；生产源码（actions 包自身除外）不引用 actions 包。`actions/SmokeTestAction.kt` 源文件在本次收口时作为遗留文件保留（文件级删除待用户确认）：它已不被注册、不被平台加载、无生产引用；测试不断言该文件不存在，因此后续删除不会让构建变红。
 
 ## 拒绝的替代
 

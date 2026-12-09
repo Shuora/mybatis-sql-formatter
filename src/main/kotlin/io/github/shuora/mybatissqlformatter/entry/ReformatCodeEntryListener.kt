@@ -105,7 +105,7 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         val original = document.text
 
         // 4. Mapper content gate on raw Document text.
-        if (!MapperXmlDetector.isMapperXml(original, file.name)) return
+        if (!MapperXmlDetector.isMapperXml(original)) return
 
         // 5. Fresh snapshots every run (read on the entry thread; the pure formatter runs in the
         //    session's plan phase), then hand the read-only plan and the deferred write to the

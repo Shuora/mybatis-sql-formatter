@@ -25,9 +25,9 @@ package io.github.shuora.mybatissqlformatter
  *
  * Tolerance: blank text, non-XML text and malformed XML return `false`; recognition never throws.
  *
- * [fileName] is a boundary-layer hint only: the decision is content-authoritative. A file name
- * can neither upgrade a content-negative result to `true` nor downgrade a content-positive one;
- * the entry adapter may use the extension as a fast pre-filter before reading the text.
+ * The decision is content-authoritative: the entry adapter applies its own file-type / extension
+ * fast pre-filter before reading the text, but that hint never reaches this classifier, and a file
+ * name can neither upgrade a content-negative result to `true` nor downgrade a content-positive one.
  */
 object MapperXmlDetector {
 
@@ -43,10 +43,8 @@ object MapperXmlDetector {
      * Returns `true` if [text] is recognized as a MyBatis Mapper XML.
      *
      * @param text raw file text as read by the caller; must not be a PSI-derived fragment.
-     * @param fileName optional file name, retained for the boundary layer; does not flip the
-     *   content-based decision.
      */
-    fun isMapperXml(text: String, fileName: String? = null): Boolean {
+    fun isMapperXml(text: String): Boolean {
         try {
             if (text.isBlank()) return false
 

@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.idempotency
 
 import io.github.shuora.mybatissqlformatter.golden.GoldenCase
+import io.github.shuora.mybatissqlformatter.test.CaseAssertionSupport
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -119,9 +120,9 @@ object IdempotencyCases {
         if (Files.isDirectory(goldenRoot)) {
             Files.list(goldenRoot).use { stream ->
                 stream.filter { Files.isDirectory(it) }.sorted().forEach { dir ->
-                    val input = readRequired(dir, "input.xml")
+                    val input = CaseAssertionSupport.readRequiredText(dir, "input.xml", "idempotency case")
                     val expected = if (Files.exists(dir.resolve("expected.xml"))) {
-                        readRequired(dir, "expected.xml")
+                        CaseAssertionSupport.readRequiredText(dir, "expected.xml", "idempotency case")
                     } else {
                         null
                     }
@@ -242,10 +243,4 @@ object IdempotencyCases {
 
     private fun toCrlf(text: String): String =
         text.replace("\r\n", "\n").replace("\n", "\r\n")
-
-    private fun readRequired(dir: Path, fileName: String): String {
-        val file = dir.resolve(fileName)
-        check(Files.isRegularFile(file)) { "missing idempotency case file: $file" }
-        return Files.readString(file, StandardCharsets.UTF_8)
-    }
 }
