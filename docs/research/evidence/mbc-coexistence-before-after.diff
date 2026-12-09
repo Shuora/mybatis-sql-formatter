@@ -1,0 +1,55 @@
+--- src/test/testData/golden/mbc-coexistence-basic/input.xml	2026-12-09 23:15:10.371747780 +0800
++++ src/test/testData/golden/mbc-coexistence-basic/expected.xml	2026-12-09 23:59:37.648766778 +0800
+@@ -2,26 +2,34 @@
+ <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+ <mapper namespace="com.example.mbc.CoexistenceMapper">
+     <resultMap id="userResultMap" type="com.example.User">
+-<id property="id" column="id"/>
+-<result property="name" column="name"/>
++        <id property="id" column="id"/>
++        <result property="name" column="name"/>
+     </resultMap>
+ 
+-<select id="selectById" resultType="com.example.User">
+-SELECT id, name
+-FROM users
+-WHERE id = #{id}
+-</select>
++    <select id="selectById" resultType="com.example.User">
++        SELECT id, name
++        FROM users
++        WHERE id = #{id}
++    </select>
+ 
+-<select id="selectByCondition" resultType="com.example.User">
+-SELECT id, name FROM users
+-<where>
+-<if test="name != null">AND name = #{name}</if>
+-<if test="status != null">AND status = #{status}</if>
+-</where>
+-<foreach collection="ids" item="id" open="AND id IN (" separator="," close=")">#{id}</foreach>
+-</select>
++    <select id="selectByCondition" resultType="com.example.User">
++        SELECT id, name
++        FROM users
++        <where>
++            <if test="name != null">
++                AND name = #{name}
++            </if>
++            <if test="status != null">
++                AND status = #{status}
++            </if>
++        </where>
++        <foreach collection="ids" item="id" open="AND id IN (" separator="," close=")">
++            #{id}
++        </foreach>
++    </select>
+ 
+-<insert id="insertUser" parameterType="com.example.User">
+-INSERT INTO users (name, status) VALUES (#{name}, #{status})
+-</insert>
++    <insert id="insertUser" parameterType="com.example.User">
++        INSERT INTO users (name, status)
++        VALUES (#{name}, #{status})
++    </insert>
+ </mapper>
