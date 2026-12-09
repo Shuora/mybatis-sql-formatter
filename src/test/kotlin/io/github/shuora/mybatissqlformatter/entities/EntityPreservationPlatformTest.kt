@@ -19,6 +19,8 @@ import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * Headless platform coverage for issue #26 ("XML 实体引用保留"), extending [MybatisPlatformTestBase]
@@ -47,6 +49,12 @@ class EntityPreservationPlatformTest : MybatisPlatformTestBase() {
 
     fun testEntitiesSurviveProductionChain_outputParses_noDoubleEscape_secondPassStable() {
         val output = runInWriteCommand { chainedFormatter().format(input, xmlStyle, sqlStyle) }
+
+        runCatching {
+            val dir = Path.of("build/reports/entities-preservation").toAbsolutePath()
+            Files.createDirectories(dir)
+            Files.writeString(dir.resolve("entities-mapper.txt"), "## Input\n\n$input\n## Output\n\n$output\n")
+        }
 
         val root = assertWellFormed("entities mapper", output)
         assertEquals("mapper", root?.localName)

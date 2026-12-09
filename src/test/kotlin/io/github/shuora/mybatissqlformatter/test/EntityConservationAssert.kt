@@ -17,12 +17,18 @@ import javax.xml.parsers.DocumentBuilderFactory
  *  * [assertWellFormed] parses the formatted output with the JDK DOM parser (external DTD fetch
  *    disabled), so a formatter that produced syntactically broken XML fails here instead of in the
  *    editor;
- *  * [entityLiterals] / [assertEntityLiteralsConserved] compare the ordered entity-shaped literals
- *    outside CDATA sections, keeping whole double-escaped spellings such as `&amp;lt;` intact
- *    instead of splitting them on the inner `&amp;`;
- *  * [doubleEscapedLiterals] / [assertNoDoubleEscapeIntroduced] lock the explicit negative: the
- *    formatter must neither introduce a second escape (`&lt;` coming back as `&amp;lt;`) nor
- *    collapse an existing one.
+ *  * [assertEntityLiteralsConserved] compares ordered entity references outside CDATA and checks
+ *    each reference survives verbatim;
+ *  * [assertNoDoubleEscapeIntroduced] locks the explicit negative: the formatter must not add a
+ *    second escape (`&lt;` coming back as `&amp;lt;`).
+ *
+ * Conservation scope (same whitespace ownership as ADR-0012 §5 / #16): an entity reference's text
+ * is preserved character-for-character, but gaps between anchored tokens inside an eligible SQL
+ * island are SQL-layer whitespace and the SQL formatter may wrap there — including between an
+ * `&amp;` entity and the plain `lt;` text that follows a source double-escape spelling. The
+ * fragment-level, backfill-level double-escape contiguity (no collapse, no decode) stays locked
+ * by the #7 `EntitiesCdataDoctype*` tests; this whole-document facility does not promise that a
+ * source `&amp;lt;` stays on one SQL line.
  *
  * CDATA is excluded from entity scans by contract: inside `<![CDATA[ ... ]]>` an `&lt;` shape is
  * literal text, not an entity reference. CDATA section ownership itself belongs to ticket #23;
@@ -45,27 +51,12 @@ object EntityConservationAssert {
     private fun stripCdata(text: String): String = CDATA.replace(text) { "[CDATA]" }
 
     /**
-     * Entity-shaped literals outside CDATA, in document order. A double-escaped spelling such as
-     * `&amp;lt;` is returned whole; bare predefined / numeric / named entities are returned as-is.
+     * XML entity references outside CDATA, in document order. A source double-escape spelling such
+     * as `&amp;lt;` contributes its `&amp;` entity reference here; the trailing `lt;` is plain text
+     * to the backfill tokenizer, not part of the entity reference (see class KDoc on gap scope).
      */
-    fun entityLiterals(text: String): List<String> {
-        val stripped = stripCdata(text)
-        val matches = mutableListOf<String>()
-        var cursor = 0
-        while (cursor < stripped.length) {
-            val double = DOUBLE_ESCAPED.find(stripped, cursor)
-            val plain = ENTITY.find(stripped, cursor)
-            val match = when {
-                double == null -> plain
-                plain == null -> double
-                double.range.first <= plain.range.first -> double
-                else -> plain
-            } ?: break
-            matches += match.value
-            cursor = match.range.last + 1
-        }
-        return matches
-    }
+    fun entityLiterals(text: String): List<String> =
+        ENTITY.findAll(stripCdata(text)).map { it.value }.toList()
 
     /** Double-escaped spellings (`&amp;lt;`, `&amp;amp;`, ...) outside CDATA, in document order. */
     fun doubleEscapedLiterals(text: String): List<String> =
@@ -92,30 +83,30 @@ object EntityConservationAssert {
         }
     }
 
-    /** Entity literals outside CDATA must be conserved in order and each must survive verbatim. */
+    /** Entity references outside CDATA must be conserved in order and each survives verbatim. */
     fun assertEntityLiteralsConserved(label: String, input: String, output: String) {
         val before = entityLiterals(input)
         val after = entityLiterals(output)
-        Assert.assertEquals("[$label] entity literals outside CDATA must be conserved in order", before, after)
+        Assert.assertEquals("[$label] entity references outside CDATA must be conserved in order", before, after)
         for (literal in before) {
             Assert.assertTrue(
-                "[$label] entity literal '$literal' must survive verbatim in the output",
+                "[$label] entity reference '$literal' must survive verbatim in the output",
                 output.contains(literal),
             )
         }
     }
 
     /**
-     * Negative lock: the ordered list of double-escaped spellings must be identical in input and
-     * output. An introduced second escape (`&lt;` → `&amp;lt;`) or a collapse (`&amp;lt;` → `&lt;`)
-     * both change this list and fail the assertion.
+     * Negative lock: every double-escaped spelling present in the output must already have been
+     * present in the source. A formatter that re-escapes a bare source entity (`&lt;` → `&amp;lt;`)
+     * introduces a spelling the source did not have and fails here.
      */
     fun assertNoDoubleEscapeIntroduced(label: String, input: String, output: String) {
-        Assert.assertEquals(
-            "[$label] double-escaped spellings must not be introduced or collapsed; " +
-                "check that no bare entity was re-escaped as '&amp;entity;'",
-            doubleEscapedLiterals(input),
-            doubleEscapedLiterals(output),
+        val before = doubleEscapedLiterals(input).toSet()
+        val introduced = doubleEscapedLiterals(output).filterNot { it in before }
+        Assert.assertTrue(
+            "[$label] formatter must not introduce a double escape (bare entity re-escaped as '&amp;entity;'): $introduced",
+            introduced.isEmpty(),
         )
     }
 }

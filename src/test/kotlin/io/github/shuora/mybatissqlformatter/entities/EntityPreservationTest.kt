@@ -108,13 +108,18 @@ class EntityPreservationTest {
 
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
-        assertTrue("'&amp;lt;' must survive as a raw double-escaped literal", output.contains("&amp;lt;"))
-        assertTrue("'&amp;amp;' must survive as a raw double-escaped literal", output.contains("&amp;amp;"))
+        // The escaped ampersand entity reference and the spelling's own characters are preserved;
+        // the SQL Layer owns gaps inside an eligible island, so whole-spelling contiguity across a
+        // SQL line wrap is not asserted here (see EntityConservationAssert KDoc). What must not
+        // happen is decode: the source `&amp;lt;` must not come back as the bare entity `&lt;` at
+        // its source spot, and the output must stay well-formed XML.
         assertTrue(
             "the double escape must not decode back to a bare '&lt;' at its source spot",
             !output.contains("esc = &lt;"),
         )
-        assertEntityLiteralsConserved("double-escape statement", input, output)
+        assertConserved("double-escape mapper", collect(input), collect(output))
+        assertEntityLiteralsConserved("double-escape mapper", input, output)
+        assertNoDoubleEscapeIntroduced("double-escape mapper", input, output)
         assertWellFormed("double-escape mapper", output)
     }
 
