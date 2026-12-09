@@ -41,6 +41,31 @@ import com.intellij.psi.xml.XmlTag
  * * The formatter may restructure whitespace and wrap attributes; it must not rewrite
  *   text content, attribute values, OGNL expressions or CDATA bodies.
  *
+ * Prolog / DOCTYPE contract (issue #7, `docs/research/spike-entities-cdata-doctype.md`)
+ * ------------------------------------------------------------------------------------
+ * The XML declaration and `<!DOCTYPE ...>` (including any internal subset `[ ... ]`)
+ * belong to the source document's prolog. They are **never** passed to this utility and
+ * **never** enter the token-anchored backfill region: the extraction step keeps them as
+ * an opaque prefix, and backfill replaces only the anchored fragment region. The spike
+ * verified that running the platform XML formatter over a whole real Mapper reformats the
+ * whitespace inside an internal DTD subset (the declarations themselves survive, but
+ * subset indentation does not stay byte-identical); keeping the prolog out of the
+ * synthetic document is what preserves source DOCTYPE bytes. [format] rejects a fragment
+ * that carries a DOCTYPE or XML declaration rather than wrapping it, so a future
+ * extraction leak fails loudly instead of silently reformatting the prolog.
+ *
+ * Round-trip invariants verified by the issue #7 headless spike (IC 2026.2.6):
+ * * Predefined and numeric character references (`&lt;` `&gt;` `&amp;` `&quot;` `&apos;`
+ *   `&#10;` `&#x41;`) reach the synthetic PSI document and the backfilled fragment as
+ *   raw source text: no entity is decoded into its character, and none is double-escaped
+ *   (e.g. `&amp;lt;` is not produced from `&lt;`).
+ * * A CDATA section's boundaries and body survive character-for-character, including `<`,
+ *   `>`, `&`, line breaks and a `]]` sequence next to the `]]>` boundary; text inside
+ *   CDATA is not treated as an entity reference.
+ * * If the platform side ever rewrote a protected span (decoded an entity, altered a
+ *   CDATA body), [TokenAnchoredBackfill] reports `PROTECTED_SPAN_MISMATCH` and keeps the
+ *   original fragment untouched; this utility never returns a half-rewritten fragment.
+ *
  * Offsets in [Result.parts] are offsets inside [Result.innerText] (string offsets of the
  * formatted synthetic document), because a detached PSI file exposes no stable document
  * offsets. Backfill must anchor on the ordered sequence of top-level elements (tag name
@@ -50,6 +75,9 @@ object TempXmlFragmentFormatter {
 
     /** Root tag used for the synthetic document. Deliberately not `mapper`. */
     const val TEMP_ROOT_TAG: String = "root"
+
+    private val DOCTYPE_DECLARATION = Regex("<!DOCTYPE", RegexOption.IGNORE_CASE)
+    private val XML_DECLARATION = Regex("<\\?xml(\\s|\\?>|$)", RegexOption.IGNORE_CASE)
 
     /** A formatted top-level unit of the fragment, together with its leading whitespace. */
     sealed interface FormattedPart {
@@ -108,7 +136,9 @@ object TempXmlFragmentFormatter {
      * XML formatter, and returns the formatted inner region plus structured top-level parts.
      *
      * @param project open project; supplies the current `CodeStyleSettings`.
-     * @param fragment raw fragment XML as extracted from the source Mapper XML.
+     * @param fragment raw fragment XML as extracted from the source Mapper XML. Must not
+     *   carry a DOCTYPE declaration or XML declaration; the prolog is preserved outside
+     *   the anchored region (see the class-level prolog contract).
      * @param rootTag root tag name for the synthetic document; must not be `mapper`.
      */
     fun format(
@@ -118,6 +148,13 @@ object TempXmlFragmentFormatter {
     ): Result {
         require(rootTag.matches(Regex("[A-Za-z_][A-Za-z0-9_.-]*"))) { "illegal root tag: '$rootTag'" }
         require(rootTag != "mapper") { "synthetic root must not be <mapper>" }
+        require(!DOCTYPE_DECLARATION.containsMatchIn(fragment)) {
+            "DOCTYPE declarations are not part of a format fragment: keep the prolog and internal DTD " +
+                "subset outside the anchored region; see docs/research/spike-entities-cdata-doctype.md"
+        }
+        require(!XML_DECLARATION.containsMatchIn(fragment)) {
+            "The XML declaration is not part of a format fragment: keep the prolog outside the anchored region"
+        }
 
         val document = "<$rootTag>\n$fragment\n</$rootTag>"
         val file = PsiFileFactory.getInstance(project)
