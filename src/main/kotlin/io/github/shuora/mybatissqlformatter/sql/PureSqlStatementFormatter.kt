@@ -3,6 +3,7 @@ package io.github.shuora.mybatissqlformatter.sql
 import io.github.shuora.mybatissqlformatter.dynamic.BoundaryTagPart
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter
+import io.github.shuora.mybatissqlformatter.dynamic.NestedStatementPart
 import io.github.shuora.mybatissqlformatter.dynamic.SplitResult
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
@@ -29,9 +30,11 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *
  * Scope boundaries (explicitly deferred to later tickets, see `notes/17-dynamic-core.md`):
  *  * Deferred boundary tag families — `<choose>`/`<when>/<otherwise>`
- *    (#19), `<include>`/`<bind>` (#21), `<selectKey>` (#24) — and bodies carrying a CDATA section
+ *    (#19), `<include>`/`<bind>` (#21) — and bodies carrying a CDATA section
  *    (#23) or an XML comment stay completely untouched, as does anything the splitter rejects as
- *    malformed. Tag eligibility is table-driven by [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
+ *    malformed. `<selectKey>` (SQL-bearing element, #24) is claimed: its interior is an independent
+ *    nested statement with its own split, islands and failure-safe abort. Tag eligibility is
+ *    table-driven by [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable
  * engine outcome, an engine exception, a token-anchor backfill failure or a placeholder round-trip
@@ -51,7 +54,10 @@ class PureSqlStatementFormatter(
     private val failureSink: FailureSink = FailureSink.NONE,
 ) {
 
-    private val dynamicFormatter = DynamicStatementFormatter { raw, style -> reformIsland(raw, style) }
+    private val dynamicFormatter = DynamicStatementFormatter(
+        { raw, style -> reformIsland(raw, style) },
+        { body, style, indentSize -> formatStatementBodyStrict(body, style, indentSize) },
+    )
 
     /**
      * Reformats every claimed SQL island in [text], returning the reassembled mapper text.
@@ -110,14 +116,22 @@ class PureSqlStatementFormatter(
     internal fun reformIsland(raw: String, style: SqlCodeStyle): String? =
         SqlIslandReformer.reform(engine, raw, style, failureSink)
 
-    private fun formatStatementBody(body: String, style: SqlCodeStyle, indentSize: Int): String {
+    private fun formatStatementBody(body: String, style: SqlCodeStyle, indentSize: Int): String =
+        formatStatementBodyStrict(body, style, indentSize) ?: body
+
+    /**
+     * Strict body pipeline: returns `null` on any rejected split, unavailable or failed island,
+     * or failed nested SQL-bearing statement, instead of the original body. Shared by the public
+     * statement path and by the nested-statement closure supplied to [DynamicStatementFormatter].
+     */
+    private fun formatStatementBodyStrict(body: String, style: SqlCodeStyle, indentSize: Int): String? {
         val split = DynamicStatementSplitter.split(body)
-        if (split is SplitResult.Rejected) return body
+        if (split is SplitResult.Rejected) return null
         val parts = (split as SplitResult.Parts).parts
-        if (parts.none { it is BoundaryTagPart }) {
-            return SqlIslandReformer.reform(engine, body, style, failureSink) ?: body
+        if (parts.none { it is BoundaryTagPart || it is NestedStatementPart }) {
+            return SqlIslandReformer.reform(engine, body, style, failureSink)
         }
-        return dynamicFormatter.formatBody(body, style, indentSize)
+        return dynamicFormatter.formatBodyOrNull(body, style, indentSize)
     }
 
     private fun closeTagRegex(name: String): Regex =

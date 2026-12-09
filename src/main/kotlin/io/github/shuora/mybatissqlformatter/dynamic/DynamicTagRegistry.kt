@@ -133,12 +133,16 @@ object DynamicTagRegistry {
             "#21: <bind> kept as an opaque binding; the OGNL value must not be rewritten as SQL.",
         )
 
-        // TODO(#24): <selectKey> nested SQL statement.
+        // Landed in #24: <selectKey> SQL-bearing element; its interior is an independent nested
+        // statement with its own islands and failure-safe abort.
         register(
             "selectKey",
             DynamicTagFamily.SQL_BEARING,
-            DynamicSupport.DEFERRED,
-            "#24: <selectKey> carries its own nested SQL statement with order/resultType attributes.",
+            DynamicSupport.SUPPORTED,
+            "landed in #24: the <selectKey> interior is an independent SQL statement island; " +
+                "order / keyProperty / keyColumn / resultType / statementType / databaseId attributes " +
+                "stay byte-identical; a nested tag the pipeline does not claim aborts the whole " +
+                "statement (fail-safe).",
         )
     }
 

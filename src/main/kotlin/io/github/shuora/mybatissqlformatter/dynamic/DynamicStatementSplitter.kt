@@ -85,14 +85,30 @@ internal object DynamicStatementSplitter {
                         )
                     }
                     flushIsland(i)
-                    if (tag.selfClose) {
+                    if (descriptor.family == DynamicTagFamily.SQL_BEARING) {
+                        // SQL-bearing element (#24, e.g. <selectKey>): its interior is an
+                        // independent nested statement, carved out as one NestedStatementPart.
+                        // The splitter does not scan the interior markup inline; the assembler
+                        // formats it through its own statement-body pipeline.
+                        if (tag.selfClose) {
+                            parts += NestedStatementPart(tag.source, "", "", descriptor, depth)
+                            i = tag.end
+                        } else {
+                            val close = readBearingClose(body, tag.end, tag.name)
+                                ?: return malformed(i, "close tag of <${tag.name}>")
+                            val interior = body.substring(tag.end, close.start)
+                            parts += NestedStatementPart(tag.source, interior, close.source, descriptor, depth)
+                            i = close.end
+                        }
+                    } else if (tag.selfClose) {
                         parts += BoundaryTagPart(tag.source, descriptor, TagKind.SELF_CLOSE, depth)
+                        i = tag.end
                     } else {
                         parts += BoundaryTagPart(tag.source, descriptor, TagKind.OPEN, depth)
                         stack += tag.name
                         depth++
+                        i = tag.end
                     }
-                    i = tag.end
                     islandStart = i
                 }
 
@@ -168,6 +184,33 @@ internal object DynamicStatementSplitter {
 
     private fun isNameChar(c: Char): Boolean =
         c.isLetterOrDigit() || c == '_' || c == '-' || c == '.'
+
+    private data class CloseSlice(val source: String, val start: Int, val end: Int)
+
+    /**
+     * Locates the matching close tag of a SQL-bearing element opened at [tag.end] (`start`); the
+     * close tag carries no attributes, and the interior is deliberately not scanned as markup here.
+     */
+    private fun readBearingClose(s: String, start: Int, name: String): CloseSlice? {
+        var i = start
+        val prefix = "</$name"
+        while (i < s.length) {
+            if (s.startsWith(prefix, i, ignoreCase = true)) {
+                var j = i + prefix.length
+                if (j < s.length && !s[j].isWhitespace() && s[j] != '>') {
+                    i++
+                    continue
+                }
+                while (j < s.length && s[j].isWhitespace()) j++
+                if (j < s.length && s[j] == '>') {
+                    return CloseSlice(s.substring(i, j + 1), i, j + 1)
+                }
+                return null
+            }
+            i++
+        }
+        return null
+    }
 
     private fun malformed(offset: Int, what: String): SplitResult.Rejected =
         SplitResult.Rejected(

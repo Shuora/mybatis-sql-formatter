@@ -44,6 +44,33 @@ enum class TagKind {
 }
 
 /**
+ * A SQL-bearing element (ticket #24, GLOSSARY "SQL-Bearing Element"), e.g. `<selectKey>`: unlike a
+ * [BoundaryTagPart] — which only carves SQL fragments around itself — this element owns an
+ * independent nested SQL statement between [openSource] and [closeSource]. The nested statement is
+ * formatted through its own statement-body pipeline (its own split, islands and failure-safe abort),
+ * so its SQL island never shares an engine call, placeholder mask or backfill with the parent
+ * statement's islands. The [openSource] and [closeSource] tag bytes — every attribute name and
+ * value — are copied verbatim; the splitter does not scan the nested [interior] markup inline.
+ *
+ * @property openSource exact source slice of the element open tag, verbatim.
+ * @property interior raw source slice between the open and close tags; formatted as an independent
+ *   statement by the assembler, or nulled on any rejection / island failure to abort the parent.
+ * @property closeSource exact source slice of the element close tag; empty for a self-closing
+ *   SQL-bearing element.
+ * @property descriptor registry descriptor for the element tag.
+ * @property depth XML nesting level at which the element open tag sits; 0 at statement-body level.
+ */
+data class NestedStatementPart(
+    val openSource: String,
+    val interior: String,
+    val closeSource: String,
+    val descriptor: DynamicTagDescriptor,
+    val depth: Int,
+) : DynamicPart {
+    override val source: String get() = openSource + interior + closeSource
+}
+
+/**
  * An opaque structure recognized while scanning but not claimed by the #17 pipeline: a CDATA
  * section (#23) or an XML comment. The splitter reports the body as rejected rather than carving
  * the opaque interior into an island.
