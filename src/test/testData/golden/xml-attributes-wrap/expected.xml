@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.AttrMapper">
+    <select id="findByCondition" parameterType="UserQuery" resultMap="userResultMap" flushCache="false" useCache="true"
+            timeout="5000" fetchSize="100" statementType="PREPARED" resultSetType="FORWARD_ONLY" databaseId="mysql">
+        SELECT id FROM users WHERE name = #{name}
+    </select>
+</mapper>
