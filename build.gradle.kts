@@ -1,18 +1,37 @@
+import java.io.File
+
 plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.intellij.platform")
 }
+
+// Resolved local platform path (from -PplatformPath=...); null when the platform is resolved
+// from the JetBrains repository. The default platform in gradle.properties is the local IC
+// installation, which ships no Database Tools plugin.
+val platformPath: String? = providers.gradleProperty("platformPath").orNull?.takeIf { it.isNotBlank() }
+
+// Ultimate ships the bundled Database Tools and SQL plugin under plugins/DatabaseTools. Attach it
+// to the test runtime automatically when the resolved local platform actually contains it; the
+// default IC platform leaves SQL support absent and the formatter degrades to a decidable no-op.
+// No manual switch: presence of the plugin directory is the only condition.
+val platformHasDatabaseTools: Boolean = platformPath?.let {
+    File(it).resolve("plugins/DatabaseTools").isDirectory
+} ?: false
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
 
     intellijPlatform {
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
-        val localPlatformPath = providers.gradleProperty("platformPath").orNull
-        if (!localPlatformPath.isNullOrBlank()) {
-            local(localPlatformPath)
+
+        if (platformPath != null) {
+            local(platformPath)
         } else {
             intellijIdea(providers.gradleProperty("platformVersion"))
+        }
+
+        if (platformHasDatabaseTools) {
+            bundledPlugin("com.intellij.database")
         }
     }
 }
