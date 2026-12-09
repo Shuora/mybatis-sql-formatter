@@ -1,0 +1,20 @@
+# Gradle / IntelliJ build output
+.gradle/
+build/
+out/
+.idea/
+*.iml
+
+# Local reference copies (third-party docs and other project docs)
+docs/intellij-sdk-docs/
+docs/marketplace-docs/
+docs/references/
+docs/README.md
+docs/USAGE.md
+docs/plugin-development-spec.md
+docs/design/
+docs/marketplace-pages/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,53 @@
+# MyBatis SQL Formatter
+
+这个项目的上下文：一个只服务 MyBatis Mapper XML 的格式化插件，排版结果跟随 IntelliJ 的 XML / SQL 代码样式。
+
+## Language
+
+**Mapper XML**:
+根标签为 `<mapper>`、用 namespace 关联 Mapper 接口的 MyBatis 映射文件。
+_Avoid_: mapper 文件、MyBatis 配置
+
+**Statement Element**:
+Mapper XML 中直接承载一条 SQL 的元素：`<select>`、`<insert>`、`<update>`、`<delete>`、`<sql>`。
+_Avoid_: SQL 标签、语句标签
+
+**SQL-Bearing Element**:
+Statement Element 与 `<selectKey>` 的统称——它们的内容需要按 SQL 规则排版。
+_Avoid_: SQL 容器
+
+**Boundary Tag**:
+出现在 Statement Element 内部、把 SQL 切成多段、本身不构成独立语句的标签，如 `<if>`、`<where>`、`<set>`、`<trim>`、`<foreach>`、`<choose>`、`<when>`、`<otherwise>`、`<include>`、`<bind>`。
+_Avoid_: 动态标签、MyBatis 标签
+
+**SQL Island**:
+SQL-Bearing Element 内两个 Boundary Tag 之间（或标签与元素边界之间）的连续 SQL 文本。
+_Avoid_: SQL 片段、SQL 块
+
+**Pure SQL Statement**:
+不含任何 Boundary Tag、整段可以被 SQL 解析器当作一条语句处理的 Statement Element。
+_Avoid_: 静态 SQL
+
+**Dynamic Statement**:
+含至少一个 Boundary Tag、无法作为单条 SQL 解析的 Statement Element。
+_Avoid_: 动态 SQL
+
+**XML Layer**:
+排版的一层：标签缩进、属性换行、标签间空行，规则来自 `Settings | Editor | Code Style | XML`。
+_Avoid_: 结构层
+
+**SQL Layer**:
+排版的一层：SQL token 的大小写、换行、对齐、逗号位置，规则来自 `Settings | Editor | Code Style | SQL`。
+_Avoid_: 内容层
+
+**Minimal Complete Element**:
+与用户选区相交的最小完整顶层元素（一个 Statement Element 或一个 `resultMap` 等）；有选区时，格式化以它为最小单位扩展。
+_Avoid_: 选区单位
+
+**Explicit Reformat**:
+用户主动触发的 Reformat Code（快捷键或 Code 菜单），不包含保存时、提交前的自动触发。
+_Avoid_: 手动格式化
+
+**Coexistence Contract**:
+本插件与 MyBatisCodeHelperPro 的约定：MBC 保留安装但关闭其 formatter；插件不注册 `lang.formatter`，只挂 Reformat Code 动作，不改动 MBC 的其他功能。
+_Avoid_: 兼容方案
