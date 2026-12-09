@@ -38,6 +38,12 @@ import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
  *     text under cancellable read-only progress, phase 2 applies it in one write command. Equal
  *     text reports [FormatSession.Result.Unchanged] and produces no command and no undo point.
  *
+ * Progress and cancellation (issue #30): the plan receives an [IndicatorFormatProgress] bound to
+ * the background task indicator; the SQL Layer reports island chunks and the XML Layer reports its
+ * own phase, with cancellation checkpoints between chunks and layers. The heavy detached-document
+ * work stays in the read-only plan phase; the real Document is written only in the deferred single
+ * write command.
+ *
  * An injected [MapperXmlFormatter] is the test seam (ADR-0004 §1) and is used as-is; the production
  * default (`null`) binds a [PlatformXmlFragmentHost] to the current Project, so the XML Layer
  * (issue #13) runs against the live project `Code Style | XML`. The SQL Layer collaborator
@@ -101,8 +107,12 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         // reformat command placement is reconciled with the entry transaction in #16; see
         // `notes/14-sql-layer.md`.
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
-        val effectiveFormatter = formatter ?: MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project))
-        FormatSession(project, taskRunner).run {
+        FormatSession(project, taskRunner).run { indicator ->
+            val progress = IndicatorFormatProgress(indicator)
+            val effectiveFormatter = formatter ?: MapperXmlFormatter(
+                xmlHost = PlatformXmlFragmentHost(project),
+                progress = progress,
+            )
             val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql, sqlFormatter)
             if (formatted == original) {
                 FormatSession.Result.Unchanged

@@ -3,6 +3,7 @@ package io.github.shuora.mybatissqlformatter.sql
 import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
+import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
@@ -33,9 +34,15 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  * engine outcome, an engine exception, or a token-anchor backfill failure all return the original
  * body unchanged. No slice of the formatted fragment is ever applied, and no exception escapes.
  *
+ * Cancellation and progress (issue #30): eligible islands are collected before formatting, then
+ * sent to the engine in chunks. A [FormatProgress] checkpoint runs before each chunk and before the
+ * XML Layer takes over; chunking bounds the work between cooperative-cancellation checkpoints and
+ * lets the background task report island-level fraction. The engine seam itself stays IDE-free:
+ * cancellation travels through the plain [FormatProgress] interface, not a platform indicator.
+ *
  * This is the IDE-free orchestration seam: inputs and outputs are plain strings and immutable
- * style snapshots; the only collaborator is the injected engine, which the boundary layer
- * binds to the platform. Pure-JUnit tests exercise the orchestration with a fake engine.
+ * style snapshots; the only collaborator is the injected engine, which the boundary layer binds to
+ * the platform. Pure-JUnit tests exercise the orchestration with a fake engine.
  */
 class PureSqlStatementFormatter(
     private val engine: SqlIslandEngine,
@@ -45,35 +52,33 @@ class PureSqlStatementFormatter(
      * Reformats every baseline-eligible SQL island in [text], returning the reassembled mapper text.
      * Statements the baseline does not claim, and every failure path, keep their source bytes.
      */
-    fun formatMapper(text: String, style: SqlCodeStyle): String {
+    fun formatMapper(
+        text: String,
+        style: SqlCodeStyle,
+        progress: FormatProgress = FormatProgress.NONE,
+    ): String {
+        val regions = collectRegions(text)
+        val eligible = regions.indices.filter { !regions[it].deferred && !regions[it].selfClosing }
+
+        progress.setPhase(PHASE_SQL_ISLANDS)
+        progress.checkCancelled()
+
+        val outcomes = outcomes(regions, eligible, progress)
+
         val builder = StringBuilder(text.length)
         var cursor = 0
-
-        while (cursor < text.length) {
-            val match = STATEMENT_OPEN.find(text, cursor) ?: break
-            val openTag = match.value
-
-            // Self-closing element (`<select .../>`) carries no SQL body; leave it alone, but
-            // still copy the untouched source prefix up to the skipped element.
-            if (openTag.endsWith("/>")) {
-                val next = match.range.last + 1
-                builder.append(text, cursor, next)
-                cursor = next
-                continue
+        regions.forEachIndexed { index, region ->
+            builder.append(text, cursor, region.openStart)
+            builder.append(text, region.openStart, region.bodyStart)
+            val bodyOut = when {
+                region.selfClosing -> ""
+                region.deferred -> region.body
+                else -> applyBody(region.body, style, outcomes[index])
             }
-
-            val closeTag = closeTagRegex(match.groupValues[1]).find(text, match.range.last + 1) ?: break
-            val bodyStart = match.range.last + 1
-            val body = text.substring(bodyStart, closeTag.range.first)
-            val bodyOut = if (containsDeferredContent(body)) body else formatBody(body, style)
-
-            builder.append(text, cursor, match.range.first)
-            builder.append(openTag)
             builder.append(bodyOut)
-            builder.append(closeTag.value)
-            cursor = closeTag.range.last + 1
+            builder.append(region.closeValue)
+            cursor = region.closeEnd
         }
-
         builder.append(text, cursor, text.length)
         return builder.toString()
     }
@@ -88,6 +93,45 @@ class PureSqlStatementFormatter(
         } catch (_: Throwable) {
             return body
         }
+        return applyBody(body, style, outcome)
+    }
+
+    private fun outcomes(
+        regions: List<Region>,
+        eligible: List<Int>,
+        progress: FormatProgress,
+    ): List<SqlIslandOutcome?> {
+        val slots = arrayOfNulls<SqlIslandOutcome>(regions.size)
+        if (eligible.isEmpty()) return slots.toList()
+
+        when (engine) {
+            is BatchedSqlIslandEngine -> {
+                var done = 0
+                eligible.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                    progress.checkCancelled()
+                    val chunkOutcomes = engine.formatBatch(chunk.map { regions[it].body })
+                    check(chunkOutcomes.size == chunk.size) {
+                        "batch outcome count ${chunkOutcomes.size} != island count ${chunk.size}"
+                    }
+                    chunk.forEachIndexed { k, regionIndex -> slots[regionIndex] = chunkOutcomes[k] }
+                    done += chunk.size
+                    progress.update(done, eligible.size)
+                }
+            }
+            else -> eligible.forEachIndexed { k, regionIndex ->
+                progress.checkCancelled()
+                slots[regionIndex] = try {
+                    engine.formatIsland(regions[regionIndex].body)
+                } catch (_: Throwable) {
+                    null
+                }
+                progress.update(k + 1, eligible.size)
+            }
+        }
+        return slots.toList()
+    }
+
+    private fun applyBody(body: String, style: SqlCodeStyle, outcome: SqlIslandOutcome?): String {
         val formatted = (outcome as? SqlIslandOutcome.Available)?.formattedText ?: return body
         if (formatted == body) return body
 
@@ -107,10 +151,68 @@ class PureSqlStatementFormatter(
             body.contains(CDATA_SECTION) ||
             body.contains(XML_COMMENT_START)
 
+    private fun collectRegions(text: String): List<Region> {
+        val regions = mutableListOf<Region>()
+        var cursor = 0
+        while (cursor < text.length) {
+            val match = STATEMENT_OPEN.find(text, cursor) ?: break
+
+            // Self-closing element (`<select .../>`) carries no SQL body; leave it alone, but
+            // still copy the untouched source prefix up to the skipped element.
+            if (match.value.endsWith("/>")) {
+                val next = match.range.last + 1
+                regions += Region(
+                    openStart = match.range.first,
+                    bodyStart = next,
+                    bodyEnd = next,
+                    closeValue = "",
+                    closeEnd = next,
+                    body = "",
+                    deferred = false,
+                    selfClosing = true,
+                )
+                cursor = next
+                continue
+            }
+
+            val closeTag = closeTagRegex(match.groupValues[1]).find(text, match.range.last + 1) ?: break
+            val bodyStart = match.range.last + 1
+            val bodyEnd = closeTag.range.first
+            val body = text.substring(bodyStart, bodyEnd)
+            regions += Region(
+                openStart = match.range.first,
+                bodyStart = bodyStart,
+                bodyEnd = bodyEnd,
+                closeValue = closeTag.value,
+                closeEnd = closeTag.range.last + 1,
+                body = body,
+                deferred = containsDeferredContent(body),
+                selfClosing = false,
+            )
+            cursor = closeTag.range.last + 1
+        }
+        return regions
+    }
+
+    private data class Region(
+        val openStart: Int,
+        val bodyStart: Int,
+        val bodyEnd: Int,
+        val closeValue: String,
+        val closeEnd: Int,
+        val body: String,
+        val deferred: Boolean,
+        val selfClosing: Boolean,
+    )
+
     private fun closeTagRegex(name: String): Regex =
-        Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
+        CLOSE_TAG_REGEXES[name.lowercase()]
+            ?: Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
 
     private companion object {
+        private const val BATCH_CHUNK_SIZE = 8
+        private const val PHASE_SQL_ISLANDS = "Formatting SQL islands"
+
         private val STATEMENT_OPEN = Regex(
             """<(select|insert|update|delete|sql)\b[^>]*>""",
             RegexOption.IGNORE_CASE,
@@ -123,5 +225,10 @@ class PureSqlStatementFormatter(
 
         private const val CDATA_SECTION = "<![CDATA["
         private const val XML_COMMENT_START = "<!--"
+
+        private val CLOSE_TAG_REGEXES: Map<String, Regex> =
+            listOf("select", "insert", "update", "delete", "sql").associateWith { tag ->
+                Regex("</$tag\\s*>", RegexOption.IGNORE_CASE)
+            }
     }
 }

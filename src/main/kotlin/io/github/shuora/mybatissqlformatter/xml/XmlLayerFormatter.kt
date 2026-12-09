@@ -3,6 +3,7 @@ package io.github.shuora.mybatissqlformatter.xml
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
+import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 
 /**
  * XML Layer orchestration for issue #13 (`docs/adr/0009-xml-layer.md`): the pure, IDE-free
@@ -30,17 +31,23 @@ import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
  *     byte-for-byte around the backfilled body; adopted whitespace follows the source body's
  *     dominant line ending (LF or CRLF).
  *
+ * Cancellation and progress (issue #30): a [FormatProgress] checkpoint runs before the detached XML
+ * reformat and again before the token-anchored backfill. The detached document is throwaway: even
+ * if cancellation lands while the platform formatter runs on it, the real Document is untouched
+ * because no write happens in the plan phase (ADR-0008 §"Invariant enforced by shape").
+ *
  * SQL Island boundary (ADR-0009 §"SQL Island preservation"): the XML Layer does not parse SQL and
  * does not call the SQL formatter. A statement element's SQL text reaches the output as original
  * token text; the XML formatter must not rewrite token text, and the backfill refuses to apply a
- * formatted fragment that did. SQL token casing, comma placement and SQL indentation belong to
- * the SQL Layer (issue #14) and are out of scope here.
+ * formatted fragment that did. SQL token casing, comma placement and SQL indentation belong to the
+ * SQL Layer (issue #14) and are out of scope here.
  *
  * This class holds no Project, PSI, `CodeStyleSettings` or service lookup; inputs and outputs are
  * plain strings.
  */
 internal class XmlLayerFormatter(
     private val host: XmlFragmentHost?,
+    private val progress: FormatProgress = FormatProgress.NONE,
 ) {
 
     fun format(text: String): String {
@@ -48,11 +55,16 @@ internal class XmlLayerFormatter(
 
         val doc = MapperDocument.parse(text) ?: return text
 
+        progress.setPhase(PHASE_XML_LAYOUT)
+        progress.checkCancelled()
+
         val formattedFragment = try {
             host?.formatFragment(doc.body)
         } catch (_: Throwable) {
             null
         } ?: return text
+
+        progress.checkCancelled()
 
         val originalTrimmed = doc.body.trim()
         val formattedTrimmed = formattedFragment.trim()
@@ -88,5 +100,9 @@ internal class XmlLayerFormatter(
     private fun trailingGap(formatted: String, eol: String): String {
         val last = formatted.indexOfLast { !it.isWhitespace() }
         return if (last < 0) "" else eol
+    }
+
+    private companion object {
+        private const val PHASE_XML_LAYOUT = "Formatting XML layout"
     }
 }
