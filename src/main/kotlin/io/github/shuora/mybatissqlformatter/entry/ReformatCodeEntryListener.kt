@@ -12,6 +12,9 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.failure.DefaultFormatFailureReporter
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.failure.FormatFailureReporter
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
@@ -48,12 +51,15 @@ import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
  * Failure contract: any throwable anywhere in the chain is caught, logged and swallowed. The
  * Document is left untouched and IDEA's own ReformatCode flow is never broken by this plugin.
  * Cancellation ([ProcessCanceledException]) is handled inside [FormatSession] as an expected
- * cooperative cancel, not as a failure.
+ * cooperative cancel, not as a failure, and never produces a notice. Layer degradations are
+ * reported through the injected [FormatFailureReporter] at most once per `(file, category)`;
+ * the reporter itself must never throw (issue #29, ADR-0014).
  */
 class ReformatCodeEntryListener @JvmOverloads constructor(
     private val formatter: MapperXmlFormatter? = null,
     private val snapshotProvider: CodeStyleSnapshotProvider = DefaultCodeStyleSnapshotProvider,
     private val taskRunner: FormatTaskRunner = BackgroundableFormatTaskRunner,
+    private val failureReporter: FormatFailureReporter = DefaultFormatFailureReporter,
 ) : AnActionListener {
 
     override fun afterActionPerformed(
@@ -95,14 +101,25 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         //    command the session opens; selection-shaped replacements arrive with #13 and plug into
         //    the same session.
         val snapshots = snapshotProvider.snapshots(project, file)
+        // Issue #29 failure reporting: one file-bound sink forwards layer degradations to the
+        // reporter, which dedups per (file, category) and shows a platform notice once. The
+        // sink carries no file or platform type; the reporter owns dedup and notification.
+        val fileKey = file.url
+        val failureSink = FailureSink { category, detail ->
+            failureReporter.report(fileKey, category, detail)
+        }
         // Boundary wiring for the issue #14 SQL Layer: the Project-bound temp-document engine is
         // constructed here (the pure seam never sees a Project); the SQL Layer degrades to the
         // original text when SQL support is absent or formatting fails. Detached-document PSI
         // reformat command placement is reconciled with the entry transaction in #16; see
         // `notes/14-sql-layer.md`.
-        val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
-        val effectiveFormatter = formatter ?: MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project))
-        FormatSession(project, taskRunner).run {
+        val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project), failureSink)
+        val effectiveFormatter = formatter
+            ?: MapperXmlFormatter(
+                xmlHost = PlatformXmlFragmentHost(project, failureSink),
+                failureSink = failureSink,
+            )
+        FormatSession(project, taskRunner, fileKey, failureReporter).run {
             val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql, sqlFormatter)
             if (formatted == original) {
                 FormatSession.Result.Unchanged

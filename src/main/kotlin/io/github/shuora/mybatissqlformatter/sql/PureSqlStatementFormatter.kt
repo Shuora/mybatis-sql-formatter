@@ -3,6 +3,9 @@ package io.github.shuora.mybatissqlformatter.sql
 import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
+import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
@@ -32,6 +35,9 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable
  * engine outcome, an engine exception, or a token-anchor backfill failure all return the original
  * body unchanged. No slice of the formatted fragment is ever applied, and no exception escapes.
+ * Each such degradation is also recorded on the injected [FailureSink] with a mapped
+ * [FailureCategory]; the sink only observes a failure that already kept the original bytes, and
+ * never changes the layer's return (issue #29, ADR-0014).
  *
  * This is the IDE-free orchestration seam: inputs and outputs are plain strings and immutable
  * style snapshots; the only collaborator is the injected engine, which the boundary layer
@@ -39,6 +45,7 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  */
 class PureSqlStatementFormatter(
     private val engine: SqlIslandEngine,
+    private val failureSink: FailureSink = FailureSink.NONE,
 ) {
 
     /**
@@ -85,16 +92,37 @@ class PureSqlStatementFormatter(
     fun formatBody(body: String, style: SqlCodeStyle): String {
         val outcome = try {
             engine.formatIsland(body)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            failureSink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
             return body
         }
-        val formatted = (outcome as? SqlIslandOutcome.Available)?.formattedText ?: return body
+        if (outcome is SqlIslandOutcome.Unavailable) {
+            failureSink.onFailure(sqlCategory(outcome.reason), outcome.detail)
+            return body
+        }
+        val formatted = (outcome as SqlIslandOutcome.Available).formattedText
         if (formatted == body) return body
 
         return when (val backfill = TokenAnchoredBackfill.backfill(body, formatted, BackfillPolicy.SQL_WORD_CASE)) {
             is BackfillResult.Success -> backfill.text
-            is BackfillResult.Failure -> body
+            is BackfillResult.Failure -> {
+                failureSink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
+                body
+            }
         }
+    }
+
+    /**
+     * Collapses the plain `SqlIslandOutcome.Unavailable.reason` string onto the closed failure
+     * category set. Environment-level preconditions are [FailureCategory.SQL_UNAVAILABLE];
+     * PSI creation, reformat and detached-command faults are [FailureCategory.SQL_PARSE_FAILED].
+     * An unrecognized forward-compat reason defaults to the format-fault category; the reason
+     * itself still reaches the notice through the Unavailable detail.
+     */
+    private fun sqlCategory(reason: String): FailureCategory = when (reason) {
+        "SQL_LANGUAGE_MISSING", "PROJECT_REQUIRED" -> FailureCategory.SQL_UNAVAILABLE
+        "PSI_CREATION_FAILED", "FORMAT_FAILED", "COMMAND_FAILED" -> FailureCategory.SQL_PARSE_FAILED
+        else -> FailureCategory.SQL_PARSE_FAILED
     }
 
     /**
