@@ -7,6 +7,9 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
+import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
+import io.github.shuora.mybatissqlformatter.failure.FormatFailureReporter
 
 /**
  * Two-phase format transaction skeleton (issue #12, ADR-0008).
@@ -24,10 +27,13 @@ import com.intellij.openapi.project.Project
  *
  * Failure contract:
  *  - [ProcessCanceledException] is normal cooperative cancellation: Document bytes and the undo
- *    stack stay untouched, and no warn log is written.
- *  - any other [Throwable] from the plan is logged at warn and swallowed; the Document is left
- *    untouched and nothing escapes to the platform ReformatCode flow.
- *  - a deferred write failure is logged at warn; the Document is left untouched.
+ *    stack stay untouched, and no warn log or failure notice is written. Cancellation is not a
+ *    failure and never reaches the [FormatFailureReporter].
+ *  - any other [Throwable] from the plan is logged at warn, swallowed, and reported once per
+ *    `(file, [FailureCategory.INTERNAL_ERROR])` through the optional reporter; the Document is
+ *    left untouched and nothing escapes to the platform ReformatCode flow.
+ *  - a deferred write failure is logged at warn and reported the same way; the Document is left
+ *    untouched.
  *
  * Invariant enforced by shape (spike #8 §4, case 2d): no Document write happens inside the
  * cancellable progress section. The write closure runs only after the post-plan checkpoint has
@@ -36,6 +42,8 @@ import com.intellij.openapi.project.Project
 class FormatSession(
     private val project: Project?,
     private val runner: FormatTaskRunner = BackgroundableFormatTaskRunner,
+    private val fileKey: String? = null,
+    private val failureReporter: FormatFailureReporter? = null,
 ) {
 
     sealed interface Result {
@@ -62,9 +70,10 @@ class FormatSession(
                 }
             } catch (pce: ProcessCanceledException) {
                 // Cooperative cancellation: leave Document and undo stack alone. Cancellation is
-                // an expected user action, not a failure worth a warn log.
+                // an expected user action, not a failure: no warn log and no failure notice.
             } catch (t: Throwable) {
                 logger.warn("Mybatis SQL Formatter: format session failed; Document left untouched", t)
+                reportInternalFailure(t)
             }
         }
     }
@@ -85,8 +94,19 @@ class FormatSession(
                 })
             } catch (t: Throwable) {
                 logger.warn("Mybatis SQL Formatter: deferred Document write failed; Document left untouched", t)
+                reportInternalFailure(t)
             }
         }
+    }
+
+    /**
+     * Reports an unexpected session-level failure as [FailureCategory.INTERNAL_ERROR]. Layer
+     * degradations (unavailable SQL, backfill mismatch, ...) never reach here: they keep the
+     * original text inside their own layer and record their own category on the bound sink.
+     */
+    private fun reportInternalFailure(t: Throwable) {
+        val key = fileKey ?: return
+        failureReporter?.report(key, FailureCategory.INTERNAL_ERROR, FailureDescriptions.describe(t))
     }
 
     private companion object {

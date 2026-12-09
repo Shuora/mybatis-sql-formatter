@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter
 
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
@@ -41,6 +42,7 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
 open class MapperXmlFormatter(
     private val sqlStatementFormatter: PureSqlStatementFormatter? = null,
     private val xmlHost: XmlFragmentHost? = null,
+    private val failureSink: FailureSink = FailureSink.NONE,
 ) {
     open fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String =
         format(text, xmlStyle, sqlStyle, sqlStatementFormatter)
@@ -63,6 +65,6 @@ open class MapperXmlFormatter(
         } else {
             sqlStatementFormatter.formatMapper(text, sqlStyle)
         }
-        return XmlLayerFormatter(xmlHost).format(afterSql)
+        return XmlLayerFormatter(xmlHost, failureSink).format(afterSql)
     }
 }

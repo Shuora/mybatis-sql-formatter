@@ -3,6 +3,9 @@ package io.github.shuora.mybatissqlformatter.xml
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
+import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 
 /**
  * XML Layer orchestration for issue #13 (`docs/adr/0009-xml-layer.md`): the pure, IDE-free
@@ -41,23 +44,49 @@ import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
  */
 internal class XmlLayerFormatter(
     private val host: XmlFragmentHost?,
+    private val failureSink: FailureSink = FailureSink.NONE,
 ) {
 
     fun format(text: String): String {
         if (!MapperXmlDetector.isMapperXml(text)) return text
 
-        val doc = MapperDocument.parse(text) ?: return text
+        val doc = MapperDocument.parse(text) ?: run {
+            failureSink.onFailure(
+                FailureCategory.MALFORMED_DOCUMENT,
+                "mapper document exposed no anchorable <mapper> ... </mapper> region.",
+            )
+            return text
+        }
 
+        var hostThrew = false
         val formattedFragment = try {
             host?.formatFragment(doc.body)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            hostThrew = true
+            failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
             null
-        } ?: return text
+        }
+        if (formattedFragment == null) {
+            // A `null` host is the disabled-seam case (layer intentionally skipped), not a
+            // failure; a supplied host that threw was already reported in the catch above, so
+            // only a supplied host that silently yielded no fragment is reported here.
+            if (host != null && !hostThrew) {
+                failureSink.onFailure(
+                    FailureCategory.XML_FRAGMENT_FAILED,
+                    "XML fragment host returned no formatted fragment.",
+                )
+            }
+            return text
+        }
 
         val originalTrimmed = doc.body.trim()
         val formattedTrimmed = formattedFragment.trim()
         val backfill = TokenAnchoredBackfill.backfill(originalTrimmed, formattedTrimmed)
-        if (backfill !is BackfillResult.Success) return text
+        if (backfill !is BackfillResult.Success) {
+            val failure = backfill as BackfillResult.Failure
+            failureSink.onFailure(FailureCategory.BACKFILL_MISMATCH, failure.message)
+            return text
+        }
 
         val eol = dominantEol(doc.body)
         val leadingGap = leadingGap(formattedFragment, eol)
