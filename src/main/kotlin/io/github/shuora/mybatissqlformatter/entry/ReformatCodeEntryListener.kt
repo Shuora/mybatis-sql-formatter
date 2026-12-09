@@ -86,7 +86,7 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         //    two-phase transaction. The write closure replaces the whole Document in the single
         //    command the session opens; selection-shaped replacements arrive with #13 and plug into
         //    the same session.
-        val snapshots = snapshotProvider.snapshots(project)
+        val snapshots = snapshotProvider.snapshots(project, file)
         // Boundary wiring for the issue #14 SQL Layer: the Project-bound temp-document engine is
         // constructed here (the pure seam never sees a Project); the SQL Layer degrades to the
         // original text when SQL support is absent or formatting fails. Detached-document PSI
