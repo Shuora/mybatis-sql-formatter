@@ -3,6 +3,7 @@ package io.github.shuora.mybatissqlformatter.golden
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
+import io.github.shuora.mybatissqlformatter.test.PlaceholderConservation
 import io.github.shuora.mybatissqlformatter.test.TestDataPaths
 import io.github.shuora.mybatissqlformatter.xml.MapperDocument
 import io.github.shuora.mybatissqlformatter.xml.XmlFragmentHost
@@ -40,6 +41,7 @@ class GoldenFormatTest(
 
         val actual = formatter.format(case.input, XmlCodeStyle(), SqlCodeStyle())
         GoldenAssert.assertEqualsGolden(case, actual)
+        PlaceholderConservation.assertConserved(case.name, case.input, actual)
 
         val second = formatter.format(actual, XmlCodeStyle(), SqlCodeStyle())
         assertEquals("XML Layer output must be idempotent on a second pass", actual, second)

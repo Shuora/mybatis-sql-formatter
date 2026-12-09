@@ -1,13 +1,17 @@
 package io.github.shuora.mybatissqlformatter.sql
 
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
+import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.test.PlaceholderConservation
 import org.junit.Assert
 import org.junit.Test
 
 /**
- * Pure JUnit4 orchestration tests for issue #14 (SQL Layer: Pure SQL Statement baseline).
+ * Pure JUnit4 orchestration tests for issue #14 (SQL Layer: Pure SQL Statement baseline), extended
+ * for issue #20 (placeholder preservation): the engine receives a placeholder-masked island, and
+ * the captured placeholder slices are restored verbatim after backfill.
  *
  * The platform SQL formatter is hidden behind [SqlIslandEngine]; a recording / canned fake stands in
  * for [TempSqlSqlIslandEngine], so the extraction, degradation and backfill-delegation rules run
@@ -69,14 +73,18 @@ class PureSqlStatementFormatterTest {
     @Test
     fun `available island delegates whitespace adoption to the token-anchored backfill`() {
         val body = "select  id,  name from  users where id = #{id} and status = 'ACTIVE'"
-        val formatted = "select\n  id,\n  name\nfrom\n  users\nwhere\n  id = #{id} and status = 'ACTIVE'"
-        val engine = RecordingEngine(SqlIslandOutcome.Available(formatted, "Generic"))
+        val masked = PlaceholderGuard.mask(body)
+        val formattedMasked = canonicalize(masked.masked)
+        val backfill = TokenAnchoredBackfill.backfill(masked.masked, formattedMasked, BackfillPolicy.SQL_WORD_CASE)
+                as BackfillResult.Success
+        val expected = PlaceholderGuard.restore(backfill.text, masked.placeholders)!!
+        val engine = SqlIslandEngine { SqlIslandOutcome.Available(formattedMasked, "Generic") }
         val formatter = PureSqlStatementFormatter(engine)
 
         val result = formatter.formatBody(body, style)
-        val expected = TokenAnchoredBackfill.backfill(body, formatted) as BackfillResult.Success
 
-        Assert.assertEquals(expected.text, result)
+        Assert.assertEquals(expected, result)
+        PlaceholderConservation.assertConserved("delegated body", body, result)
         Assert.assertTrue("placeholder text is taken from the original island", result.contains("#{id}"))
         Assert.assertTrue("literal text is taken from the original island", result.contains("'ACTIVE'"))
     }
@@ -96,7 +104,7 @@ class PureSqlStatementFormatterTest {
         val calls = mutableListOf<String>()
         val engine = SqlIslandEngine { sql ->
             calls += sql
-            SqlIslandOutcome.Available(sql.replace(Regex("\\s+"), " ").trim(), "Generic")
+            SqlIslandOutcome.Available(canonicalize(sql), "Generic")
         }
         val formatter = PureSqlStatementFormatter(engine)
 
@@ -112,6 +120,7 @@ class PureSqlStatementFormatterTest {
         Assert.assertTrue(output.contains("select id, name from users"))
         Assert.assertTrue(output.contains("insert into t (id) values (#{id})"))
         Assert.assertTrue(output.contains("'x'"))
+        PlaceholderConservation.assertConserved("format mapper", mapper, output)
     }
 
     @Test
@@ -154,9 +163,9 @@ class PureSqlStatementFormatterTest {
 
     @Test
     fun `second format run on the result is stable`() {
-        val mapper = "<mapper namespace=\"com.example.UserMapper\"><select id=\"a\">select  id,  name from  users</select></mapper>"
+        val mapper = "<mapper namespace=\"com.example.UserMapper\"><select id=\"a\">select  id,  name from  users where id = #{id}</select></mapper>"
         val engine = SqlIslandEngine { sql ->
-            SqlIslandOutcome.Available(sql.replace(Regex("\\s+"), " ").trim(), "Generic")
+            SqlIslandOutcome.Available(canonicalize(sql), "Generic")
         }
         val formatter = PureSqlStatementFormatter(engine)
 
@@ -164,6 +173,7 @@ class PureSqlStatementFormatterTest {
         val second = formatter.formatMapper(first, style)
 
         Assert.assertEquals(first, second)
+        PlaceholderConservation.assertConserved("idempotent mapper", mapper, second)
     }
 
     @Test
@@ -176,6 +186,9 @@ class PureSqlStatementFormatterTest {
         Assert.assertTrue("leading gap belongs to the surrounding document and is kept", result.startsWith("\n        "))
         Assert.assertTrue("trailing gap belongs to the surrounding document and is kept", result.endsWith("\n    "))
     }
+
+    private fun canonicalize(sql: String): String =
+        Regex("\\s+").replace(sql.trim(), " ")
 
     private companion object {
         val MAPPER_WITH_SELECT = """
