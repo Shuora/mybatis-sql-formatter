@@ -70,6 +70,27 @@
         SELECT <include refid="userColumns"/> FROM users u WHERE id = #{id}
     </select>
 
+    <insert id="insertWithSelectKeyBefore" parameterType="com.example.User">
+        <selectKey keyProperty="id" order="BEFORE" resultType="long" keyColumn="id">
+            SELECT nextval('users_seq')
+        </selectKey>
+        INSERT INTO users (user_name, email) VALUES (#{userName}, #{email})
+    </insert>
+
+    <update id="updateWithSelectKeyAfter">
+        UPDATE users SET user_name = #{userName}, email = #{email} WHERE id = #{id}
+        <selectKey keyProperty="id" order="AFTER" resultType="java.lang.Integer" databaseId="mysql">
+            SELECT LAST_INSERT_ID()
+        </selectKey>
+    </update>
+
+    <insert id="insertWithSelectKeyDeferred">
+        <selectKey keyProperty="id" order="AFTER" resultType="long">
+            <futureTag>SELECT nextval('deferred_seq')</futureTag>
+        </selectKey>
+        INSERT INTO deferred_table (id) VALUES (#{id})
+    </insert>
+
     <select id="selectArchivedInCdata" resultType="java.util.Map">
         <![CDATA[
         SELECT id, title FROM notes WHERE archived = true AND title LIKE '%draft%'

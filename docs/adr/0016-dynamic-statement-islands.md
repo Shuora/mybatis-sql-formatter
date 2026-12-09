@@ -94,7 +94,7 @@ private fun formatStatementBody(body, style, indentSize): String {
 
 ### 5. 标签族注册表与扩展点（给 #21/#23/#24/#25）
 
-已落地为 `SUPPORTED`：`if` / `where` / `foreach`（#17）、`set` / `trim`（§6）、`include`（#21，OPAQUE 不透明）、`choose` / `when` / `otherwise`（§8，GitHub issue #18）；`bind`（follow-up #21）、`selectKey`（#24）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
+已落地为 `SUPPORTED`：`if` / `where` / `foreach`（#17）、`set` / `trim`（§6）、`include`（#21，OPAQUE 不透明）、`choose` / `when` / `otherwise`（§8）、`selectKey`（§9，SQL_BEARING 嵌套语句）；`bind`（follow-up）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
 
 **加一个新标签族要改 3 处**（与 `DynamicTagRegistry` KDoc 一致）：
 
@@ -134,6 +134,18 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 
 测试：纯 JUnit `DynamicStatementFormatterTest` 覆盖分支布局与顺序、空 otherwise 两种形态、when 嵌 if、幂等、引擎只见雕刻岛；golden 4 例 `dynamic-choose-when-otherwise`、`dynamic-choose-empty-otherwise`、`dynamic-choose-when-nested-if`、`dynamic-choose-surrounding-islands`，expected 由 IU 真实链路生成（`platform-only.flag`，生成流程同 §1 与 `notes/18-choose-when.md`）。
 
+### 9. #24 落地 `<selectKey>`：SQL-Bearing Element，独立嵌套语句岛
+
+`<selectKey>` 从 `DEFERRED` 翻为 `SUPPORTED`，家族 `SQL_BEARING`（#17 枚举预留）。与 Boundary Tag 不同，它内部是一条**独立嵌套 SQL 语句**（有自己的开头 / 结尾），不是把周围 SQL 片段切开的容器：
+
+- **part 模型**：新增 `NestedStatementPart(openSource, interior, closeSource, descriptor, depth)`，`source = openSource + interior + closeSource`。open / close 标签字节（标签名与每个属性名、值）逐字复制；`order` / `keyProperty` / `keyColumn` / `resultType` / `resultMap` / `statementType` / `databaseId` 等属性不进 SQL 引擎、不进回填。
+- **切分**：`DynamicStatementSplitter` 对 `SQL_BEARING` 走独立分支——自闭合发空 interior 的 `NestedStatementPart`；否则 `readBearingClose` 定位匹配 close tag，截取 interior，**不在父层内联扫描内部 markup**；缺 close tag → `MALFORMED` 拒绝，整条 statement 原样。
+- **两段 SQL 互不污染**：嵌套语句通过注入的 `formatNestedBody` 闭包走自己的严格 statement-body 管线（`formatStatementBodyStrict` 递归：自己的 split、岛、`PlaceholderGuard` 遮蔽 / 还原、token 锚定回填与失败 abort）。嵌套岛与父 statement 岛不共享 engine 调用、占位符遮蔽或回填；父 statement 其余 SQL 仍是父层自己的岛，两段各自排版。
+- **失败安全**：嵌套语句被拒绝（deferred / 未注册标签、CDATA、XML 注释、畸形）或任一嵌套岛失败 → `formatBodyOrNull` 返回 `null` → 父整条 statement 原样落地，不写半个岛、不混排父与嵌套输出。
+- **BEFORE / AFTER 位置**：`order="BEFORE"` / `order="AFTER"` 的运行时执行语义不由格式化器模拟；标签在源码中的位置（父 SQL 岛之前或之后）由父层岛顺序自然表达，`order` 属性字节原样保留。
+- **保守边界**：嵌套内部出现本票未支持的标签（`bind`、#23 CDATA、注释、未注册标签）时，嵌套 strict 管线返回 `null`，父整条 statement 原样；golden `dynamic-selectkey-unsupported-nested` 覆盖该路径。嵌套内部复用受支持标签（`if` / `where` / `set` / `trim` / `foreach` / `include` / `choose` 分支）理论上走同一条嵌套 strict 路径，但本票无专用 JUnit / golden 覆盖。
+- 组合 fixture 的 `insertWithSelectKeyBefore` / `updateWithSelectKeyAfter` 归入 `DYNAMIC_IDS`，`insertWithSelectKeyDeferred` 留在 `DEFERRED_IDS`；golden 三例：`dynamic-selectkey-before`、`dynamic-selectkey-after`、`dynamic-selectkey-unsupported-nested`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
+
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
 - IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
@@ -142,7 +154,7 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 
 ## 未验证 / 留给后续
 
-- deferred 家族落地：`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）、#24 `<selectKey>` 嵌套语句、#23 CDATA 体、#25 其余注释 / 保留类扩展；set/trim（§6）、include（#21）与 choose/when/otherwise（§8，GitHub #18）已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。
+- deferred 家族落地：`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）、#23 CDATA 体、#25 其余注释 / 保留类扩展；set/trim（§6）、include（#21）、choose/when/otherwise（§8）与 selectKey（§9）已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。`<selectKey>` 内部嵌套受支持动态标签的组合路径本票未加专用用例覆盖。
 - 占位符只由哨兵 + 回填保护；动态岛内部 SQL 片段（如纯条件片段 `AND x = #{x}`）在平台 SQL formatter 下的换行 / 对齐差异，按 ADR-0012 空白所有权口径未做逐行对齐承诺。
 - 切分器是保守文本扫描，不解析 DOCTYPE / 命名空间；未覆盖非标准 MyBatis 方言标签、标签名大小写以外的畸形拼写。
 - 动态标签出现在 statement 开放标签属性 / resultMap 等非 SQL 区域：归 XML 层与后续结构 ticket。

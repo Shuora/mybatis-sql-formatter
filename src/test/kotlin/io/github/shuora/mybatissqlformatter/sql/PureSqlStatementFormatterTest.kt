@@ -138,7 +138,7 @@ class PureSqlStatementFormatterTest {
         val output = formatter.formatMapper(mapper, style)
 
         Assert.assertEquals(
-            "deferred families (<bind> follow-up, <selectKey> #24), CDATA bodies (#23) and XML comments stay untouched; no island reaches the engine",
+            "deferred <bind> follow-up, CDATA bodies (#23) and XML comments stay untouched; no island reaches the engine",
             mapper,
             output,
         )
