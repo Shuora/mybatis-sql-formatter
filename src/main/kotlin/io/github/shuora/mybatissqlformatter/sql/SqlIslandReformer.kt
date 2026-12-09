@@ -87,7 +87,7 @@ internal object SqlIslandReformer {
         sink: FailureSink,
     ): String? {
         if (outcome is SqlIslandOutcome.Unavailable) {
-            sink.onFailure(sqlCategory(outcome.reason), outcome.detail)
+            sink.onFailure(categoryFor(outcome.reason), outcome.detail)
             return null
         }
         val formatted = (outcome as SqlIslandOutcome.Available).formattedText
@@ -110,9 +110,10 @@ internal object SqlIslandReformer {
      * category set. Environment-level preconditions are [FailureCategory.SQL_UNAVAILABLE];
      * PSI creation, reformat and detached-command faults are [FailureCategory.SQL_PARSE_FAILED].
      * An unrecognized forward-compat reason defaults to the format-fault category; the reason
-     * itself still reaches the notice through the Unavailable detail.
+     * itself still reaches the notice through the Unavailable detail. Shared with
+     * [SqlFragmentReformer] so the reason-to-category mapping stays in one place (issue #25).
      */
-    private fun sqlCategory(reason: String): FailureCategory = when (reason) {
+    internal fun categoryFor(reason: String): FailureCategory = when (reason) {
         "SQL_LANGUAGE_MISSING", "PROJECT_REQUIRED" -> FailureCategory.SQL_UNAVAILABLE
         "PSI_CREATION_FAILED", "FORMAT_FAILED", "COMMAND_FAILED" -> FailureCategory.SQL_PARSE_FAILED
         else -> FailureCategory.SQL_PARSE_FAILED
