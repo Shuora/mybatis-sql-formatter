@@ -1,0 +1,123 @@
+# 0016 动态语句：SQL Island 与 Boundary Tag 交替切分，注册表驱动的标签族扩展点
+
+Issue: #17（parent #1，spec “Dynamic Statement：`<if>` / `<where>` / `<foreach>`”）
+Status: accepted
+日期：2026-12-09 ｜ worktree：`/home/shuora/.cache/msf-agent/wt/t17` ｜ 分支：`ticket/17-dynamic-if-where-foreach`
+
+## 背景与约束
+
+- ADR-0010（SQL Layer 基线）：statement body 作为一个 SQL island 送 detached `.sql` 文档 reformat，再由 token 锚定回填；引擎不可用、抛异常或锚定失败均返回原 body，不写切片。基线用一条 deferred 正则把含 `<selectKey>`、`<if>/<where>/<set>/<trim>/<foreach>/<choose>/<when>/<otherwise>/<include>/<bind>`、CDATA、XML 注释的 statement **整条跳过**。
+- ADR-0012（whole-file combination）：流水线固定 `xmlLayer(sqlLayer(text))`，SQL 步先、XML 步后；XML 回填是严格文本相等锚定。ADR-0015：占位符在进引擎前被 `PlaceholderGuard` 遮蔽为哨兵，回填后有序还原。
+- 本票既要落地 `<if>` / `<where>` / `<foreach>`，也要把后续同族 ticket（#18/#19/#21/#23/#24/#25）直接复用的通用核心建好：标签族表驱动、切分与汇编与具体标签名解耦。
+- 硬约束沿用 ADR-0004 / ADR-0010：生产 seam 保持 IDE-free 纯字符串；不 import `com.intellij.database.*`；不新增设置项；失败默认“整条 statement 原文不变、不写半个岛”；一次撤销单位不变。格式化器**不模拟 MyBatis 运行时行为**（不判断分支是否命中、不运行 `<where>` 的运行时语义）。
+
+## 决策
+
+### 1. `dynamic/` 包：parts、注册表、纯文本切分器、汇编器
+
+新增 `io.github.shuora.mybatissqlformatter.dynamic`（无 PSI、无 Project、无平台 formatter）：
+
+```kotlin
+enum class DynamicTagFamily { CONDITIONAL, CONTAINER, BRANCH, LOOP, OPAQUE, SQL_BEARING }
+enum class DynamicSupport { SUPPORTED, DEFERRED }
+data class DynamicTagDescriptor(
+    val tagName: String,
+    val family: DynamicTagFamily,
+    val support: DynamicSupport,
+    val followUp: String,
+)
+object DynamicTagRegistry {
+    val byTagName: Map<String, DynamicTagDescriptor>
+    fun descriptorOf(tagName: String): DynamicTagDescriptor?
+}
+
+sealed interface DynamicPart { val source: String }
+data class SqlIslandPart(source: String, depth: Int) : DynamicPart
+data class BoundaryTagPart(source: String, descriptor: DynamicTagDescriptor, kind: TagKind, depth: Int) : DynamicPart
+data class OpaquePart(source: String, kind: OpaqueKind) : DynamicPart
+
+sealed interface SplitResult {
+    data class Parts(val parts: List<DynamicPart>) : SplitResult
+    data class Rejected(val reason: RejectReason, val detail: String) : SplitResult
+}
+
+internal object DynamicStatementSplitter { fun split(body: String): SplitResult }
+
+class DynamicStatementFormatter(
+    private val reformIsland: (raw: String, style: SqlCodeStyle) -> String?,
+) {
+    fun formatBody(body: String, style: SqlCodeStyle, indentSize: Int): String
+}
+```
+
+- **切分**：`DynamicStatementSplitter.split` 识别 open / close / self-close 标签；属性值引号感知扫描（`test="age > 18"` 里的 `>` 不结束标签）；`<` 后为字母或下划线才算标签起始，否则按 SQL 比较运算符处理；嵌套栈记录深度；标签间空白不产生空 island 行。
+- **拒绝即原样**：deferred / 未注册标签、CDATA 段、XML 注释、`<…!` 声明、嵌套不平衡 / 不匹配、未闭合标签 → `SplitResult.Rejected`，调用方保留整个 body。切分器从不返回可被汇编器部分落地的残片。
+- **汇编**：`DynamicStatementFormatter.formatBody` 把每个非空 island 交给注入的共享岛管线；**任一岛失败即返回原 whole body**——不允许一个被改写的岛和未改动的兄弟岛混在一起。成功后边界标签各占一行、按 XML 嵌套深度 `depth × indentSize` 缩进；标签源码（标签名、每个属性名与值）逐字复制，引擎永远看不到标签字节。
+
+### 2. 共享岛管线抽到 `sql/SqlIslandReformer`
+
+`PureSqlStatementFormatter` 抽出单岛管线，纯 SQL 基线与动态格式化器走同一条路径：
+
+```kotlin
+internal object SqlIslandReformer {
+    fun reform(engine: SqlIslandEngine, raw: String, style: SqlCodeStyle, sink: FailureSink): String?
+}
+```
+
+顺序与 ADR-0015 一致：`PlaceholderGuard.mask` → `engine.formatIsland(masked)` → `TokenAnchoredBackfill.backfill(masked, formatted, SQL_WORD_CASE)` → `PlaceholderGuard.restore`；引擎不可用、抛异常、回填失配或哨兵往返失败返回 `null`，失败按既有 `FailureCategory` 记到注入的 `FailureSink`，但 sink 记录不改变返回值。
+
+`PureSqlStatementFormatter` 路由：
+
+```kotlin
+fun formatMapper(text: String, style: SqlCodeStyle): String          // indentSize 默认 4
+fun formatMapper(text: String, style: SqlCodeStyle, indentSize: Int): String
+fun formatBody(body: String, style: SqlCodeStyle): String              // #14 基线 seam 不变
+internal fun reformIsland(raw: String, style: SqlCodeStyle): String?
+
+private fun formatStatementBody(body, style, indentSize): String {
+    val split = DynamicStatementSplitter.split(body)
+    if (split is Rejected) return body
+    if (parts.none { it is BoundaryTagPart }) return SqlIslandReformer.reform(...) ?: body
+    return dynamicFormatter.formatBody(body, style, indentSize)
+}
+```
+
+`MapperXmlFormatter` 把 `XmlCodeStyle.indentSize` 传给 SQL 层，仅供边界标签 XML 缩进；岛内部空白仍归 SQL style。
+
+### 3. `<where>` 的 AND / OR 保护：不靠运行时语义，靠锚定 + 逐字标签
+
+格式化器不实现 `<where>` 运行时“吞掉开头 AND/OR”的语义：conjunction token 和其他 SQL token 一样由回填锚定回原文，标签源码逐字不动，没有任何代码路径删除或移位开头的 `AND` / `OR`。测试断言 `<where>` 后首行 trim 后以 `AND` / `OR` 开头、且位于其条件之前；占位符、字面量、标签名计数守恒，二次格式化逐字节稳定。
+
+### 4. `<foreach>` 属性与 separator 不进 SQL 层
+
+岛在送引擎之前已被切出：`collection` / `item` / `index` / `separator` / `open` / `close` 只存在于 open 标签的属性值中，既不进引擎文本，也不进 SQL 回填；汇编器逐字复制标签源码。因此 `separator=","` 不可能被 SQL 层当成逗号重排进别处，`open="("` / `close=")"` 同理。
+
+### 5. 标签族注册表与扩展点（给 #18/#19/#21/#23/#24/#25）
+
+本票仅 `if` / `where` / `foreach` 为 `SUPPORTED`；`set` / `trim`（#18）、`choose` / `when` / `otherwise`（#19）、`include` / `bind`（#21）、`selectKey`（#24）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
+
+**加一个新标签族要改 3 处**（与 `DynamicTagRegistry` KDoc 一致）：
+
+1. **注册表**：`dynamic/DynamicTagRegistry.kt` —— 新增 `DynamicTagFamily` 常量，为每个标签名注册 `DynamicTagDescriptor`（family / `DynamicSupport` / follow-up）。deferred 入口让携带该标签的 statement 整条跳过；翻成 `SUPPORTED` 才会被切分器认领。
+2. **切分语义**：`dynamic/DynamicStatementSplitter.kt` 的 `split` / `readOpenTag` / `readCloseTag` —— 仅当新家族拥有当前 open/close/self-close 模型 captures 不了的子结构（如 `<include>` 无子节点、`<selectKey>` 内嵌独立 statement、`<trim>` 的 prefix/suffix 计算）时，才新增 part 种类与扫描规则；纯容器类标签不需要改这里。
+3. **汇编 / 岛归属**：`dynamic/DynamicStatementFormatter.kt` 的 `formatBody` 与 `sql/PureSqlStatementFormatter.formatStatementBody` —— 仅当家族改变 island 的提取、缩进或回填归属（如嵌套 statement 作为独立 SQL island）时加规则；然后把该标签 fixture 从 `WholeFileCombinationTest` / `WholeFileCombinationPlatformTest` 的 deferred ids 移出，补纯 JUnit 用例与 golden 用例。
+
+## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
+
+- IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
+- 5 个 golden fixture（`src/test/testData/golden/`）：嵌套 if/where/foreach 大例、`<where>` 开头 AND、`<where>` 开头 OR、`<foreach separator=","`、`<foreach open="(" close=")"`。期望输出来自真实平台链路：IU 生产 `MapperXmlFormatter.format` 一次格式化 → 报告写 `build/reports/dynamic-golden/<case>.xml` → 抽取 Output 段为 `expected.xml`；SQL 岛来自 detached `.sql` reformat，标签布局来自 `PlatformXmlFragmentHost`，非手写好看格式。
+- 断言：边界标签各占一行且缩进正确；foreach open tag 与每个属性值字节不变；开头 AND / OR 在原位；`#{}` / `${}` / 字面量 / 标签名计数守恒；整条 statement 二次幂等；构造一个岛回填必失配的输入，断言整条 statement 原样（纯 JUnit 失败安全用例）。
+
+## 未验证 / 留给后续
+
+- deferred 家族落地：#18 `<set>` / `<trim>`（前导逗号保护镜像 `<where>` AND/OR 规则）、#19 `<choose>` / `<when>` / `<otherwise>`、#21 `<include>` / `<bind>` 不透明、#24 `<selectKey>` 嵌套语句、#23 CDATA 体、#25 其余注释 / 保留类扩展（具体语义以对应 issue 为准，接入方式同上 3 步）。
+- 占位符只由哨兵 + 回填保护；动态岛内部 SQL 片段（如纯条件片段 `AND x = #{x}`）在平台 SQL formatter 下的换行 / 对齐差异，按 ADR-0012 空白所有权口径未做逐行对齐承诺。
+- 切分器是保守文本扫描，不解析 DOCTYPE / 命名空间；未覆盖非标准 MyBatis 方言标签、标签名大小写以外的畸形拼写。
+- 动态标签出现在 statement 开放标签属性 / resultMap 等非 SQL 区域：归 XML 层与后续结构 ticket。
+
+## 相关位置
+
+- 生产：`dynamic/DynamicTagFamily.kt`、`dynamic/DynamicTagRegistry.kt`、`dynamic/DynamicStatement.kt`、`dynamic/DynamicStatementSplitter.kt`、`dynamic/DynamicStatementFormatter.kt`、`sql/SqlIslandReformer.kt`、`sql/PureSqlStatementFormatter.formatStatementBody`、`MapperXmlFormatter.format`。
+- 测试：`dynamic/DynamicStatementFormatterTest.kt`、`dynamic/DynamicStatementPlatformTest.kt`、`sql/PureSqlStatementFormatterTest.kt`、`combination/WholeFileCombinationTest.kt`、`combination/WholeFileCombinationPlatformTest.kt`、`testData/golden/dynamic-*/`。
+- 交接：`notes/17-dynamic-core.md`（扩展点复现命令、未验证项、给后续 ticket 的一句话指引）。
+- 上游：ADR-0006 受保护 span 与失败安全、ADR-0010 SQL Layer 编排、ADR-0012 空白所有权、ADR-0015 占位符哨兵守卫。

@@ -2,7 +2,7 @@ package io.github.shuora.mybatissqlformatter.selection
 
 /**
  * Maps a user caret / offset range over mapper source onto the [SelectionScope] the formatter works
- * on (issue #27, ADR-0014). Pure, IDE-free: inputs are plain text and an offset range; the only
+ * on (issue #27, ADR-0017). Pure, IDE-free: inputs are plain text and an offset range; the only
  * platform adaptation lives in the entry, which reads the editor selection model.
  *
  * Resolution rules:

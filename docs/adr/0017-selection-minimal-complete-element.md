@@ -91,15 +91,15 @@ headless 新 fixture 校准沿用 ADR-0008 §2：文件创建撤销项会与第�
 
 ## 已验证（headless IC 2026.2.6 / IU 2026.2.6，JDK 25）
 
-- IC 默认平台：`gw test` 230 个用例，0 failure / 0 error / 0 skipped；`gw build` 结果见 notes 27 §“本机测试命令与结果”。
-- IU：`gw test -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 --tests '*Selection*' --tests '*Combination*'`，28 个用例全绿。
+- IC 默认平台（合并 integration/mybatis-sql-formatter 后）：`gw test` 280 个用例，0 failure / 0 error / 0 skipped；`gw build` 结果见 notes 27 §“本机测试命令与结果”。
+- IU：`gw test -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 --tests '*Selection*' --tests '*Combination*'`，28 个用例全绿（合并后复跑）。
 - 纯 JUnit：`SelectionResolverTest` 覆盖无选区、光标、Island→Statement、跨两元素、`resultMap`、自闭合 `cache`、prolog/间隙回退、偏移钳制、非 mapper 锚点；`RegionReplacementTest` 覆盖单编辑、未选中块逐字存活、两编辑有序不重叠、相等切片空编辑、匹配失败返回 `null`、倒序应用。
 
 ## 未验证 / 留给后续
 
 - 真实 IDE Ultimate + MBC 3.7.3 中 detached XML/SQL 命令的用户可见撤销/重做行为；headless 栈深指标可能高估或低估真实撤销项。
 - 后台 `Task.Backgroundable` 线程上 detached 命令的写锁、命令归属与撤销行为；本票测试使用 `ImmediateFormatTaskRunner` 接缝。
-- 动态语句 island 拆分（#17–#26）完成后，Statement Element 边界与选区扩展是否需要跟随嵌套动态标签调整。
+- #17/#20/#26 已合并进本票基线；嵌套动态标签内部的选区扩展未单独构造用例，目前仅由合并后的全量 IC/IU 回归覆盖，Statement Element 边界是否需要跟随动态嵌套标签调整仍待真实 IDE 复核。
 - 选区落在 CDATA、XML 注释、未知顶层标签、`<include>` 展开结果内部时的更细粒度行为；当前保守回退整文件。
 - 取消按钮、进度/取消状态与选区路径的交互由 #30 覆盖；本票不改变取消语义。
 

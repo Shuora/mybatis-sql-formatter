@@ -3,7 +3,7 @@ package io.github.shuora.mybatissqlformatter.selection
 import java.util.Locale
 
 /**
- * Plain-text decomposition of a mapper's top-level elements (issue #27, ADR-0014). This mirrors
+ * Plain-text decomposition of a mapper's top-level elements (issue #27, ADR-0017). This mirrors
  * the IDE-free seam rules of the rest of the formatter: no PSI, no Project, no XML parser. The
  * scan only needs enough structure to (a) decide whether an offset range intersects an element and
  * (b) match the same element between the original and the formatted whole-file text.

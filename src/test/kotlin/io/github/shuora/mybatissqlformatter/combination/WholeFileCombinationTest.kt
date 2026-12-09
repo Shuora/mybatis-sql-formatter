@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.combination
 
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.sql.PlaceholderGuard
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
@@ -47,6 +48,7 @@ class WholeFileCombinationTest {
 
     private val statements: List<FixtureStatement> = MapperFixtureSupport.statements(input)
     private val eligible: List<FixtureStatement> = statements.filter { it.id in ELIGIBLE_IDS }
+    private val dynamic: List<FixtureStatement> = statements.filter { it.id in DYNAMIC_IDS }
     private val deferred: List<FixtureStatement> = statements.filter { it.id in DEFERRED_IDS }
 
     @Test
@@ -57,11 +59,18 @@ class WholeFileCombinationTest {
 
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
-        // The SQL engine sees every eligible statement body, in source order, and nothing else.
-        assertEquals(eligible.size, engine.islands.size)
+        // Eligible Pure SQL statements reach the engine as one masked island each, in source order;
+        // the supported dynamic statement contributes its carved masked sub-islands afterwards, and
+        // boundary tags never reach the engine. Placeholders are masked to opaque sentinels (#20).
         eligible.forEachIndexed { index, statement ->
-            assertEquals("engine island ${index + 1}", statement.body.trim(), engine.islands[index].trim())
+            assertEquals(
+                "engine island ${index + 1}",
+                PlaceholderGuard.mask(statement.body).masked.trim(),
+                engine.islands[index].trim(),
+            )
         }
+        assertTrue("dynamic statement sub-islands reach the engine", engine.islands.size > eligible.size)
+        assertTrue(engine.islands.drop(eligible.size).all { !it.contains("<") })
 
         // The XML host is called once, on the whole SQL-step body — not once per layer over the
         // raw source. Its fragment carries the SQL-step canonicalization, proving the XML step
@@ -108,8 +117,9 @@ class WholeFileCombinationTest {
 
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
-        // Deferred statements keep their source body interior verbatim: the SQL Layer must not
-        // split, reformat or swallow dynamic-tag, CDATA or comment-bearing islands.
+        // Deferred statements (CDATA body, inline XML comment) keep their source body interior
+        // verbatim: the SQL Layer must not split, reformat or swallow their islands. The dynamic
+        // statement's body inventory is conserved per statement in the previous test.
         for (statement in deferred) {
             assertTrue(
                 "deferred statement '${statement.id}' body must reach the output verbatim",
@@ -185,6 +195,7 @@ class WholeFileCombinationTest {
 
     private companion object {
         val ELIGIBLE_IDS = setOf("selectById", "insertUser", "updateStatus", "deleteUser")
-        val DEFERRED_IDS = setOf("selectByCondition", "selectArchivedInCdata", "selectOrdersWithInlineComment")
+        val DYNAMIC_IDS = setOf("selectByCondition")
+        val DEFERRED_IDS = setOf("selectArchivedInCdata", "selectOrdersWithInlineComment")
     }
 }

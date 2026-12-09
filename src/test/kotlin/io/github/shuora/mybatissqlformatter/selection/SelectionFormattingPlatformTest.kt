@@ -32,7 +32,7 @@ import java.nio.file.Path
 
 /**
  * Headless platform coverage for issue #27 (selection extends to the Minimal Complete Element,
- * `docs/adr/0014-selection-minimal-complete-element.md`), extending [MybatisPlatformTestBase] like
+ * `docs/adr/0017-selection-minimal-complete-element.md`), extending [MybatisPlatformTestBase] like
  * every other platform test.
  *
  * Covered acceptance:
@@ -186,7 +186,7 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
         assertEquals("second pass must leave the Document bytes unchanged", afterFirstText, doc.text)
         // The region planner reports no replacement for the already-formatted selected element, so
         // the entry schedules no Document write. Headless undo metrics can still count a plan-phase
-        // detached layer command (ADR-0014 §"Headless undo calibration"); pin the conservative upper
+        // detached layer command (ADR-0017 §"Headless undo calibration"); pin the conservative upper
         // bound rather than an exact flat stack, matching the #16 combination precedent.
         SpikeMetrics.record("MSF-IDEMPOTENCY stacks afterSecond=$afterSecond")
         assertTrue(

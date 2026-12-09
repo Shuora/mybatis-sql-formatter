@@ -3,6 +3,9 @@ package io.github.shuora.mybatissqlformatter.xml
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Computable
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
+import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 
 /**
  * Boundary adapter implementing [XmlFragmentHost] over [TempXmlFragmentFormatter]: the platform
@@ -22,6 +25,7 @@ import com.intellij.openapi.util.Computable
  */
 class PlatformXmlFragmentHost(
     private val project: Project?,
+    private val failureSink: FailureSink = FailureSink.NONE,
 ) : XmlFragmentHost {
 
     override fun formatFragment(fragment: String): String? {
@@ -30,7 +34,10 @@ class PlatformXmlFragmentHost(
             WriteCommandAction.runWriteCommandAction(project, Computable {
                 TempXmlFragmentFormatter.format(project, fragment).innerText
             })
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            // The adapter still degrades to `null` (the XML Layer keeps the original fragment);
+            // the throwable detail is recorded here because the `null` return alone would lose it.
+            failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
             null
         }
     }

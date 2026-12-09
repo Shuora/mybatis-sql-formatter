@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * Pure-JUnit coverage for Minimal Complete Element resolution (issue #27,
- * `docs/adr/0014-selection-minimal-complete-element.md`). The resolver is a plain-text pure
+ * `docs/adr/0017-selection-minimal-complete-element.md`). The resolver is a plain-text pure
  * function: it maps a caret / an offset range over mapper source onto either the whole file or the
  * list of top-level elements the selection intersects. No Project, PSI or Document appears here.
  */

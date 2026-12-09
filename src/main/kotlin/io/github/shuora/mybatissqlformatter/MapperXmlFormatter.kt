@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter
 
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
@@ -41,6 +42,7 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
 open class MapperXmlFormatter(
     private val sqlStatementFormatter: PureSqlStatementFormatter? = null,
     private val xmlHost: XmlFragmentHost? = null,
+    private val failureSink: FailureSink = FailureSink.NONE,
 ) {
     open fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String =
         format(text, xmlStyle, sqlStyle, sqlStatementFormatter)
@@ -57,12 +59,14 @@ open class MapperXmlFormatter(
     ): String {
         if (!MapperXmlDetector.isMapperXml(text)) return text
         // SQL step first (ADR-0010 §5), XML step second; the XML layer preserves SQL island token
-        // text and owns only tag/attribute/blank-line/comment layout.
+        // text and owns only tag/attribute/blank-line/comment layout. The XML indent size is
+        // passed to the SQL Layer only for dynamic boundary-tag indentation (ADR-0016 boundary
+        // layout); island interior whitespace stays owned by the SQL style.
         val afterSql = if (sqlStatementFormatter == null) {
             text
         } else {
-            sqlStatementFormatter.formatMapper(text, sqlStyle)
+            sqlStatementFormatter.formatMapper(text, sqlStyle, xmlStyle.indentSize)
         }
-        return XmlLayerFormatter(xmlHost).format(afterSql)
+        return XmlLayerFormatter(xmlHost, failureSink).format(afterSql)
     }
 }
