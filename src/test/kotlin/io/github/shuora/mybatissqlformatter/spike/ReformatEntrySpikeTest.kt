@@ -4,7 +4,7 @@ import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.psi.impl.source.codeStyle.PostFormatProcessor
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 
 /**
  * Headless spike for issue #4: measure which Reformat Code entry points fire for which file
@@ -13,7 +13,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
  * These tests are evidence, not product regression tests. The probes and their registration
  * live under `src/test` only; the production plugin registers neither probe.
  */
-class ReformatEntrySpikeTest : BasePlatformTestCase() {
+class ReformatEntrySpikeTest : MybatisPlatformTestBase() {
 
     private lateinit var postProbe: PostFormatProcessorProbe
     private lateinit var actionProbe: ReformatActionListenerProbe
