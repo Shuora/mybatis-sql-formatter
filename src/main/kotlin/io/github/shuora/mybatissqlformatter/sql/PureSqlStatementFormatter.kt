@@ -3,6 +3,7 @@ package io.github.shuora.mybatissqlformatter.sql
 import io.github.shuora.mybatissqlformatter.dynamic.BoundaryTagPart
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter
+import io.github.shuora.mybatissqlformatter.dynamic.OpaquePart
 import io.github.shuora.mybatissqlformatter.dynamic.SplitResult
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
@@ -29,9 +30,12 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *
  * Scope boundaries (explicitly deferred to later tickets, see `notes/17-dynamic-core.md`):
  *  * Deferred boundary tag families — `<set>`/`<trim>` (#18), `<choose>`/`<when>/<otherwise>`
- *    (#19), `<include>`/`<bind>` (#21), `<selectKey>` (#24) — and bodies carrying a CDATA section
- *    (#23) or an XML comment stay completely untouched, as does anything the splitter rejects as
- *    malformed. Tag eligibility is table-driven by [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
+ *    (#19), `<include>`/`<bind>` (#21), `<selectKey>` (#24) — and bodies carrying an XML comment
+ *    stay completely untouched, as does anything the splitter rejects as malformed. Tag eligibility
+ *    is table-driven by [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry]. A CDATA
+ *    section (#23) is carved as an opaque part: its exact source slice is preserved byte-for-byte
+ *    and its interior never reaches the SQL engine, while SQL islands outside it follow the normal
+ *    island pipeline.
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable
  * engine outcome, an engine exception, a token-anchor backfill failure or a placeholder round-trip
@@ -114,7 +118,10 @@ class PureSqlStatementFormatter(
         val split = DynamicStatementSplitter.split(body)
         if (split is SplitResult.Rejected) return body
         val parts = (split as SplitResult.Parts).parts
-        if (parts.none { it is BoundaryTagPart }) {
+        // Boundary tags and opaque CDATA parts are carved before the engine sees any island; the
+        // plain #14 baseline path applies only to a body the splitter left as one uncarved island.
+        val carved = parts.any { it is BoundaryTagPart || it is OpaquePart }
+        if (!carved) {
             return SqlIslandReformer.reform(engine, body, style, failureSink) ?: body
         }
         return dynamicFormatter.formatBody(body, style, indentSize)

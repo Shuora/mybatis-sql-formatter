@@ -44,13 +44,17 @@ enum class TagKind {
 }
 
 /**
- * An opaque structure recognized while scanning but not claimed by the #17 pipeline: a CDATA
- * section (#23) or an XML comment. The splitter reports the body as rejected rather than carving
- * the opaque interior into an island.
+ * An opaque structure carved by the splitter and copied byte-for-byte by the assembler: a CDATA
+ * section (#23). Its interior is never sent to the SQL engine and never reformatted; only the
+ * exact source slice is laid out at [depth], like a boundary tag. XML comments are still rejected
+ * upstream and do not produce an [OpaquePart].
  */
 data class OpaquePart(
     override val source: String,
     val kind: OpaqueKind,
+
+    /** XML nesting level at which this part sits; 0 at statement-body level. */
+    val depth: Int,
 ) : DynamicPart
 
 enum class OpaqueKind {
@@ -75,9 +79,6 @@ sealed interface SplitResult {
 enum class RejectReason {
     /** Body carries a tag this release defers (or an unregistered tag name). */
     DEFERRED_TAG,
-
-    /** Body carries a CDATA section (#23). */
-    CDATA_SECTION,
 
     /** Body carries an XML comment (comment preservation, #22). */
     XML_COMMENT,

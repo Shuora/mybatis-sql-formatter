@@ -6,7 +6,8 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  * Reassembly side of the dynamic statement pipeline (issue #17, ADR-0016): takes the parts carved
  * by [DynamicStatementSplitter], reformats each non-empty SQL island through the injected
  * [reformIsland] closure (the shared engine + token-anchored backfill pipeline from the SQL Layer),
- * and lays boundary tags out on their own lines at XML nesting depth.
+ * and lays boundary tags and opaque CDATA sections out on their own lines at XML nesting depth.
+ * The CDATA source slice is copied verbatim; its interior never reaches the island pipeline.
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): the body is
  * reassembled only when every non-empty island reforms and backfills successfully. Any rejected
@@ -51,7 +52,7 @@ class DynamicStatementFormatter(
             when (part) {
                 is BoundaryTagPart -> outcomes += Outcome.Tag(part)
 
-                is OpaquePart -> return body
+                is OpaquePart -> outcomes += Outcome.Opaque(part.source, part.depth)
 
                 is SqlIslandPart -> {
                     val raw = part.source.trim()
@@ -65,7 +66,10 @@ class DynamicStatementFormatter(
             }
         }
 
-        if (outcomes.isEmpty()) return body
+        // No SQL island was owned by the SQL Layer: keep the original body rather than recomputing
+        // the tag / opaque layout. This covers a CDATA-only statement and a tag-only gap body, and
+        // keeps the SQL-unavailable degradation byte-identical to the XML-only composition.
+        if (outcomes.none { it is Outcome.Island }) return body
 
         val leadingEol = when {
             body.startsWith("\r\n") -> "\r\n"
@@ -84,6 +88,10 @@ class DynamicStatementFormatter(
                         append(indentUnit.repeat(outcome.part.depth))
                         append(outcome.part.source)
                     }
+                    is Outcome.Opaque -> {
+                        append(indentUnit.repeat(outcome.depth))
+                        append(outcome.source)
+                    }
                     is Outcome.Island -> {
                         append(indentUnit.repeat(outcome.depth))
                         append(outcome.text)
@@ -96,6 +104,7 @@ class DynamicStatementFormatter(
 
     private sealed interface Outcome {
         data class Tag(val part: BoundaryTagPart) : Outcome
+        data class Opaque(val source: String, val depth: Int) : Outcome
         data class Island(val text: String, val depth: Int) : Outcome
     }
 }

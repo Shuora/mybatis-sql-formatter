@@ -11,9 +11,11 @@ package io.github.shuora.mybatissqlformatter.dynamic
  * comparison operator, not a tag start.
  *
  * Conservative failure contract: anything the scanner cannot place on the supported registry path —
- * a deferred / unregistered tag, a CDATA section, an XML comment, unbalanced or mismatched nesting,
- * or malformed markup — produces a [SplitResult.Rejected], and the caller keeps the whole statement
- * body untouched. The scanner never returns a partial carving that the assembler could apply.
+ * a deferred / unregistered tag, an XML comment, unbalanced or mismatched nesting, or malformed
+ * markup (including an unclosed CDATA section) — produces a [SplitResult.Rejected], and the caller
+ * keeps the whole statement body untouched. A closed CDATA section is carved as an [OpaquePart]
+ * instead: its exact source slice is copied verbatim and its interior never reaches the SQL engine.
+ * The scanner never returns a partial carving that the assembler could apply.
  */
 internal object DynamicStatementSplitter {
 
@@ -33,10 +35,18 @@ internal object DynamicStatementSplitter {
         while (i < n) {
             when {
                 body.startsWith("<![CDATA[", i, ignoreCase = true) -> {
-                    return SplitResult.Rejected(
-                        RejectReason.CDATA_SECTION,
-                        "CDATA section at offset $i is deferred to #23; the statement stays untouched.",
-                    )
+                    val close = body.indexOf(CDATA_CLOSE, i)
+                    if (close < 0) {
+                        return SplitResult.Rejected(
+                            RejectReason.MALFORMED,
+                            "unclosed CDATA section at offset $i; the statement stays untouched.",
+                        )
+                    }
+                    val source = body.substring(i, close + CDATA_CLOSE.length)
+                    flushIsland(i)
+                    parts += OpaquePart(source, OpaqueKind.CDATA, depth)
+                    i = close + CDATA_CLOSE.length
+                    islandStart = i
                 }
 
                 body.startsWith("<!--", i) -> {
@@ -184,4 +194,6 @@ internal object DynamicStatementSplitter {
         }
         return SplitResult.Rejected(RejectReason.DEFERRED_TAG, detail)
     }
+
+    private const val CDATA_CLOSE = "]]>"
 }
