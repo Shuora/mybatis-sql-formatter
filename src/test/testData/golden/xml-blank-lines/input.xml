@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.LinesMapper">
+<resultMap id="rm" type="User"><id property="id" column="id"/></resultMap>
+<select id="a" resultMap="rm">SELECT 1 FROM t_a</select>
+
+<select id="b" resultMap="rm">SELECT 2 FROM t_b</select>
+
+
+<select id="c" resultMap="rm">SELECT 3 FROM t_c</select>
+</mapper>

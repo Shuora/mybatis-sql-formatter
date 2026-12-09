@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.IslandMapper">
+    <select id="selectById" resultMap="userResultMap">
+        SELECT id, name, email
+        FROM users
+        WHERE id = #{id}
+        AND status = 'ACTIVE'
+    </select>
+</mapper>
