@@ -169,6 +169,18 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 - **路由与失败安全**：`classify` 把 `OpaquePart`（`CDATA` 与 `OPAQUE_TAG` 同口径）连同 `NestedStatementPart` 一起归为 `Dynamic`，不走纯岛批量；CDATA 与岛混排的 statement 任一岛 reform / 回填失败，整条 statement 原文落地，不写半个岛。XML 注释行为不变：仍整条拒绝，不产生 `OpaquePart`。
 - 组合 fixture 的 `selectArchivedInCdata` 移出 `DEFERRED_IDS`；golden 三例：`dynamic-cdata-islands-around`（CDATA 前后各一岛，内部含 `<`、`&`、SQL 关键字与占位符）、`dynamic-cdata-inside-if`（CDATA 嵌在 `<if>` 内，按深度缩进）、`dynamic-cdata-only`（整段 CDATA，内部换行与占位符原样），期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
 
+### 12. #25 落地 `<sql>` 片段：合成 `SELECT ... FROM dual` 包裹与边缘锚点抽取
+
+`<sql>` body 不是独立 SQL statement，而是可复用片段（列清单、WHERE 切片等）；基线 ADR-0010 把它当 Pure island 直送引擎，而裸片段没有 SQL 语法可锚定。本票给纯文本 Pure `<sql>` body 单独一条包裹管线（`sql/SqlFragmentReformer`），**不新增** `DynamicPart` 子类、**不新增** `FailureCategory`、**不新增**设置项：
+
+- **合成包裹只存在于 detached 临时文档**：片段经 `PlaceholderGuard` 遮蔽后包成 `SELECT <fragment> FROM dual` 送引擎；包裹前缀 `SELECT ` 与后缀 ` FROM dual` 只在该临时文档里出现。抽取走整文档边缘锚点（开头 `SELECT`、结尾 `FROM dual`），不用全局字符串替换——片段自身合法的 `dual`（列名、别名、字面量）留在锚定原文里逐字保留。
+- **列清单判定是保守纯文本规则**（seam 无 PSI / SQL parser，ADR-0004）：① 引擎回包整文档必须是单一锚定形状 `SELECT <select-list> FROM dual`（可选结尾 `;`）；② 抽取的 select-list 在括号深度 0、引号 / 注释之外不含顶层子句关键字（`FROM` / `WHERE` / `GROUP` / `ORDER` / `HAVING` / `LIMIT` / `UNION` / `JOIN` / `INSERT` / `UPDATE` / `DELETE` / `VALUES` / `INTO` / `SET` …）；③ 原始遮蔽片段与抽取列表经 `TokenAnchoredBackfill` 一对一锚定（数量、种类、文本一致；普通 WORD 仅大小写放宽，沿用 `SQL_WORD_CASE`）。任一检查失败 → 整个 `<sql>` body 原文落地，不写半个片段。
+- **失败语义复用共享岛管线**：引擎 Unavailable 的 reason 到失败类别的映射收敛到 `SqlIslandReformer.categoryFor`（`SQL_UNAVAILABLE` / `SQL_PARSE_FAILED`）；引擎异常、回填失配记 `BACKFILL_MISMATCH`；包裹形状 / 子句守卫拒绝记 `SQL_PARSE_FAILED`。失败记录伴随原文返回、不改返回值；一次格式化仍是一个撤销步骤、不部分写入（ADR-0006 / ADR-0008 / ADR-0014）。
+- **路由边界**：body 含受支持动态标签、OpaquePart 或 NestedStatementPart 的 `<sql>` 仍按 `classify` 走既有动态岛管线，不包裹；`<include>` 及其 `<property>` 仍是 #21 锁定的 OpaquePart，不解析 refid、不内联其它 `<sql>`。被拒切分（XML 注释、未注册标签、畸形 markup）原样保留，与基线一致。
+- **不进 #30 批量**：包裹片段按片段单独 reform，不与 statement island 合并进同一 batch chunk；取消检查点与进度 fraction 仍沿纯岛管线上报。
+- **保守已知边界**：完整 statement、WHERE / ORDER BY 切片这类包裹后无法作为 select-list 锚定的 body 保持源码字节不变（其空白不被 SQL 样式采纳）；能解析为 select-list 兼容布尔表达式的片段可能被采纳，纯文本扫描不模拟方言级歧义。`AND` / `OR` 不在子句关键字表：select list 中的布尔表达式在部分方言合法，误判由 token 锚定兜底。
+- golden：`sql-fragment-column-list`（列清单成功路径，输出与同一列清单在 `SELECT ... FROM dual` 临时文档内的直接 reformat 行布局一致）、`sql-fragment-where-fallback`（WHERE 切片回退原文），均 `platform-only.flag`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
+
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
 - IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
@@ -177,7 +189,7 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 
 ## 未验证 / 留给后续
 
-- deferred 家族落地：`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）、#25 其余注释 / 保留类扩展；set/trim（§6）、include（#21）、choose/when/otherwise（§8）、selectKey（§9）与 CDATA（§10）已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。`<selectKey>` 内部嵌套受支持动态标签的组合路径本票未加专用用例覆盖。
+- deferred 家族落地：`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）及其余注释 / 保留类扩展；set/trim（§6）、include（#21）、choose/when/otherwise（§8）、selectKey（§9）、CDATA（§10）与 `<sql>` 片段包裹（§12）已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。`<selectKey>` 内部嵌套受支持动态标签的组合路径本票未加专用用例覆盖。
 - CDATA 残留：内部 CRLF 无专门 fixture（按构造保留原文，未实测）；出现在 #21 include/property 内部或 #24 `<selectKey>` 嵌套语句内的 CDATA 随对应 ticket 收口；切分器不做 SQL 字符串字面量引号感知（与 #17 / #21 / #24 同口径），SQL 词法解析超出本范围。
 - 占位符只由哨兵 + 回填保护；动态岛内部 SQL 片段（如纯条件片段 `AND x = #{x}`）在平台 SQL formatter 下的换行 / 对齐差异，按 ADR-0012 空白所有权口径未做逐行对齐承诺。
 - 切分器是保守文本扫描，不解析 DOCTYPE / 命名空间；未覆盖非标准 MyBatis 方言标签、标签名大小写以外的畸形拼写。
@@ -185,7 +197,7 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 
 ## 相关位置
 
-- 生产：`dynamic/DynamicTagFamily.kt`、`dynamic/DynamicTagRegistry.kt`、`dynamic/DynamicStatement.kt`、`dynamic/DynamicStatementSplitter.kt`、`dynamic/DynamicStatementFormatter.kt`、`sql/SqlIslandReformer.kt`、`sql/PureSqlStatementFormatter.formatStatementBody`、`MapperXmlFormatter.format`。
-- 测试：`dynamic/DynamicStatementFormatterTest.kt`、`dynamic/DynamicStatementPlatformTest.kt`、`dynamic/OgnlConservationTest.kt`（#22）、`test/AttributeConservation.kt`（#22 属性值守恒设施，#28 复用）、`sql/PureSqlStatementFormatterTest.kt`、`combination/WholeFileCombinationTest.kt`、`combination/WholeFileCombinationPlatformTest.kt`、`testData/golden/dynamic-*/`。
-- 交接：`notes/17-dynamic-core.md`（扩展点复现命令、未验证项、给后续 ticket 的一句话指引）、`notes/22-ognl.md`（#22 OGNL 守恒边界、测试设施与复现命令）。
+- 生产：`dynamic/DynamicTagFamily.kt`、`dynamic/DynamicTagRegistry.kt`、`dynamic/DynamicStatement.kt`、`dynamic/DynamicStatementSplitter.kt`、`dynamic/DynamicStatementFormatter.kt`、`sql/SqlIslandReformer.kt`、`sql/SqlFragmentReformer.kt`（#25）、`sql/PureSqlStatementFormatter.formatStatementBody`、`MapperXmlFormatter.format`。
+- 测试：`dynamic/DynamicStatementFormatterTest.kt`、`dynamic/DynamicStatementPlatformTest.kt`、`dynamic/OgnlConservationTest.kt`（#22）、`test/AttributeConservation.kt`（#22 属性值守恒设施，#28 复用）、`sql/PureSqlStatementFormatterTest.kt`、`sql/SqlFragmentWrapTest.kt`、`sql/SqlFragmentWrapPlatformTest.kt`（#25）、`combination/WholeFileCombinationTest.kt`、`combination/WholeFileCombinationPlatformTest.kt`、`testData/golden/dynamic-*/`、`testData/golden/sql-fragment-*/`。
+- 交接：`notes/17-dynamic-core.md`（扩展点复现命令、未验证项、给后续 ticket 的一句话指引）、`notes/22-ognl.md`（#22 OGNL 守恒边界、测试设施与复现命令）、`notes/25-sql-fragment.md`（#25 包裹管线、golden 抽取流程、未验证项）。
 - 上游：ADR-0006 受保护 span 与失败安全、ADR-0010 SQL Layer 编排、ADR-0012 空白所有权、ADR-0015 占位符哨兵守卫。
