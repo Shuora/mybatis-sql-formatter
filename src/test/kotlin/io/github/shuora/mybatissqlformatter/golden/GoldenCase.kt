@@ -21,7 +21,7 @@ data class GoldenCase(
     companion object {
         /**
          * Marker file that marks a golden case as platform-chain-only: its `expected.xml` is
-         * produced by the real production SQL + XML platform chain (issue #17, ADR-0014), so the
+         * produced by the real production SQL + XML platform chain (issue #17, ADR-0016), so the
          * pure-JUnit [GoldenFormatTest] — which injects no SQL collaborator — must not load it.
          * Such cases are exercised by the platform test in the `dynamic` package.
          */

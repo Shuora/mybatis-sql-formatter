@@ -2,7 +2,7 @@ package io.github.shuora.mybatissqlformatter.dynamic
 
 /**
  * Plain-text scanner that carves one statement body into alternating [SqlIslandPart] and
- * [BoundaryTagPart] segments (issue #17, ADR-0014).
+ * [BoundaryTagPart] segments (issue #17, ADR-0016).
  *
  * The scanner deliberately avoids any XML parser, PSI or Project: it recognizes open / close /
  * self-closing boundary tags, quoted attribute values (so a `>` inside an OGNL expression such as

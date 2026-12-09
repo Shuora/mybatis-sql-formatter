@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.combination
 
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.sql.PlaceholderGuard
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
@@ -58,10 +59,15 @@ class WholeFileCombinationTest {
 
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
-        // Eligible Pure SQL statements reach the engine as one island each, in source order; the
-        // dynamic statement contributes its carved sub-islands afterwards, and boundary tags never do.
+        // Eligible Pure SQL statements reach the engine as one masked island each, in source order;
+        // the supported dynamic statement contributes its carved masked sub-islands afterwards, and
+        // boundary tags never reach the engine. Placeholders are masked to opaque sentinels (#20).
         eligible.forEachIndexed { index, statement ->
-            assertEquals("engine island ${index + 1}", statement.body.trim(), engine.islands[index].trim())
+            assertEquals(
+                "engine island ${index + 1}",
+                PlaceholderGuard.mask(statement.body).masked.trim(),
+                engine.islands[index].trim(),
+            )
         }
         assertTrue("dynamic statement sub-islands reach the engine", engine.islands.size > eligible.size)
         assertTrue(engine.islands.drop(eligible.size).all { !it.contains("<") })

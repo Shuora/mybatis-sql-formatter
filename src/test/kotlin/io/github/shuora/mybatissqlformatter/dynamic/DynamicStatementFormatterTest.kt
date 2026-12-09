@@ -4,6 +4,7 @@ import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.test.PlaceholderConservation
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.assertConserved
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.collect
 import org.junit.Assert.assertEquals
@@ -11,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pure JUnit4 orchestration tests for issue #17 (dynamic statement islands, ADR-0014). The platform
+ * Pure JUnit4 orchestration tests for issue #17 (dynamic statement islands, ADR-0016). The platform
  * SQL formatter is hidden behind [SqlIslandEngine]; these cover the IDE-free splitter / assembler
  * contract without a Project, PSI or `CodeStyleSettings`:
  *
@@ -86,17 +87,14 @@ class DynamicStatementFormatterTest {
             lines,
         )
 
-        // The SQL engine receives carved islands only: no tag, no attribute, no separator value.
-        assertEquals(
-            listOf(
-                "SELECT id, user_name FROM users",
-                "AND user_name = #{name}",
-                "AND id IN (#{id})",
-            ),
-            engine.islands,
-        )
+        // The SQL engine receives carved, placeholder-masked islands only: no tag, no attribute,
+        // no separator value, and no MyBatis placeholder syntax (the #20 guard masks before the
+        // engine seam; placeholder slices are restored on the formatter side).
+        assertEquals(3, engine.islands.size)
+        assertTrue(engine.islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
         assertTrue(engine.islands.none { it.contains("<") })
         assertTrue(engine.islands.none { it.contains("separator") || it.contains("open=") || it.contains("close=") })
+        assertTrue(output.contains("#{name}") && output.contains("#{id}"))
 
         assertTrue(
             "foreach open tag (every attribute and value) must survive byte-for-byte",

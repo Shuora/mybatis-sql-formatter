@@ -20,7 +20,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Platform coverage for issue #17 (dynamic statement islands, ADR-0014), extending
+ * Platform coverage for issue #17 (dynamic statement islands, ADR-0016), extending
  * [MybatisPlatformTestBase] like every other platform test (notes/14 §test seam).
  *
  * Split by platform, matching the SQL Layer baseline:

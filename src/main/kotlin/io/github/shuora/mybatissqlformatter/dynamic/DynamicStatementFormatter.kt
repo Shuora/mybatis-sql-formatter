@@ -3,7 +3,7 @@ package io.github.shuora.mybatissqlformatter.dynamic
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
- * Reassembly side of the dynamic statement pipeline (issue #17, ADR-0014): takes the parts carved
+ * Reassembly side of the dynamic statement pipeline (issue #17, ADR-0016): takes the parts carved
  * by [DynamicStatementSplitter], reformats each non-empty SQL island through the injected
  * [reformIsland] closure (the shared engine + token-anchored backfill pipeline from the SQL Layer),
  * and lays boundary tags out on their own lines at XML nesting depth.

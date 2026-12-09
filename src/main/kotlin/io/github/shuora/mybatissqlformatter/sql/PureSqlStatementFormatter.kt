@@ -4,11 +4,12 @@ import io.github.shuora.mybatissqlformatter.dynamic.BoundaryTagPart
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter
 import io.github.shuora.mybatissqlformatter.dynamic.SplitResult
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
  * SQL Layer for issue #14 ("Pure SQL Statement" SQL islands, `docs/adr/0010-sql-layer.md`) and
- * issue #17 (dynamic statement islands, `docs/adr/0014-dynamic-statement-islands.md`).
+ * issue #17 (dynamic statement islands, `docs/adr/0016-dynamic-statement-islands.md`).
  *
  * A MyBatis statement element (`<select>`, `<insert>`, `<update>`, `<delete>`, `<sql>`) carries a
  * SQL island between its open and close tags. This formatter:
@@ -17,7 +18,8 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *  2. splits the body into SQL islands and boundary tags through the IDE-free
  *     [io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter];
  *  3. offers every island to the injected [SqlIslandEngine], which delegates to the platform SQL
- *     formatter through a detached in-memory `.sql` document;
+ *     formatter through a detached in-memory `.sql` document; placeholders are masked by
+ *     [PlaceholderGuard] before the engine sees the island and restored verbatim after backfill;
  *  4. backfills the reformatted whitespace onto the original island with [TokenAnchoredBackfill],
  *     keeping every anchored token's text — and therefore every `#{...}` / `${...}` placeholder,
  *     string literal, CDATA section, XML comment and entity reference — character-for-character
@@ -26,16 +28,19 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *     the Layer does not claim.
  *
  * Scope boundaries (explicitly deferred to later tickets, see `notes/17-dynamic-core.md`):
- *  * Deferred boundary tag families — `<set>`/`<trim>` (#18), `<choose>`/`<when>`/`<otherwise>`
+ *  * Deferred boundary tag families — `<set>`/`<trim>` (#18), `<choose>`/`<when>/<otherwise>`
  *    (#19), `<include>`/`<bind>` (#21), `<selectKey>` (#24) — and bodies carrying a CDATA section
  *    (#23) or an XML comment stay completely untouched, as does anything the splitter rejects as
  *    malformed. Tag eligibility is table-driven by [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable
- * engine outcome, an engine exception, or a token-anchor backfill failure returns the original
- * statement body unchanged. For a dynamic statement that owns several islands, one failed island
- * aborts the whole statement: no slice of one reformatted island is ever applied, and no exception
- * escapes.
+ * engine outcome, an engine exception, a token-anchor backfill failure or a placeholder round-trip
+ * failure returns the original statement body unchanged. For a dynamic statement that owns several
+ * islands, one failed island aborts the whole statement: no slice of one reformatted island is ever
+ * applied, and no exception escapes. Each degradation is also recorded on the injected
+ * [FailureSink] with a mapped [io.github.shuora.mybatissqlformatter.failure.FailureCategory]; the
+ * sink only observes a failure that already kept the original bytes, and never changes the layer's
+ * return (issue #29, ADR-0014).
  *
  * This is the IDE-free orchestration seam: inputs and outputs are plain strings and immutable
  * style snapshots; the only collaborator is the injected engine, which the boundary layer binds
@@ -43,6 +48,7 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  */
 class PureSqlStatementFormatter(
     private val engine: SqlIslandEngine,
+    private val failureSink: FailureSink = FailureSink.NONE,
 ) {
 
     private val dynamicFormatter = DynamicStatementFormatter { raw, style -> reformIsland(raw, style) }
@@ -56,7 +62,7 @@ class PureSqlStatementFormatter(
 
     /**
      * [indentSize] is the XML indent size passed down for boundary-tag layout; tag whitespace
-     * follows XML nesting (ADR-0014 §"Boundary layout"), SQL island whitespace follows the SQL style.
+     * follows XML nesting (ADR-0016 §"Boundary layout"), SQL island whitespace follows the SQL style.
      */
     fun formatMapper(text: String, style: SqlCodeStyle, indentSize: Int): String {
         val builder = StringBuilder(text.length)
@@ -92,24 +98,24 @@ class PureSqlStatementFormatter(
     }
 
     /**
-     * Reformats one extracted Pure SQL [body]: engine format, then token-anchored backfill. On any
-     * unavailable or failed path the original [body] is returned unchanged. Dynamic statement
-     * bodies are routed through [DynamicStatementFormatter] by [formatMapper]; this public entry
-     * stays the #14 Pure SQL baseline seam.
+     * Reformats one extracted Pure SQL [body]: shared one-island reform pipeline
+     * ([SqlIslandReformer]); on any unavailable or failed path the original [body] is returned
+     * unchanged. Dynamic statement bodies are routed through [DynamicStatementFormatter] by
+     * [formatMapper]; this public entry stays the #14 Pure SQL baseline seam.
      */
     fun formatBody(body: String, style: SqlCodeStyle): String =
-        SqlIslandReformer.reform(engine, body, style) ?: body
+        SqlIslandReformer.reform(engine, body, style, failureSink) ?: body
 
     /** Shared island pipeline exposed to the dynamic statement formatter; `null` = fail safe. */
     internal fun reformIsland(raw: String, style: SqlCodeStyle): String? =
-        SqlIslandReformer.reform(engine, raw, style)
+        SqlIslandReformer.reform(engine, raw, style, failureSink)
 
     private fun formatStatementBody(body: String, style: SqlCodeStyle, indentSize: Int): String {
         val split = DynamicStatementSplitter.split(body)
         if (split is SplitResult.Rejected) return body
         val parts = (split as SplitResult.Parts).parts
         if (parts.none { it is BoundaryTagPart }) {
-            return SqlIslandReformer.reform(engine, body, style) ?: body
+            return SqlIslandReformer.reform(engine, body, style, failureSink) ?: body
         }
         return dynamicFormatter.formatBody(body, style, indentSize)
     }
