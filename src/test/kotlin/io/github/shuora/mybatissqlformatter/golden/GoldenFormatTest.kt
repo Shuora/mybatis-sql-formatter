@@ -7,13 +7,13 @@ import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 import io.github.shuora.mybatissqlformatter.test.EntityConservationAssert.assertEntityLiteralsConserved
 import io.github.shuora.mybatissqlformatter.test.EntityConservationAssert.assertNoDoubleEscapeIntroduced
 import io.github.shuora.mybatissqlformatter.test.EntityConservationAssert.assertWellFormed
+import io.github.shuora.mybatissqlformatter.idempotency.IdempotencyAssert
 import io.github.shuora.mybatissqlformatter.test.PlaceholderConservation
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.assertConserved
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.collect
 import io.github.shuora.mybatissqlformatter.test.TestDataPaths
 import io.github.shuora.mybatissqlformatter.xml.MapperDocument
 import io.github.shuora.mybatissqlformatter.xml.XmlFragmentHost
-import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -62,7 +62,7 @@ class GoldenFormatTest(
         }
 
         val second = formatter.format(actual, XmlCodeStyle(), SqlCodeStyle())
-        assertEquals("XML Layer output must be idempotent on a second pass", actual, second)
+        IdempotencyAssert.assertSecondPassStable(case.name, actual, second)
     }
 
     companion object {
