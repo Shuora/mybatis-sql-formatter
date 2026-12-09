@@ -1,0 +1,41 @@
+scope-guard-test-output.txt - issue #32 evidence excerpt
+=========================================================
+Environment: headless IntelliJ Community 2026.2.6 (/home/shuora/.local/ide-ic), JDK 25.
+Worktree: /home/shuora/.cache/msf-agent/wt/t32  Branch: ticket/32-scope-guard
+Commands:
+  cd /home/shuora/.cache/msf-agent/wt/t32
+  /home/shuora/.cache/msf-agent/bin/gw test
+  /home/shuora/.cache/msf-agent/bin/gw build
+
+Test results (build/test-results/test/*.xml):
+  MapperXmlDetectorTest tests=17 failures=0 errors=0
+  MapperXmlFormatterNoopTest tests=2 failures=0 errors=0
+  backfill.EntitiesCdataDoctypeBackfillTest tests=10 failures=0 errors=0
+  backfill.TokenAnchoredBackfillTest tests=25 failures=0 errors=0
+  entry.FormatSessionTransactionTest tests=9 failures=0 errors=0
+  entry.MapperCoexistencePlatformTest tests=3 failures=0 errors=0
+  entry.NonMapperScopeGuardPlatformTest tests=6 failures=0 errors=0
+  entry.PlainXmlPlatformUnchangedTest tests=4 failures=0 errors=0
+  entry.PluginDescriptorScopeAuditTest tests=5 failures=0 errors=0
+  entry.ReformatCodeEntryListenerTest tests=10 failures=0 errors=0
+  golden.GoldenAssertTest tests=1 failures=0 errors=0
+  golden.GoldenFormatTest tests=16 failures=0 errors=0
+  platform.MapperXmlFixtureTest tests=1 failures=0 errors=0
+  spike.CancelSemanticsSpikeTest tests=4 failures=0 errors=0
+  spike.PerformanceIdempotencySpikeTest tests=3 failures=0 errors=0
+  spike.ReformatEntrySpikeTest tests=6 failures=0 errors=0
+  spike.UndoGranularitySpikeTest tests=5 failures=0 errors=0
+  sql.PureSqlStatementFormatterPlatformTest tests=2 failures=0 errors=0
+  sql.PureSqlStatementFormatterTest tests=9 failures=0 errors=0
+  sql.TempSqlDocumentFormatterTest tests=5 failures=0 errors=0
+  xml.EntitiesCdataDoctypeRoundtripTest tests=8 failures=0 errors=0
+  xml.TempXmlFragmentFormatTest tests=5 failures=0 errors=0
+  xml.TempXmlSmokeTest tests=1 failures=0 errors=0
+  xml.XmlLayerFormatterPlatformTest tests=4 failures=0 errors=0
+  xml.XmlLayerFormatterTest tests=9 failures=0 errors=0
+
+--- gw test console excerpt ---
+> Task :testClasses UP-TO-DATE
+> Task :test
+BUILD SUCCESSFUL in 14s
+GW_EXIT=0
