@@ -8,7 +8,7 @@ Status: accepted
 
 - ADR-0010（SQL Layer 基线）：statement body 作为一个 SQL island 送 detached `.sql` 文档 reformat，再由 token 锚定回填；引擎不可用、抛异常或锚定失败均返回原 body，不写切片。基线用一条 deferred 正则把含 `<selectKey>`、`<if>/<where>/<set>/<trim>/<foreach>/<choose>/<when>/<otherwise>/<include>/<bind>`、CDATA、XML 注释的 statement **整条跳过**。
 - ADR-0012（whole-file combination）：流水线固定 `xmlLayer(sqlLayer(text))`，SQL 步先、XML 步后；XML 回填是严格文本相等锚定。ADR-0015：占位符在进引擎前被 `PlaceholderGuard` 遮蔽为哨兵，回填后有序还原。
-- 本票既要落地 `<if>` / `<where>` / `<foreach>`，也要把后续同族 ticket（#18/#19/#21/#23/#24/#25）直接复用的通用核心建好：标签族表驱动、切分与汇编与具体标签名解耦。
+- 本票既要落地 `<if>` / `<where>` / `<foreach>`，也要把后续同族 ticket（#21/#23/#24/#25）直接复用的通用核心建好：标签族表驱动、切分与汇编与具体标签名解耦。
 - 硬约束沿用 ADR-0004 / ADR-0010：生产 seam 保持 IDE-free 纯字符串；不 import `com.intellij.database.*`；不新增设置项；失败默认“整条 statement 原文不变、不写半个岛”；一次撤销单位不变。格式化器**不模拟 MyBatis 运行时行为**（不判断分支是否命中、不运行 `<where>` 的运行时语义）。
 
 ## 决策
@@ -92,9 +92,9 @@ private fun formatStatementBody(body, style, indentSize): String {
 
 岛在送引擎之前已被切出：`collection` / `item` / `index` / `separator` / `open` / `close` 只存在于 open 标签的属性值中，既不进引擎文本，也不进 SQL 回填；汇编器逐字复制标签源码。因此 `separator=","` 不可能被 SQL 层当成逗号重排进别处，`open="("` / `close=")"` 同理。
 
-### 5. 标签族注册表与扩展点（给 #18/#19/#21/#23/#24/#25）
+### 5. 标签族注册表与扩展点（给 #21/#23/#24/#25）
 
-本票仅 `if` / `where` / `foreach` 为 `SUPPORTED`；`set` / `trim`（#18）、`choose` / `when` / `otherwise`（#19）、`include` / `bind`（#21）、`selectKey`（#24）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
+`if` / `where` / `foreach`（#17）、`set` / `trim`（§6）、`choose` / `when` / `otherwise`（§7）已落地为 `SUPPORTED`；`include` / `bind`（#21）、`selectKey`（#24）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
 
 **加一个新标签族要改 3 处**（与 `DynamicTagRegistry` KDoc 一致）：
 
@@ -102,7 +102,17 @@ private fun formatStatementBody(body, style, indentSize): String {
 2. **切分语义**：`dynamic/DynamicStatementSplitter.kt` 的 `split` / `readOpenTag` / `readCloseTag` —— 仅当新家族拥有当前 open/close/self-close 模型 captures 不了的子结构（如 `<include>` 无子节点、`<selectKey>` 内嵌独立 statement、`<trim>` 的 prefix/suffix 计算）时，才新增 part 种类与扫描规则；纯容器类标签不需要改这里。
 3. **汇编 / 岛归属**：`dynamic/DynamicStatementFormatter.kt` 的 `formatBody` 与 `sql/PureSqlStatementFormatter.formatStatementBody` —— 仅当家族改变 island 的提取、缩进或回填归属（如嵌套 statement 作为独立 SQL island）时加规则；然后把该标签 fixture 从 `WholeFileCombinationTest` / `WholeFileCombinationPlatformTest` 的 deferred ids 移出，补纯 JUnit 用例与 golden 用例。
 
-### 6. #19 落地：BRANCH 家族 `<choose>` / `<when>` / `<otherwise>`（2026-12-09，worktree t19）
+### 6. #18 落地 `<set>` / `<trim>`：容器复用，逗号与属性字节锚定
+
+#18 只做 §5 扩展点的最小落地，不引入新 `DynamicPart` 或岛归属规则：
+
+- **注册表翻态**：`set` / `trim` 在 `DynamicTagRegistry` 从 `DEFERRED` 翻为 `SUPPORTED`，家族仍为 `CONTAINER`。两者与 `<where>` 同构（open / close / self-close 容器，内部条件片段各自成岛），因此 `DynamicStatementSplitter` 与 `DynamicStatementFormatter` 零改动。
+- **逗号规则镜像 `<where>` 的 AND/OR 锚定**：逗号是 `TokenAnchoredBackfill` 锚定的 PUNCT token，与 conjunction 同口径。格式化器**不实现** MyBatis 运行时的 `<set>` 去尾逗号 / `suffixOverrides` 裁剪：不删除尾逗号、不把逗号搬到别处、也不新增源里没有的逗号；前导逗号同样留在原赋值之前。任一逗号被引擎改写或丢失会造成锚定失配，按失败安全契约整条 statement 原文落地，不写半个岛。
+- **`<trim>` 属性字节逐字保留**：`prefix` / `suffix` / `prefixOverrides` / `suffixOverrides` 的属性值（含值内尾空格与 `|` 管道符，如 `prefixOverrides="AND |OR "`）随标签源码由汇编器逐字复制，不进 SQL 引擎、不进回填；格式化器不计算 `<trim>` 运行时应拼上的 prefix / suffix。
+- **空 `<set/>` / `<set></set>` 不删除**：空容器没有非空 SQL island，open / close / self-close 标签作为 `BoundaryTagPart` 原样保留在自己的行上。
+- 组合 fixture 的 `updateWithSet` / `selectWithTrim` 归入 `DYNAMIC_IDS`；golden 四例：`dynamic-set-trailing-comma`、`dynamic-set-empty`、`dynamic-trim-basic`、`dynamic-trim-prefix-overrides`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
+
+### 7. BRANCH 家族 `<choose>` / `<when>` / `<otherwise>`（GitHub issue #18，2026-12-09，worktree t19）
 
 registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`；未新增 `DynamicPart` 子类，切分主循环、栈式嵌套与汇编岛归属规则保持 #17 不变：
 
@@ -112,7 +122,7 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 - **空 `<otherwise/>` 与空 `<otherwise></otherwise>` 两种形态各自保留**：自闭合切片不被展开成开闭对，空开闭对也不被折叠成自闭合；标签标记来自切分器保留的精确切片，汇编器从不重建标签标记。
 - 失败安全、幂等、token 守恒沿用 #17 同一套不变量：任一岛失败整条 statement 原文；二次格式化逐字节稳定；占位符 / 字面量 / 属性值 / 标签名 / 实体计数守恒。
 
-测试：纯 JUnit `DynamicStatementFormatterTest` 覆盖分支布局与顺序、空 otherwise 两种形态、when 嵌 if、幂等、引擎只见雕刻岛；golden 4 例 `dynamic-choose-when-otherwise`、`dynamic-choose-empty-otherwise`、`dynamic-choose-when-nested-if`、`dynamic-choose-surrounding-islands`，expected 由 IU 真实链路生成（`platform-only.flag`，生成流程同 §1 与 `notes/19-choose-when.md`）。
+测试：纯 JUnit `DynamicStatementFormatterTest` 覆盖分支布局与顺序、空 otherwise 两种形态、when 嵌 if、幂等、引擎只见雕刻岛；golden 4 例 `dynamic-choose-when-otherwise`、`dynamic-choose-empty-otherwise`、`dynamic-choose-when-nested-if`、`dynamic-choose-surrounding-islands`，expected 由 IU 真实链路生成（`platform-only.flag`，生成流程同 §1 与 `notes/18-choose-when.md`）。
 
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
@@ -122,7 +132,7 @@ registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`�
 
 ## 未验证 / 留给后续
 
-- deferred 家族落地：#18 `<set>` / `<trim>`（前导逗号保护镜像 `<where>` AND/OR 规则）、#21 `<include>` / `<bind>` 不透明、#24 `<selectKey>` 嵌套语句、#23 CDATA 体、#25 其余注释 / 保留类扩展（具体语义以对应 issue 为准，接入方式同上 3 步）。
+- deferred 家族落地：#21 `<include>` / `<bind>` 不透明、#24 `<selectKey>` 嵌套语句、#23 CDATA 体、#25 其余注释 / 保留类扩展（具体语义以对应 issue 为准，接入方式同上 3 步）。
 - 占位符只由哨兵 + 回填保护；动态岛内部 SQL 片段（如纯条件片段 `AND x = #{x}`）在平台 SQL formatter 下的换行 / 对齐差异，按 ADR-0012 空白所有权口径未做逐行对齐承诺。
 - 切分器是保守文本扫描，不解析 DOCTYPE / 命名空间；未覆盖非标准 MyBatis 方言标签、标签名大小写以外的畸形拼写。
 - 动态标签出现在 statement 开放标签属性 / resultMap 等非 SQL 区域：归 XML 层与后续结构 ticket。

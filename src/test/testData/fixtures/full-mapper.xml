@@ -46,6 +46,22 @@
         </choose>
     </select>
 
+    <update id="updateWithSet">
+        UPDATE users
+        <set>
+            name = #{userName},
+            email = #{email},
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <select id="selectWithTrim" resultType="com.example.User">
+        SELECT id, email FROM users
+        <trim prefix="WHERE" prefixOverrides="AND |OR ">
+            <if test="status != null">AND status = #{status}</if>
+        </trim>
+    </select>
+
     <select id="selectArchivedInCdata" resultType="java.util.Map">
         <![CDATA[
         SELECT id, title FROM notes WHERE archived = true AND title LIKE '%draft%'

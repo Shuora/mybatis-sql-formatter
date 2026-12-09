@@ -127,7 +127,6 @@ class PureSqlStatementFormatterTest {
     fun `deferred tag families, CDATA bodies and XML comments are left untouched and reach no engine call`() {
         val mapper = """
             <mapper namespace="com.example.UserMapper">
-                <select id="withSet"><set>name = #{name}</set></select>
                 <insert id="withCdata"><![CDATA[delete from t where id < #{id}]]></insert>
                 <update id="withComment"><!-- audit comment -->update t set a = 1</update>
             </mapper>
@@ -139,7 +138,7 @@ class PureSqlStatementFormatterTest {
         val output = formatter.formatMapper(mapper, style)
 
         Assert.assertEquals(
-            "deferred families (#18/#21/#24), CDATA bodies (#23) and XML comments stay untouched; no island reaches the engine",
+            "deferred families (#21/#24), CDATA bodies (#23) and XML comments stay untouched; no island reaches the engine",
             mapper,
             output,
         )

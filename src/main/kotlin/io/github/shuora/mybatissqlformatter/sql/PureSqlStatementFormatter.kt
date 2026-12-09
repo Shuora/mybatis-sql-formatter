@@ -28,8 +28,8 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *     the Layer does not claim.
  *
  * Scope boundaries (explicitly deferred to later tickets, see `notes/17-dynamic-core.md`):
- *  * Deferred boundary tag families — `<set>`/`<trim>` (#18), `<include>`/`<bind>` (#21),
- *    `<selectKey>` (#24) — and bodies carrying a CDATA section
+ *  * Deferred boundary tag families — `<include>`/`<bind>` (#21), `<selectKey>` (#24) — and bodies
+ *    carrying a CDATA section
  *    (#23) or an XML comment stay completely untouched, as does anything the splitter rejects as
  *    malformed. Tag eligibility is table-driven by [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
  *
