@@ -1,6 +1,6 @@
 package io.github.shuora.mybatissqlformatter.golden
 
-import java.nio.charset.StandardCharsets
+import io.github.shuora.mybatissqlformatter.test.CaseAssertionSupport
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -43,15 +43,9 @@ data class GoldenCase(
             val name = dir.fileName.toString()
             return GoldenCase(
                 name = name,
-                input = readRequired(dir, "input.xml"),
-                expected = readRequired(dir, "expected.xml"),
+                input = CaseAssertionSupport.readRequiredText(dir, "input.xml", "golden"),
+                expected = CaseAssertionSupport.readRequiredText(dir, "expected.xml", "golden"),
             )
-        }
-
-        private fun readRequired(dir: Path, fileName: String): String {
-            val file = dir.resolve(fileName)
-            check(Files.isRegularFile(file)) { "missing golden file: $file" }
-            return String(Files.readAllBytes(file), StandardCharsets.UTF_8)
         }
     }
 }

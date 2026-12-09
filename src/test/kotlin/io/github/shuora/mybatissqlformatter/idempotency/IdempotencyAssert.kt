@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.idempotency
 
 import io.github.shuora.mybatissqlformatter.golden.UnifiedDiff
+import io.github.shuora.mybatissqlformatter.test.CaseAssertionSupport
 import org.junit.Assert
 
 /**
@@ -17,7 +18,7 @@ object IdempotencyAssert {
     fun assertSecondPassStable(caseName: String, first: String, second: String) {
         if (first == second) return
 
-        val offset = firstMismatch(first, second)
+        val offset = CaseAssertionSupport.firstMismatchOffset(first, second)
         val (line, column) = lineColumn(first, offset)
         val detail = buildString {
             appendLine("Idempotency case '$caseName' is not stable on the second format pass:")
@@ -28,14 +29,6 @@ object IdempotencyAssert {
             append(UnifiedDiff.diff(first, second))
         }
         Assert.fail(detail)
-    }
-
-    private fun firstMismatch(expected: String, actual: String): Int {
-        val common = minOf(expected.length, actual.length)
-        for (position in 0 until common) {
-            if (expected[position] != actual[position]) return position
-        }
-        return if (expected.length == actual.length) -1 else common
     }
 
     /** 1-based line and column of [offset] inside [text]; column counts characters after the last line break. */
