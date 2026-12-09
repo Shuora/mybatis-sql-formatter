@@ -89,7 +89,7 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
     }
 
     private fun assertBoundaryTagsOnOwnLines(case: String, mapper: String) {
-        val tagLine = Regex("""</?(if|where|foreach|set|trim)\b""")
+        val tagLine = Regex("""</?(if|where|foreach|set|trim|selectKey)\b""")
         for (line in statementBody(mapper).lines()) {
             val matches = tagLine.findAll(line).count()
             if (matches > 0) {
@@ -136,6 +136,9 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-set-empty",
             "dynamic-trim-basic",
             "dynamic-trim-prefix-overrides",
+            "dynamic-selectkey-before",
+            "dynamic-selectkey-after",
+            "dynamic-selectkey-unsupported-nested",
         )
 
         val DYNAMIC_OPEN_TAGS = mapOf(
@@ -149,6 +152,10 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
                 """<trim prefix="WHERE" suffixOverrides=",">""",
             "dynamic-trim-prefix-overrides" to
                 """<trim prefix="WHERE" prefixOverrides="AND |OR " suffixOverrides="AND |OR ">""",
+            "dynamic-selectkey-before" to
+                """<selectKey keyProperty="id" order="BEFORE" resultType="long" keyColumn="id">""",
+            "dynamic-selectkey-after" to
+                """<selectKey keyProperty="id" order="AFTER" resultType="java.lang.Integer" databaseId="mysql">""",
         )
     }
 }

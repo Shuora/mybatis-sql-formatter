@@ -195,7 +195,17 @@ class WholeFileCombinationTest {
 
     private companion object {
         val ELIGIBLE_IDS = setOf("selectById", "insertUser", "updateStatus", "deleteUser")
-        val DYNAMIC_IDS = setOf("selectByCondition", "updateWithSet", "selectWithTrim")
-        val DEFERRED_IDS = setOf("selectArchivedInCdata", "selectOrdersWithInlineComment")
+        val DYNAMIC_IDS = setOf(
+            "selectByCondition",
+            "updateWithSet",
+            "selectWithTrim",
+            "insertWithSelectKeyBefore",
+            "updateWithSelectKeyAfter",
+        )
+        val DEFERRED_IDS = setOf(
+            "selectArchivedInCdata",
+            "selectOrdersWithInlineComment",
+            "insertWithSelectKeyDeferred",
+        )
     }
 }
