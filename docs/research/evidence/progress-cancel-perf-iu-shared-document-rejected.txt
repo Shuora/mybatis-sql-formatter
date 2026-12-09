@@ -1,0 +1,6 @@
+MSF-PERF-BENCH label=10 statements=1 elements=1 topLevelStatements=1 lines=16 planMs=95/76/74 min=74 median=76 p95=95 worst=95 idempotent=true sqlSupport=true
+MSF-PERF-BENCH label=200 statements=30 elements=30 topLevelStatements=24 lines=145 planMs=562/444/394 min=394 median=444 p95=562 worst=562 idempotent=true sqlSupport=true
+MSF-PERF-BENCH label=2000 statements=430 elements=430 topLevelStatements=356 lines=1986 planMs=4110/3152/3675 min=3152 median=3675 p95=4110 worst=4110 idempotent=true sqlSupport=true
+MSF-PERF-CANCEL label=10 cancelLatencyMs=1 docUnchanged=true
+MSF-PERF-CANCEL label=200 cancelLatencyMs=3 docUnchanged=true
+MSF-PERF-CANCEL label=2000 cancelLatencyMs=3 docUnchanged=true

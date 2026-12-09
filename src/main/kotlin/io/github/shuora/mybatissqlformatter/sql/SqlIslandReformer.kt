@@ -14,6 +14,13 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  * call, placeholder guard, token-anchored backfill policy and failure semantics as the #14 Pure
  * SQL baseline.
  *
+ * [reformBatch] is the issue #30 chunk entry point: pure-island statements may be grouped by the
+ * SQL Layer before their platform engine calls run together in one write command. Position and the
+ * per-island failure contract stay intact: each island is still masked, backfilled and restored
+ * independently, and a failed island returns `null` while its siblings keep their own outcomes.
+ * Dynamic bodies do not use this batch path because [io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter]
+ * carves one body into several islands.
+ *
  * Failure contract mirrors ADR-0006 and ADR-0015: an unavailable engine outcome, an engine
  * throwable, a token-anchor backfill failure or a placeholder round-trip failure all return `null`.
  * The caller then keeps the whole surrounding statement body untouched; there is no path that
@@ -30,15 +37,55 @@ internal object SqlIslandReformer {
         sink: FailureSink,
     ): String? {
         if (raw.isBlank()) return ""
-
         val masked = PlaceholderGuard.mask(raw)
-
         val outcome = try {
             engine.formatIsland(masked.masked)
         } catch (t: Throwable) {
             sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
             return null
         }
+        return reformOutcome(outcome, raw, masked, style, sink)
+    }
+
+    /**
+     * Reform [raws] positionally. A [BatchedSqlIslandEngine] receives the masked chunk together;
+     * every non-batching engine is still called through the single-island [reform] pipeline. A batch
+     * engine throwable fails all chunk islands as one platform command fault, matching the
+     * never-partial-write contract of a chunked write command.
+     */
+    fun reformBatch(
+        engine: SqlIslandEngine,
+        raws: List<String>,
+        style: SqlCodeStyle,
+        sink: FailureSink,
+    ): List<String?> {
+        if (engine !is BatchedSqlIslandEngine) return raws.map { reform(engine, it, style, sink) }
+
+        val masked = raws.map { raw ->
+            if (raw.isBlank()) null else PlaceholderGuard.mask(raw)
+        }
+        val outcomes = try {
+            engine.formatBatch(masked.map { it?.masked ?: "" })
+        } catch (t: Throwable) {
+            sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
+            return raws.map { null }
+        }
+        check(outcomes.size == raws.size) {
+            "batch engine returned ${outcomes.size} outcomes for ${raws.size} islands"
+        }
+        return raws.zip(masked.zip(outcomes)) { raw, (mask, outcome) ->
+            if (raw.isBlank()) return@zip ""
+            reformOutcome(outcome, raw, mask!!, style, sink)
+        }
+    }
+
+    private fun reformOutcome(
+        outcome: SqlIslandOutcome,
+        raw: String,
+        masked: PlaceholderGuard.MaskedIsland,
+        style: SqlCodeStyle,
+        sink: FailureSink,
+    ): String? {
         if (outcome is SqlIslandOutcome.Unavailable) {
             sink.onFailure(sqlCategory(outcome.reason), outcome.detail)
             return null

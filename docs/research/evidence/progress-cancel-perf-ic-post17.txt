@@ -1,0 +1,9 @@
+# Community post-#17 merge benchmark, 2026-12-09, worktree t30
+# Command: gw test --tests '*FormatPerformanceBenchmarkTest*'
+MSF-PERF-BENCH label=10 statements=1 elements=1 topLevelStatements=1 lines=16 planMs=16/13/10/10/11/10/10 min=10 median=10 p95=16 worst=16 idempotent=true sqlSupport=false
+MSF-PERF-BENCH label=200 statements=30 elements=30 topLevelStatements=24 lines=145 planMs=24/29/33/26/29/19/20 min=19 median=26 p95=33 worst=33 idempotent=true sqlSupport=false
+MSF-PERF-BENCH label=2000 statements=430 elements=430 topLevelStatements=356 lines=1986 planMs=119/107/111/194/179/116/111 min=107 median=116 p95=194 worst=194 idempotent=true sqlSupport=false
+MSF-PERF-CANCEL label=10 cancelLatencyMs=1 docUnchanged=true
+MSF-PERF-CANCEL label=200 cancelLatencyMs=0 docUnchanged=true
+MSF-PERF-CANCEL label=2000 cancelLatencyMs=0 docUnchanged=true
+MSF-PERF-CANCEL-LATENCY islands=20 latencyMs=2 docUnchanged=true
