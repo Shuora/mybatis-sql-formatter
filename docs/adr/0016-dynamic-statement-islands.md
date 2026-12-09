@@ -34,7 +34,7 @@ object DynamicTagRegistry {
 sealed interface DynamicPart { val source: String }
 data class SqlIslandPart(source: String, depth: Int) : DynamicPart
 data class BoundaryTagPart(source: String, descriptor: DynamicTagDescriptor, kind: TagKind, depth: Int) : DynamicPart
-data class OpaquePart(source: String, kind: OpaqueKind) : DynamicPart
+data class OpaquePart(source: String, kind: OpaqueKind, depth: Int) : DynamicPart
 
 sealed interface SplitResult {
     data class Parts(val parts: List<DynamicPart>) : SplitResult
@@ -77,7 +77,7 @@ internal fun reformIsland(raw: String, style: SqlCodeStyle): String?
 private fun formatStatementBody(body, style, indentSize): String {
     val split = DynamicStatementSplitter.split(body)
     if (split is Rejected) return body
-    if (parts.none { it is BoundaryTagPart }) return SqlIslandReformer.reform(...) ?: body
+    if (parts.none { it is BoundaryTagPart || it is OpaquePart }) return SqlIslandReformer.reform(...) ?: body
     return dynamicFormatter.formatBody(body, style, indentSize)
 }
 ```
@@ -94,12 +94,12 @@ private fun formatStatementBody(body, style, indentSize): String {
 
 ### 5. 标签族注册表与扩展点（给 #18/#19/#21/#23/#24/#25）
 
-本票仅 `if` / `where` / `foreach` 为 `SUPPORTED`；`set` / `trim`（#18）、`choose` / `when` / `otherwise`（#19）、`include` / `bind`（#21）、`selectKey`（#24）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
+已落地为 `SUPPORTED`：`if` / `where` / `foreach`（#17）、`set` / `trim`（#18）、`include`（#21，OPAQUE 不透明）、`selectKey`（#24，SQL_BEARING 嵌套语句）；`choose` / `when` / `otherwise`（#19）、`bind`（follow-up）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
 
 **加一个新标签族要改 3 处**（与 `DynamicTagRegistry` KDoc 一致）：
 
 1. **注册表**：`dynamic/DynamicTagRegistry.kt` —— 新增 `DynamicTagFamily` 常量，为每个标签名注册 `DynamicTagDescriptor`（family / `DynamicSupport` / follow-up）。deferred 入口让携带该标签的 statement 整条跳过；翻成 `SUPPORTED` 才会被切分器认领。
-2. **切分语义**：`dynamic/DynamicStatementSplitter.kt` 的 `split` / `readOpenTag` / `readCloseTag` —— 仅当新家族拥有当前 open/close/self-close 模型 captures 不了的子结构（如 `<include>` 无子节点、`<selectKey>` 内嵌独立 statement、`<trim>` 的 prefix/suffix 计算）时，才新增 part 种类与扫描规则；纯容器类标签不需要改这里。
+2. **切分语义**：`dynamic/DynamicStatementSplitter.kt` 的 `split` / `readOpenTag` / `readCloseTag` —— 仅当新家族拥有当前 open/close/self-close 模型 captures 不了的子结构（如 `<include>` 的 `<property>` 子标签、`<selectKey>` 内嵌独立 statement、`<trim>` 的 prefix/suffix 计算）时，才新增 part 种类与扫描规则；纯容器类标签不需要改这里。
 3. **汇编 / 岛归属**：`dynamic/DynamicStatementFormatter.kt` 的 `formatBody` 与 `sql/PureSqlStatementFormatter.formatStatementBody` —— 仅当家族改变 island 的提取、缩进或回填归属（如嵌套 statement 作为独立 SQL island）时加规则；然后把该标签 fixture 从 `WholeFileCombinationTest` / `WholeFileCombinationPlatformTest` 的 deferred ids 移出，补纯 JUnit 用例与 golden 用例。
 
 ### 6. #18 落地 `<set>` / `<trim>`：容器复用，逗号与属性字节锚定
@@ -112,6 +112,28 @@ private fun formatStatementBody(body, style, indentSize): String {
 - **空 `<set/>` / `<set></set>` 不删除**：空容器没有非空 SQL island，open / close / self-close 标签作为 `BoundaryTagPart` 原样保留在自己的行上。
 - 组合 fixture 的 `updateWithSet` / `selectWithTrim` 归入 `DYNAMIC_IDS`；golden 四例：`dynamic-set-trailing-comma`、`dynamic-set-empty`、`dynamic-trim-basic`、`dynamic-trim-prefix-overrides`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
 
+### 7. #21 落地 `<include>`：OPAQUE_TAG 不透明单元，不解析 refid
+
+`<include>` 家族翻为 `SUPPORTED`，但不产生 SQL island：
+
+- **表示**：`<include>` open / close、自闭合标签以及其 `<property>` 子标签各自成为 `OpaquePart(source, OpaqueKind.OPAQUE_TAG, depth)`；`OpaquePart` 增加 `depth` 供 XML 缩进。`<include>` 不入嵌套栈，`<property>` 不是注册表标签，只在不透明元素内部被保守识别为自闭合子标签；除此之外的子节点（裸文本、非 `property` 标签、未自闭合 `property`、缺失 / 错配 close 标签）一律 `MALFORMED` 拒绝，整条 statement 原文落地。
+- **不展开 / 不解析**：切分器与汇编器是纯文本、无 PSI / 无 Project；`refid` 只作为属性值逐字复制，插件没有按 refid 查找 `<sql>` 片段、读取其它 mapper 文件或资源的代码路径。`<sql>` 片段始终留在它自己的 statement 位置，include 处不注入任何片段内容。
+- **岛归属**：`PureSqlStatementFormatter.formatStatementBody` 的认领标记从 `BoundaryTagPart` 扩到 `BoundaryTagPart || OpaquePart`；其余路径不变：include 周围的 SQL island 照常进共享岛管线，任一岛失败整条 statement 原文不变。`refid` / `name` / `value`（含 `${prefix}` 形式）字节不进引擎、不进回填。
+- **`<bind>` 仍 deferred**：与 `<include>` 同属 OPAQUE 家族，将来复用同一 `OPAQUE_TAG` part 模型；本票不落地。
+- 组合 fixture 的 `selectWithInclude` 归入 `DYNAMIC_IDS`；golden 四例：`dynamic-include-property`、`dynamic-include-self-close`、`dynamic-include-middle`、`dynamic-include-prefix-refid`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
+
+### 8. #24 落地 `<selectKey>`：SQL-Bearing Element，独立嵌套语句岛
+
+`<selectKey>` 从 `DEFERRED` 翻为 `SUPPORTED`，家族 `SQL_BEARING`（#17 枚举预留）。与 Boundary Tag 不同，它内部是一条**独立嵌套 SQL 语句**（有自己的开头 / 结尾），不是把周围 SQL 片段切开的容器：
+
+- **part 模型**：新增 `NestedStatementPart(openSource, interior, closeSource, descriptor, depth)`，`source = openSource + interior + closeSource`。open / close 标签字节（标签名与每个属性名、值）逐字复制；`order` / `keyProperty` / `keyColumn` / `resultType` / `resultMap` / `statementType` / `databaseId` 等属性不进 SQL 引擎、不进回填。
+- **切分**：`DynamicStatementSplitter` 对 `SQL_BEARING` 走独立分支——自闭合发空 interior 的 `NestedStatementPart`；否则 `readBearingClose` 定位匹配 close tag，截取 interior，**不在父层内联扫描内部 markup**；缺 close tag → `MALFORMED` 拒绝，整条 statement 原样。
+- **两段 SQL 互不污染**：嵌套语句通过注入的 `formatNestedBody` 闭包走自己的严格 statement-body 管线（`formatStatementBodyStrict` 递归：自己的 split、岛、`PlaceholderGuard` 遮蔽 / 还原、token 锚定回填与失败 abort）。嵌套岛与父 statement 岛不共享 engine 调用、占位符遮蔽或回填；父 statement 其余 SQL 仍是父层自己的岛，两段各自排版。
+- **失败安全**：嵌套语句被拒绝（deferred / 未注册标签、CDATA、XML 注释、畸形）或任一嵌套岛失败 → `formatBodyOrNull` 返回 `null` → 父整条 statement 原样落地，不写半个岛、不混排父与嵌套输出。
+- **BEFORE / AFTER 位置**：`order="BEFORE"` / `order="AFTER"` 的运行时执行语义不由格式化器模拟；标签在源码中的位置（父 SQL 岛之前或之后）由父层岛顺序自然表达，`order` 属性字节原样保留。
+- **保守边界**：嵌套内部出现本票未支持的标签（#19 `choose`/`when`/`otherwise`、`bind`、#23 CDATA、注释、未注册标签）时，嵌套 strict 管线返回 `null`，父整条 statement 原样；golden `dynamic-selectkey-unsupported-nested` 覆盖该路径。嵌套内部复用受支持标签（`if` / `where` / `set` / `trim` / `foreach` / `include`）理论上走同一条嵌套 strict 路径，但本票无专用 JUnit / golden 覆盖。
+- 组合 fixture 的 `insertWithSelectKeyBefore` / `updateWithSelectKeyAfter` 归入 `DYNAMIC_IDS`，`insertWithSelectKeyDeferred` 留在 `DEFERRED_IDS`；golden 三例：`dynamic-selectkey-before`、`dynamic-selectkey-after`、`dynamic-selectkey-unsupported-nested`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
+
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
 - IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
@@ -120,7 +142,7 @@ private fun formatStatementBody(body, style, indentSize): String {
 
 ## 未验证 / 留给后续
 
-- deferred 家族落地：#18 `<set>` / `<trim>`（前导逗号保护镜像 `<where>` AND/OR 规则）、#19 `<choose>` / `<when>` / `<otherwise>`、#21 `<include>` / `<bind>` 不透明、#24 `<selectKey>` 嵌套语句、#23 CDATA 体、#25 其余注释 / 保留类扩展（具体语义以对应 issue 为准，接入方式同上 3 步）。
+- deferred 家族落地：#19 `<choose>` / `<when>` / `<otherwise>`、`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）、#23 CDATA 体、#25 其余注释 / 保留类扩展；#18 `<set>` / `<trim>`、#21 `<include>` 与 #24 `<selectKey>` 已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。`<selectKey>` 内部嵌套受支持动态标签的组合路径本票未加专用用例覆盖。
 - 占位符只由哨兵 + 回填保护；动态岛内部 SQL 片段（如纯条件片段 `AND x = #{x}`）在平台 SQL formatter 下的换行 / 对齐差异，按 ADR-0012 空白所有权口径未做逐行对齐承诺。
 - 切分器是保守文本扫描，不解析 DOCTYPE / 命名空间；未覆盖非标准 MyBatis 方言标签、标签名大小写以外的畸形拼写。
 - 动态标签出现在 statement 开放标签属性 / resultMap 等非 SQL 区域：归 XML 层与后续结构 ticket。
