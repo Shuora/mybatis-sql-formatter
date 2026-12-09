@@ -1,0 +1,7 @@
+io.github.shuora.mybatissqlformatter:0.1.0
+
+--- unique com.intellij.database dependency lines (indentation stripped; full tree in build/reports/pluginVerifier/IU-262.13037.15/...) ---
+com.intellij.database:262.13037.15
+com.intellij.database:262.13037.15 (*)
+com.intellij.database:262.13037.15 (*) [declaring module com.intellij.modules.database]
+com.intellij.database:262.13037.15 (*) [declaring module com.intellij.modules.database.core]

@@ -1,0 +1,1 @@
+Compatible. 2 usages of deprecated API. 1 plugin configuration defect

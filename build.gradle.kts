@@ -88,4 +88,21 @@ intellijPlatform {
             sinceBuild = "262"
         }
     }
+
+    // Issue #33: pre-release compatibility gate. The packaged plugin is checked by the JetBrains
+    // Plugin Verifier against the two 2026.2.6 distributions used by this repository:
+    //   - Community at /home/shuora/.local/ide-ic (build 262.13037.15, no Database Tools): this is
+    //     the optional-dependency degradation leg.
+    //   - Ultimate at /home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 (build 262.13037.15, bundled
+    //     plugins/DatabaseTools): this is the SQL-supported leg.
+    // Local installations are reused so the gate stays reproducible offline; the default
+    // failureLevel (COMPATIBILITY_PROBLEMS + INTERNAL_API_USAGES + OVERRIDE_ONLY_API_USAGES) is left
+    // intact. No failure level or ignored-problems filter is configured to suppress warnings; the
+    // triage of every reported entry is recorded in docs/research/plugin-verification.md.
+    pluginVerification {
+        ides {
+            local("/home/shuora/.local/ide-ic")
+            local("/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6")
+        }
+    }
 }

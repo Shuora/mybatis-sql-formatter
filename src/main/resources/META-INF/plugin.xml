@@ -26,6 +26,15 @@
     <depends>com.intellij.modules.platform</depends>
 
     <!--
+      Issue #33: Database Tools and SQL (bundled plugin id `com.intellij.database`) ships with
+      Ultimate only. The dependency is optional on purpose: the production tree has no
+      `import com.intellij.database.*` statement — SQL support is probed at runtime with
+      `Language.findLanguageByID("SQL")` plus reflection, and a missing SQL language degrades to a
+      decidable SQL_LANGUAGE_MISSING no-op on Community (ADR-0010).
+    -->
+    <depends optional="true">com.intellij.database</depends>
+
+    <!--
       Application-level, not project-level: AnActionListener.TOPIC lives on the Application bus,
       the listener keeps no per-project state, and the Project / editor / file are read from the
       action event (ADR-0007, section "Entry registration").

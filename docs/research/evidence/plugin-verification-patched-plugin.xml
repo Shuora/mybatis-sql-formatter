@@ -1,0 +1,44 @@
+<!--
+  Plugin descriptor for Mybatis SQL Formatter.
+
+  The plugin deliberately registers no `lang.formatter` extension and no
+  `LanguageFormattingRestriction`: formatting is invoked through IDEA's own
+  Reformat Code action only.
+-->
+<idea-plugin>
+  <idea-version since-build="262" />
+  <version>0.1.0</version>
+  <id>io.github.shuora.mybatissqlformatter</id>
+  <name>Mybatis SQL Formatter</name>
+  <vendor url="https://github.com/Shuora">Shuora</vendor>
+  <description><![CDATA[Formats an entire MyBatis Mapper XML file with IntelliJ IDEA's own XML and SQL code styles.
+<br/>
+Zero configuration: no plugin settings page, no extra shortcuts. The plugin hooks the standard
+<i>Reformat Code</i> action and applies <i>Code Style | XML</i> to the tags and
+<i>Code Style | SQL</i> to every SQL island inside the mapper.]]></description>
+  <change-notes><![CDATA[<ul>
+    <li>0.1.0 - initial development build.</li>
+</ul>]]></change-notes>
+  <depends>com.intellij.modules.platform</depends>
+  <!--
+      Issue #33: Database Tools and SQL (bundled plugin id `com.intellij.database`) ships with
+      Ultimate only. The dependency is optional on purpose: the production tree has no
+      `import com.intellij.database.*` statement — SQL support is probed at runtime with
+      `Language.findLanguageByID("SQL")` plus reflection, and a missing SQL language degrades to a
+      decidable SQL_LANGUAGE_MISSING no-op on Community (ADR-0010).
+    -->
+  <depends optional="true">com.intellij.database</depends>
+  <!--
+      Application-level, not project-level: AnActionListener.TOPIC lives on the Application bus,
+      the listener keeps no per-project state, and the Project / editor / file are read from the
+      action event (ADR-0007, section "Entry registration").
+    -->
+  <applicationListeners>
+    <listener topic="com.intellij.openapi.actionSystem.ex.AnActionListener" class="io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener" />
+  </applicationListeners>
+  <actions>
+    <action id="MybatisSqlFormatter.SmokeTest" class="io.github.shuora.mybatissqlformatter.actions.SmokeTestAction" text="Mybatis SQL Formatter: Smoke Test" description="Placeholder action proving that the plugin is loaded and its actions are registered.">
+      <add-to-group group-id="CodeMenu" anchor="last" />
+    </action>
+  </actions>
+</idea-plugin>

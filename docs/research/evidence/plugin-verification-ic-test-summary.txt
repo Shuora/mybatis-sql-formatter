@@ -1,0 +1,16 @@
+Plugin verification gate - Community (no Database Tools) full regression, after the #33 descriptor/build change.
+
+Date: 2026-12-10
+Worktree: /home/shuora/.cache/msf-agent/wt/t33
+Branch: ticket/33-plugin-verification
+Command:  /home/shuora/.cache/msf-agent/bin/gw build
+Platform: local IntelliJ IDEA Community 2026.2.6, build IC-262.13037.15 (/home/shuora/.local/ide-ic); no plugins/DatabaseTools.
+Aggregated from build/test-results/test/*.xml: suites=56 tests=355 failures=0 errors=0 skipped=0
+Build log: /home/shuora/.cache/msf-agent/notes/t33-build-after.log (BUILD SUCCESSFUL in 23s)
+
+SQL-unavailable degradation cases green on this leg:
+  - PureSqlStatementFormatterPlatformTest.testMissingSqlSupportKeepsMapperUnchangedThroughProductionAdapter
+  - SqlSettingsDialectPlatformTest.testMissingSqlSupportSnapshotUsesDefaultsAndMapperUntouched
+  - PlaceholderPreservationPlatformTest.testMissingSqlSupportKeepsMapperAndPlaceholders
+Other platform tests gate on TempSqlDocumentFormatter.isSqlSupportPresent() and keep the mapper byte-for-byte
+unchanged when SQL support is absent (DynamicStatementPlatformTest, SqlFragmentWrapPlatformTest, ...).
