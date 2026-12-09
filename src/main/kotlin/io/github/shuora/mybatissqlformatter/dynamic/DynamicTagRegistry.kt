@@ -96,24 +96,27 @@ object DynamicTagRegistry {
             "#18: <trim> prefix/suffix wrap and prefixOverrides/suffixOverrides handling.",
         )
 
-        // TODO(#19): <choose>/<when>/<otherwise> branch group.
+        // Landed in #19: mutually exclusive branch group; <choose> groups branches and carries
+        // no SQL island of its own.
         register(
             "choose",
             DynamicTagFamily.BRANCH,
-            DynamicSupport.DEFERRED,
-            "#19: <choose> branch group; only the selected <when>/<otherwise> body is a SQL island at runtime.",
+            DynamicSupport.SUPPORTED,
+            "landed in #19: <choose> groups <when>/<otherwise> branches and owns no SQL island itself; " +
+                "whitespace between <choose> and the first branch produces no empty island line.",
         )
         register(
             "when",
             DynamicTagFamily.BRANCH,
-            DynamicSupport.DEFERRED,
-            "#19: <when> branch condition and body.",
+            DynamicSupport.SUPPORTED,
+            "landed in #19: <when> keeps its test attribute byte-identical; the branch body is one SQL island.",
         )
         register(
             "otherwise",
             DynamicTagFamily.BRANCH,
-            DynamicSupport.DEFERRED,
-            "#19: <otherwise> fallback branch body.",
+            DynamicSupport.SUPPORTED,
+            "landed in #19: the <otherwise> fallback body is one SQL island; an empty self-closing or empty " +
+                "paired tag is kept verbatim and is neither expanded nor collapsed.",
         )
 
         // TODO(#21): <include> resolution stays opaque; <bind> variable binding stays opaque.
