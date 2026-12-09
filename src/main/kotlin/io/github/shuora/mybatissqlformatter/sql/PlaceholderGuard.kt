@@ -2,7 +2,7 @@ package io.github.shuora.mybatissqlformatter.sql
 
 /**
  * Opaque-sentinel guard for MyBatis `#{...}` / `${...}` placeholders inside the SQL Layer
- * (issue #20, "`#{}` / `${}` 原样保留"; recorded in the ticket-20 ADR under `docs/adr/`).
+ * (issue #20, "`#{}` / `${}` 原样保留"; ADR-0014 `docs/adr/0014-placeholder-preservation.md`).
  *
  * **Why a guard.** The platform SQL formatter receives a detached `.sql` document and has no
  * MyBatis grammar; it may split, relayout or rewrite the `#`/`$` placeholder syntax when it parses
