@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
@@ -90,7 +91,7 @@ class PureSqlStatementFormatter(
         val formatted = (outcome as? SqlIslandOutcome.Available)?.formattedText ?: return body
         if (formatted == body) return body
 
-        return when (val backfill = TokenAnchoredBackfill.backfill(body, formatted)) {
+        return when (val backfill = TokenAnchoredBackfill.backfill(body, formatted, BackfillPolicy.SQL_WORD_CASE)) {
             is BackfillResult.Success -> backfill.text
             is BackfillResult.Failure -> body
         }
