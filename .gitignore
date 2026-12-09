@@ -5,6 +5,7 @@ out/
 .idea/
 *.iml
 .kotlin/
+.intellijPlatform/
 
 # Local reference copies (third-party docs and other project docs)
 docs/intellij-sdk-docs/
