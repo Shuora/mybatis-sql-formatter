@@ -82,18 +82,21 @@ object DynamicTagRegistry {
                 "the separator lives only in an attribute value and never reaches the SQL engine.",
         )
 
-        // TODO(#18): <set> and <trim> container island split.
+        // Landed in #18: <set> / <trim> container islands; commas and override attribute bytes
+        // stay anchored the same way the #17 <where> AND/OR conjunction does.
         register(
             "set",
             DynamicTagFamily.CONTAINER,
-            DynamicSupport.DEFERRED,
-            "#18: <set> container island split (leading comma protection mirrors the <where> AND/OR rule).",
+            DynamicSupport.SUPPORTED,
+            "landed in #18: the <set> body is one SQL island; leading / trailing commas stay anchored in " +
+                "place; the formatter never emulates MyBatis runtime comma stripping.",
         )
         register(
             "trim",
             DynamicTagFamily.CONTAINER,
-            DynamicSupport.DEFERRED,
-            "#18: <trim> prefix/suffix wrap and prefixOverrides/suffixOverrides handling.",
+            DynamicSupport.SUPPORTED,
+            "landed in #18: prefix / suffix / prefixOverrides / suffixOverrides attribute values stay " +
+                "byte-identical; the trim wrapper does not compute its runtime prefix / suffix.",
         )
 
         // TODO(#19): <choose>/<when>/<otherwise> branch group.
@@ -116,18 +119,21 @@ object DynamicTagRegistry {
             "#19: <otherwise> fallback branch body.",
         )
 
-        // TODO(#21): <include> resolution stays opaque; <bind> variable binding stays opaque.
+        // #21: <include> stays an opaque reference — tag, <property> children and every attribute
+        // value are kept verbatim; the referenced <sql> fragment is neither resolved nor inlined.
         register(
             "include",
             DynamicTagFamily.OPAQUE,
-            DynamicSupport.DEFERRED,
-            "#21: <include> kept as an opaque reference; no SQL fragment is inlined or expanded.",
+            DynamicSupport.SUPPORTED,
+            "landed in #21: <include> and its <property> children are opaque parts; no SQL fragment is inlined and no referenced <sql> is resolved.",
         )
+        // <bind> remains deferred: when claimed it reuses the same OPAQUE_TAG part model as <include>;
+        // its OGNL value must never be rewritten as SQL.
         register(
             "bind",
             DynamicTagFamily.OPAQUE,
             DynamicSupport.DEFERRED,
-            "#21: <bind> kept as an opaque binding; the OGNL value must not be rewritten as SQL.",
+            "follow-up: <bind> opaque binding; reuse the #21 OPAQUE_TAG part model; the OGNL value must not be rewritten as SQL.",
         )
 
         // TODO(#24): <selectKey> nested SQL statement.

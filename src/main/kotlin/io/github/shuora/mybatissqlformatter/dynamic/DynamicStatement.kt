@@ -44,22 +44,26 @@ enum class TagKind {
 }
 
 /**
- * An opaque structure carved by the splitter and copied byte-for-byte by the assembler: a CDATA
- * section (#23). Its interior is never sent to the SQL engine and never reformatted; only the
- * exact source slice is laid out at [depth], like a boundary tag. XML comments are still rejected
- * upstream and do not produce an [OpaquePart].
+ * An opaque structure carved by the splitter and copied byte-for-byte by the assembler: a registered
+ * opaque reference element and its children ([OpaqueKind.OPAQUE_TAG], issue #21 `<include>` /
+ * `<property>`) or a CDATA section ([OpaqueKind.CDATA], issue #23). Its interior is never sent to
+ * the SQL engine and never reformatted; only the exact source slice is laid out at [depth], like a
+ * boundary tag. XML comments are still rejected upstream and do not produce an [OpaquePart].
  */
 data class OpaquePart(
     override val source: String,
     val kind: OpaqueKind,
 
-    /** XML nesting level at which this part sits; 0 at statement-body level. */
+    /** XML nesting level at which this slice sits; 0 at statement-body level. */
     val depth: Int,
 ) : DynamicPart
 
 enum class OpaqueKind {
     CDATA,
     XML_COMMENT,
+
+    /** Registered opaque reference element (`<include>` and its `<property>` children, issue #21). */
+    OPAQUE_TAG,
 }
 
 /** Outcome of splitting one statement body. */

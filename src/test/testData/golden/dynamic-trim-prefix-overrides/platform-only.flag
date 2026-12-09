@@ -1,0 +1,3 @@
+Marker: this golden case requires the production SQL Layer + XML Layer platform chain.
+Its expected.xml is generated from the real platform chain (see notes/17-dynamic-core.md),
+not hand-written. The pure-JUnit GoldenFormatTest skips directories carrying this marker.

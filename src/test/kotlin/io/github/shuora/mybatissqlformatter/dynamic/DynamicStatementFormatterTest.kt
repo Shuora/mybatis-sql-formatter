@@ -13,16 +13,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pure JUnit4 orchestration tests for issue #17 (dynamic statement islands, ADR-0016). The platform
+ * Pure JUnit4 orchestration tests for issue #17 (dynamic statement islands, ADR-0016), issue #21
+ * (`<include>` kept as an opaque reference) and issue #23 (CDATA kept as an opaque part). The platform
  * SQL formatter is hidden behind [SqlIslandEngine]; these cover the IDE-free splitter / assembler
  * contract without a Project, PSI or `CodeStyleSettings`:
  *
  *  * boundary tags each land on their own line at XML nesting depth;
  *  * every SQL island goes to the engine separately, and tag source (attributes included) never does;
  *  * `<where>` keeps its leading AND / OR in place;
- *  * deferred families and XML comments leave the whole statement untouched and reach no engine
- *    call; a CDATA section is carved as an opaque part: its bytes stay verbatim and its interior
- *    never reaches the SQL engine, while surrounding SQL islands are reformed;
+ *  * `<include>` and its `<property>` children stay verbatim opaque parts: no SQL island is carved
+ *    from them, the referenced `<sql>` fragment is never inlined, and an unresolved / bogus refid is
+ *    kept byte-for-byte without any cross-file resolution;
+ *  * a CDATA section is carved as an opaque part: its whole source slice stays verbatim and its
+ *    interior never reaches the SQL engine, while the SQL islands outside it are reformed;
+ *  * deferred families and XML comments leave the whole statement untouched and reach no engine call;
  *  * one failed island backfills aborts the whole statement — no half-reformatted island survives;
  *  * token inventory (placeholders, literals, attribute values, tag names, CDATA, comments,
  *    entities) is conserved, and a second pass is byte-for-byte stable.
@@ -135,26 +139,122 @@ class DynamicStatementFormatterTest {
     }
 
     @Test
-    fun `deferred families and XML comments leave the statement untouched and reach no engine call`() {
+    fun `include and its property children stay verbatim opaque, surrounding islands reformatted, referenced fragment never inlined`() {
         val engine = RecordingEngine()
         val formatter = PureSqlStatementFormatter(engine)
 
         val mapper = mapper(
             """
-            <select id="setCase"><set>name = #{name}</set></select>
-            <select id="trimCase"><trim prefix="WHERE" prefixOverrides="AND">AND a = #{a}</trim></select>
-            <select id="chooseCase"><choose><when test="x != null">AND a = #{a}</when><otherwise>AND b = #{b}</otherwise></choose></select>
-            <select id="includeCase"><include refid="userColumns"/></select>
-            <select id="bindCase"><bind name="orderColumn" value="name"/></select>
-            <select id="selectKeyCase"><selectKey keyProperty="id" order="BEFORE">SELECT nextval('users_seq')</selectKey></select>
-            <update id="commentCase"><!-- audit query -->update t set a = 1</update>
+            <sql id="cols">SELECT u.id, u.name FROM users u</sql>
+            <select id="q" resultType="User">
+            SELECT a
+            <include refid="cols">
+            <property name="prefix" value="u"/>
+            </include>
+            FROM b
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val lines = bodyOf(output, "q").lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            "include open tag, property child and close tag are opaque layout lines; only SQL goes to islands",
+            listOf(
+                "SELECT a",
+                """<include refid="cols">""",
+                """    <property name="prefix" value="u"/>""",
+                "</include>",
+                "FROM b",
+            ),
+            lines,
+        )
+
+        // The include element and its property child never reach the SQL engine: no tag byte, no
+        // refid / property attribute, and the referenced <sql> fragment is not injected here.
+        assertTrue(engine.islands.none { it.contains("<") })
+        assertTrue(engine.islands.none { it.contains("refid") || it.contains("property") })
+
+        val fragment = "u.name FROM users u"
+        assertEquals(
+            "the referenced <sql> fragment stays in its own statement; it is not inlined at the include",
+            1,
+            countOccurrences(output, fragment),
+        )
+        assertTrue(output.contains("""<sql id="cols">"""))
+        assertTrue(output.contains("""<include refid="cols">"""))
+        assertTrue(output.contains("""<property name="prefix" value="u"/>"""))
+        assertTrue(output.contains("</include>"))
+
+        assertConserved("include opaque statement", collect(mapper), collect(output))
+        val second = formatter.formatMapper(output, style, indentSize)
+        assertEquals("include opaque statement is idempotent", output, second)
+    }
+
+    @Test
+    fun `self-closing include keeps its shape and an unresolved refid is kept verbatim without resolution`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="glued">SELECT a FROM t WHERE id = #{id} <include refid="nonexistent.Missing"/></select>
             """.trimIndent(),
         )
 
         val output = formatter.formatMapper(mapper, style, indentSize)
 
-        assertEquals("deferred statements must reach the SQL Layer untouched", mapper, output)
-        assertTrue("deferred statements must not reach the SQL engine", engine.islands.isEmpty())
+        assertTrue(
+            "self-closing include tag survives byte-for-byte",
+            output.contains("""<include refid="nonexistent.Missing"/>"""),
+        )
+        assertFalse(
+            "self-closing include must not be expanded into an open/close pair",
+            output.contains("""<include refid="nonexistent.Missing">"""),
+        )
+        assertFalse("no synthetic close tag is emitted for a self-closing include", output.contains("</include>"))
+        assertEquals("the carved SQL island is the only thing offered to the engine", 1, engine.islands.size)
+        assertTrue(engine.islands.none { it.contains("<") || it.contains("refid") })
+
+        assertConserved("self-closing include", collect(mapper), collect(output))
+        val second = formatter.formatMapper(output, style, indentSize)
+        assertEquals("self-closing include is idempotent", output, second)
+    }
+
+    @Test
+    fun `include refid and property name and value keep placeholder slices byte-for-byte`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="prefixed">
+            SELECT a FROM t
+            <include refid="${'$'}{prefix}cols">
+            <property name="prefix" value="${'$'}{prefix}"/>
+            </include>
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val lines = bodyOf(output, "prefixed").lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "SELECT a FROM t",
+                """<include refid="${'$'}{prefix}cols">""",
+                """    <property name="prefix" value="${'$'}{prefix}"/>""",
+                "</include>",
+            ),
+            lines,
+        )
+        assertTrue(output.contains("""refid="${'$'}{prefix}cols""""))
+        assertTrue(output.contains("""value="${'$'}{prefix}""""))
+        assertConserved("placeholder slices in include attributes", collect(mapper), collect(output))
+        val second = formatter.formatMapper(output, style, indentSize)
+        assertEquals("placeholder-bearing include is idempotent", output, second)
     }
 
     @Test
@@ -307,6 +407,151 @@ class DynamicStatementFormatterTest {
     }
 
     @Test
+    fun `deferred families and XML comments leave the statement untouched and reach no engine call`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="chooseCase"><choose><when test="x != null">AND a = #{a}</when><otherwise>AND b = #{b}</otherwise></choose></select>
+            <select id="bindCase"><bind name="orderColumn" value="name"/></select>
+            <select id="selectKeyCase"><selectKey keyProperty="id" order="BEFORE">SELECT nextval('users_seq')</selectKey></select>
+            <update id="commentCase"><!-- audit query -->update t set a = 1</update>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertEquals("deferred statements must reach the SQL Layer untouched", mapper, output)
+        assertTrue("deferred statements must not reach the SQL engine", engine.islands.isEmpty())
+    }
+
+    @Test
+    fun `set keeps leading and trailing commas anchored in place and adds no comma`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="setCase">
+            UPDATE users
+            <set>
+            name = #{name},
+            age = #{age},
+            , status = #{status}
+            </set>
+            WHERE id = #{id}
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "setCase")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "UPDATE users",
+                "<set>",
+                "    name = #{name}, age = #{age}, , status = #{status}",
+                "</set>",
+                "WHERE id = #{id}",
+            ),
+            lines,
+        )
+
+        // Commas are anchored punctuation, not MyBatis runtime suffixOverrides work: the formatter
+        // neither strips the trailing comma after the last SET assignment nor moves it elsewhere,
+        // and it never adds a comma the source did not carry.
+        assertEquals("comma count must be conserved", mapper.countOccurrence(','), output.countOccurrence(','))
+        assertTrue(
+            "trailing comma after the last SET assignment stays in place",
+            output.contains("age = #{age},"),
+        )
+        assertTrue(
+            "leading comma of the kept assignment stays ahead of its column",
+            output.contains(", status = #{status}"),
+        )
+        assertEquals("three carved islands reach the SQL engine", 3, engine.islands.size)
+        assertTrue(engine.islands.none { it.contains("<") })
+        assertTrue(engine.islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
+        assertConserved("set comma statements", collect(mapper), collect(output))
+    }
+
+    @Test
+    fun `empty paired and self-closing set tags are retained, not deleted, and own no island`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="emptyPaired"><set></set></select>
+            <select id="emptySelfClose"><set/></select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertTrue("paired empty <set> open and close tags must survive", output.contains("<set>") && output.contains("</set>"))
+        assertTrue("self-closing empty <set/> must survive byte-for-byte", output.contains("<set/>"))
+        assertTrue("an empty <set> carries no SQL island", engine.islands.isEmpty())
+        assertConserved("empty set statements", collect(mapper), collect(output))
+
+        val second = formatter.formatMapper(output, style, indentSize)
+        assertEquals("empty set output must be idempotent", output, second)
+    }
+
+    @Test
+    fun `trim tag source and override attribute values stay byte-identical, nested island carved`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val trimOpen = "<trim prefix=\"WHERE\" prefixOverrides=\"AND |OR \" suffixOverrides=\",\">"
+        val mapper = mapper(
+            """
+            <select id="trimCase">
+            SELECT id FROM users
+            $trimOpen
+            <if test="name != null">AND name = #{name}</if>
+            </trim>
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "trimCase")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "SELECT id FROM users",
+                trimOpen,
+                "    <if test=\"name != null\">",
+                "        AND name = #{name}",
+                "    </if>",
+                "</trim>",
+            ),
+            lines,
+        )
+
+        // prefix / suffix / prefixOverrides / suffixOverrides attribute bytes — including the
+        // trailing space and pipe inside prefixOverrides — are copied verbatim; the SQL engine
+        // never sees an attribute value.
+        assertTrue("trim open tag and every attribute value survive byte-for-byte", output.contains(trimOpen))
+        assertTrue(output.contains("</trim>"))
+        assertEquals("two carved islands reach the SQL engine", 2, engine.islands.size)
+        assertTrue(engine.islands.none {
+            it.contains("prefixOverrides") || it.contains("suffixOverrides") || it.contains("prefix=")
+        })
+        assertConserved("trim statements", collect(mapper), collect(output))
+    }
+
+    private fun String.countOccurrence(c: Char): Int = count { it == c }
+
+    private fun collapse(sql: String): String =
+        Regex("\\s+").replace(sql.trim(), " ")
+
+    @Test
     fun `one failed island aborts the whole statement with no half reformatted island`() {
         val engine = RecordingEngine().apply { secondIsland = "second_col" }
         val formatter = PureSqlStatementFormatter(engine)
@@ -396,9 +641,6 @@ class DynamicStatementFormatterTest {
         assertTrue("no line mixes a boundary tag with SQL", lines.none { it.contains("<if") && it.contains("AND a") })
     }
 
-    private fun collapse(sql: String): String =
-        Regex("\\s+").replace(sql.trim(), " ")
-
     private companion object {
         private fun mapper(statements: String): String =
             """<mapper namespace="com.example.mapper.DynamicMapper">
@@ -409,6 +651,17 @@ $statements
             val open = Regex("""<select id="$id"[^>]*>""").find(mapper) ?: error("statement '$id' not found")
             val close = mapper.indexOf("</select>", open.range.last)
             return mapper.substring(open.range.last + 1, close)
+        }
+
+        private fun countOccurrences(text: String, sub: String): Int {
+            var count = 0
+            var index = 0
+            while (true) {
+                index = text.indexOf(sub, index)
+                if (index < 0) return count
+                count++
+                index += sub.length
+            }
         }
     }
 }

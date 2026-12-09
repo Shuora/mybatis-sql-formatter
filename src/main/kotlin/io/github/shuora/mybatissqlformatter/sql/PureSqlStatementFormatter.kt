@@ -1,41 +1,49 @@
 package io.github.shuora.mybatissqlformatter.sql
 
 import io.github.shuora.mybatissqlformatter.dynamic.BoundaryTagPart
+import io.github.shuora.mybatissqlformatter.dynamic.OpaquePart
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter
-import io.github.shuora.mybatissqlformatter.dynamic.OpaquePart
 import io.github.shuora.mybatissqlformatter.dynamic.SplitResult
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
- * SQL Layer for issue #14 ("Pure SQL Statement" SQL islands, `docs/adr/0010-sql-layer.md`) and
- * issue #17 (dynamic statement islands, `docs/adr/0016-dynamic-statement-islands.md`).
+ * SQL Layer for issue #14 ("Pure SQL Statement" SQL islands, `docs/adr/0010-sql-layer.md`),
+ * issue #17 (dynamic statement islands, ADR-0016) and issue #30 (progress, cancellation and chunk
+ * performance).
  *
  * A MyBatis statement element (`<select>`, `<insert>`, `<update>`, `<delete>`, `<sql>`) carries a
  * SQL island between its open and close tags. This formatter:
  *
  *  1. locates each statement element in the mapper text by tag name (no PSI, no Project);
  *  2. splits the body into SQL islands and boundary tags through the IDE-free
- *     [io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter];
- *  3. offers every island to the injected [SqlIslandEngine], which delegates to the platform SQL
- *     formatter through a detached in-memory `.sql` document; placeholders are masked by
- *     [PlaceholderGuard] before the engine sees the island and restored verbatim after backfill;
- *  4. backfills the reformatted whitespace onto the original island with [TokenAnchoredBackfill],
- *     keeping every anchored token's text — and therefore every `#{...}` / `${...}` placeholder,
- *     string literal, CDATA section, XML comment and entity reference — character-for-character
- *     unchanged;
+ *     [DynamicStatementSplitter];
+ *  3. routes rejected bodies untouched, bodies containing a supported boundary tag through
+ *     [DynamicStatementFormatter], and pure-island bodies through the shared [SqlIslandReformer]
+ *     engine/guard/backfill pipeline;
+ *  4. groups eligible pure islands in chunks for the batch-capable engine seam, placing a
+ *     cooperative cancellation checkpoint before each chunk and reporting island-level fraction;
  *  5. reassembles the mapper text, preserving the original open tag, close tag and every statement
  *     the Layer does not claim.
  *
+ * Batch eligibility is deliberate: a body routed to the dynamic formatter is carved into several
+ * islands by the splitter, so it does not enter the fixed-size pure-island batch. Supported
+ * `<set>` / `<trim>` bodies (#18) follow that same dynamic route.
+ *
  * Scope boundaries (explicitly deferred to later tickets, see `notes/17-dynamic-core.md`):
- *  * Deferred boundary tag families — `<set>`/`<trim>` (#18), `<choose>`/`<when>/<otherwise>`
- *    (#19), `<include>`/`<bind>` (#21), `<selectKey>` (#24) — and bodies carrying an XML comment
- *    stay completely untouched, as does anything the splitter rejects as malformed. Tag eligibility
- *    is table-driven by [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry]. A CDATA
- *    section (#23) is carved as an opaque part: its exact source slice is preserved byte-for-byte
- *    and its interior never reaches the SQL engine, while SQL islands outside it follow the normal
- *    island pipeline.
+ *  * `<include>` (issue #21) is kept as an opaque reference: the tag, its `<property>` children and
+ *    every attribute value stay verbatim and never become SQL islands; the referenced `<sql>` fragment
+ *    is neither resolved nor inlined, and no other mapper file is read. A body holding an opaque
+ *    markup part is routed to the dynamic formatter, never to the pure-island batch.
+ *  * A CDATA section (issue #23) is carved the same way: its whole source slice — boundaries and
+ *    interior — stays byte-for-byte and never reaches the SQL engine; SQL islands outside the CDATA
+ *    follow the normal island pipeline.
+ *  * Deferred families — `<choose>`/`<when>/<otherwise>` (#19), `<bind>` (follow-up), `<selectKey>`
+ *    (#24) — and bodies carrying an XML comment stay completely untouched, as does anything the
+ *    splitter rejects as malformed. Tag eligibility is table-driven by
+ *    [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable
  * engine outcome, an engine exception, a token-anchor backfill failure or a placeholder round-trip
@@ -45,6 +53,10 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  * [FailureSink] with a mapped [io.github.shuora.mybatissqlformatter.failure.FailureCategory]; the
  * sink only observes a failure that already kept the original bytes, and never changes the layer's
  * return (issue #29, ADR-0014).
+ *
+ * Cancellation travels through the plain [FormatProgress] interface, not a platform indicator. The
+ * real Document is never written in this plan phase; canceling before a chunk, inside a detached
+ * island command, or before dynamic reassembly leaves the source bytes and undo stack unchanged.
  *
  * This is the IDE-free orchestration seam: inputs and outputs are plain strings and immutable
  * style snapshots; the only collaborator is the injected engine, which the boundary layer binds
@@ -57,46 +69,60 @@ class PureSqlStatementFormatter(
 
     private val dynamicFormatter = DynamicStatementFormatter { raw, style -> reformIsland(raw, style) }
 
-    /**
-     * Reformats every claimed SQL island in [text], returning the reassembled mapper text.
-     * Statements the Layer does not claim, and every failure path, keep their source bytes.
-     */
+    /** Reformats every claimed SQL island in [text] with the default XML indent size and no progress. */
     fun formatMapper(text: String, style: SqlCodeStyle): String =
-        formatMapper(text, style, DEFAULT_INDENT_SIZE)
+        formatMapper(text, style, DEFAULT_INDENT_SIZE, FormatProgress.NONE)
 
     /**
      * [indentSize] is the XML indent size passed down for boundary-tag layout; tag whitespace
      * follows XML nesting (ADR-0016 §"Boundary layout"), SQL island whitespace follows the SQL style.
      */
-    fun formatMapper(text: String, style: SqlCodeStyle, indentSize: Int): String {
+    fun formatMapper(text: String, style: SqlCodeStyle, indentSize: Int): String =
+        formatMapper(text, style, indentSize, FormatProgress.NONE)
+
+    /** Progress-only overload for #30 tests; SQL island layout uses the default XML indent size. */
+    fun formatMapper(text: String, style: SqlCodeStyle, progress: FormatProgress): String =
+        formatMapper(text, style, DEFAULT_INDENT_SIZE, progress)
+
+    /**
+     * Reformats every claimed SQL island in [text], returning the reassembled mapper text.
+     * Statements the Layer does not claim, and every failure path, keep their source bytes.
+     */
+    fun formatMapper(
+        text: String,
+        style: SqlCodeStyle,
+        indentSize: Int,
+        progress: FormatProgress,
+    ): String {
+        val regions = collectRegions(text)
+        val kinds = regions.map { classify(it.body) }
+        val eligible = regions.indices.filter { !regions[it].selfClosing && kinds[it] == BodyKind.Pure }
+        val reformed = arrayOfNulls<String>(regions.size)
+
+        progress.setPhase(PHASE_SQL_ISLANDS)
+        progress.checkCancelled()
+        reformPureIslands(regions, eligible, reformed, style, progress)
+
         val builder = StringBuilder(text.length)
         var cursor = 0
+        regions.forEachIndexed { index, region ->
+            builder.append(text, cursor, region.openStart)
+            builder.append(text, region.openStart, region.bodyStart)
 
-        while (cursor < text.length) {
-            val match = STATEMENT_OPEN.find(text, cursor) ?: break
-            val openTag = match.value
-
-            // Self-closing element (`<select .../>`) carries no SQL body; leave it alone, but
-            // still copy the untouched source prefix up to the skipped element.
-            if (openTag.endsWith("/>")) {
-                val next = match.range.last + 1
-                builder.append(text, cursor, next)
-                cursor = next
-                continue
+            val bodyOut = when {
+                region.selfClosing -> ""
+                kinds[index] == BodyKind.Rejected -> region.body
+                kinds[index] == BodyKind.Dynamic -> {
+                    progress.checkCancelled()
+                    dynamicFormatter.formatBody(region.body, style, indentSize)
+                }
+                else -> reformed[index] ?: region.body
             }
 
-            val closeTag = closeTagRegex(match.groupValues[1]).find(text, match.range.last + 1) ?: break
-            val bodyStart = match.range.last + 1
-            val body = text.substring(bodyStart, closeTag.range.first)
-            val bodyOut = formatStatementBody(body, style, indentSize)
-
-            builder.append(text, cursor, match.range.first)
-            builder.append(openTag)
             builder.append(bodyOut)
-            builder.append(closeTag.value)
-            cursor = closeTag.range.last + 1
+            builder.append(region.closeValue)
+            cursor = region.closeEnd
         }
-
         builder.append(text, cursor, text.length)
         return builder.toString()
     }
@@ -114,28 +140,119 @@ class PureSqlStatementFormatter(
     internal fun reformIsland(raw: String, style: SqlCodeStyle): String? =
         SqlIslandReformer.reform(engine, raw, style, failureSink)
 
-    private fun formatStatementBody(body: String, style: SqlCodeStyle, indentSize: Int): String {
-        val split = DynamicStatementSplitter.split(body)
-        if (split is SplitResult.Rejected) return body
-        val parts = (split as SplitResult.Parts).parts
-        // Boundary tags and opaque CDATA parts are carved before the engine sees any island; the
-        // plain #14 baseline path applies only to a body the splitter left as one uncarved island.
-        val carved = parts.any { it is BoundaryTagPart || it is OpaquePart }
-        if (!carved) {
-            return SqlIslandReformer.reform(engine, body, style, failureSink) ?: body
+    private fun reformPureIslands(
+        regions: List<Region>,
+        eligible: List<Int>,
+        reformed: Array<String?>,
+        style: SqlCodeStyle,
+        progress: FormatProgress,
+    ) {
+        if (eligible.isEmpty()) return
+
+        when (engine) {
+            is BatchedSqlIslandEngine -> {
+                var done = 0
+                eligible.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                    progress.checkCancelled()
+                    val raws = chunk.map { regions[it].body }
+                    val chunkReformed = SqlIslandReformer.reformBatch(engine, raws, style, failureSink)
+                    check(chunkReformed.size == chunk.size) {
+                        "batch returned ${chunkReformed.size} reforms for ${chunk.size} islands"
+                    }
+                    chunk.forEachIndexed { k, regionIndex ->
+                        reformed[regionIndex] = chunkReformed[k]
+                    }
+                    done += chunk.size
+                    progress.update(done, eligible.size)
+                }
+            }
+
+            else -> eligible.forEachIndexed { k, regionIndex ->
+                progress.checkCancelled()
+                reformed[regionIndex] =
+                    SqlIslandReformer.reform(engine, regions[regionIndex].body, style, failureSink)
+                progress.update(k + 1, eligible.size)
+            }
         }
-        return dynamicFormatter.formatBody(body, style, indentSize)
     }
 
+    private fun classify(body: String): BodyKind = when (val split = DynamicStatementSplitter.split(body)) {
+        is SplitResult.Rejected -> BodyKind.Rejected
+        is SplitResult.Parts ->
+            if (split.parts.any { it is BoundaryTagPart || it is OpaquePart }) BodyKind.Dynamic
+            else BodyKind.Pure
+    }
+
+    private fun collectRegions(text: String): List<Region> {
+        val regions = mutableListOf<Region>()
+        var cursor = 0
+        while (cursor < text.length) {
+            val match = STATEMENT_OPEN.find(text, cursor) ?: break
+
+            // Self-closing element (`<select .../>`) carries no SQL body; leave it alone, but
+            // still copy the untouched source prefix up to the skipped element.
+            if (match.value.endsWith("/>")) {
+                val next = match.range.last + 1
+                regions += Region(
+                    openStart = match.range.first,
+                    bodyStart = next,
+                    bodyEnd = next,
+                    closeValue = "",
+                    closeEnd = next,
+                    body = "",
+                    selfClosing = true,
+                )
+                cursor = next
+                continue
+            }
+
+            val closeTag = closeTagRegex(match.groupValues[1]).find(text, match.range.last + 1) ?: break
+            val bodyStart = match.range.last + 1
+            val bodyEnd = closeTag.range.first
+            val body = text.substring(bodyStart, bodyEnd)
+            regions += Region(
+                openStart = match.range.first,
+                bodyStart = bodyStart,
+                bodyEnd = bodyEnd,
+                closeValue = closeTag.value,
+                closeEnd = closeTag.range.last + 1,
+                body = body,
+                selfClosing = false,
+            )
+            cursor = closeTag.range.last + 1
+        }
+        return regions
+    }
+
+    private data class Region(
+        val openStart: Int,
+        val bodyStart: Int,
+        val bodyEnd: Int,
+        val closeValue: String,
+        val closeEnd: Int,
+        val body: String,
+        val selfClosing: Boolean,
+    )
+
+    private enum class BodyKind { Pure, Dynamic, Rejected }
+
     private fun closeTagRegex(name: String): Regex =
-        Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
+        CLOSE_TAG_REGEXES[name.lowercase()]
+            ?: Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
 
     private companion object {
         const val DEFAULT_INDENT_SIZE = 4
+        private const val BATCH_CHUNK_SIZE = 8
+        private const val PHASE_SQL_ISLANDS = "Formatting SQL islands"
 
         private val STATEMENT_OPEN = Regex(
             """<(select|insert|update|delete|sql)\b[^>]*>""",
             RegexOption.IGNORE_CASE,
         )
+
+        private val CLOSE_TAG_REGEXES: Map<String, Regex> =
+            listOf("select", "insert", "update", "delete", "sql").associateWith { tag ->
+                Regex("</$tag\\s*>", RegexOption.IGNORE_CASE)
+            }
     }
 }

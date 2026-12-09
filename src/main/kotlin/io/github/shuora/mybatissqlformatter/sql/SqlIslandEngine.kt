@@ -20,6 +20,23 @@ fun interface SqlIslandEngine {
     fun formatIsland(sql: String): SqlIslandOutcome
 }
 
+/**
+ * Optional chunk extension of [SqlIslandEngine] (issue #30): several eligible islands are formatted
+ * inside one platform write command instead of acquiring one command per island. Each island still
+ * keeps its own detached `.sql` document and per-island anchoring; a shared detached document for a
+ * chunk was tried and measured as a regression on IntelliJ Ultimate (parser recovery could not be
+ * anchored back onto MyBatis placeholder bodies, see `docs/research/progress-cancel-perf.md`).
+ * Chunk outcomes stay position-aligned with the input island list, and the per-island failure
+ * contract of [formatIsland] is preserved: no half-formatted island, no exception escaping the seam.
+ */
+interface BatchedSqlIslandEngine : SqlIslandEngine {
+
+    /** Format [sqls] in order; one outcome per input island, position-aligned. */
+    fun formatBatch(sqls: List<String>): List<SqlIslandOutcome>
+
+    override fun formatIsland(sql: String): SqlIslandOutcome = formatBatch(listOf(sql)).single()
+}
+
 /** Outcome of one island formatting attempt, mirroring the seam contract of `TempSqlDocumentFormatter.Result`. */
 sealed interface SqlIslandOutcome {
 

@@ -28,8 +28,9 @@ import java.nio.charset.StandardCharsets
  *    (the two layers are one whole-file chain, not two passes that overwrite each other);
  *  * statements do not pollute each other: every statement keeps its own tag, and no placeholder,
  *    literal, attribute value, tag name, CDATA section, comment or entity migrates or disappears;
- *  * deferred statements (dynamic tags, CDATA body, inline XML comment) and non-SQL regions
- *    (resultMap, cache, top-level comment, prolog) keep their source body;
+ *  * deferred statements (deferred dynamic tags and the inline XML comment) and non-SQL regions
+ *    (resultMap, cache, top-level comment, prolog) keep their source body; the CDATA section is carved
+ *    as an opaque part and keeps its whole source slice verbatim;
  *  * a second pass on this fixture is byte-for-byte stable;
  *  * with the SQL engine unavailable, the chained output is identical to the XML-only composition.
  *
@@ -199,7 +200,7 @@ class WholeFileCombinationTest {
 
     private companion object {
         val ELIGIBLE_IDS = setOf("selectById", "insertUser", "updateStatus", "deleteUser")
-        val DYNAMIC_IDS = setOf("selectByCondition")
+        val DYNAMIC_IDS = setOf("selectByCondition", "updateWithSet", "selectWithTrim", "selectWithInclude", "selectArchivedInCdata")
         val DEFERRED_IDS = setOf("selectOrdersWithInlineComment")
     }
 }

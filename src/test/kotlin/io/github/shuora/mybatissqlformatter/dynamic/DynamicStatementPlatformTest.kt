@@ -20,16 +20,18 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Platform coverage for issue #17 (dynamic statement islands, ADR-0016), extending
- * [MybatisPlatformTestBase] like every other platform test (notes/14 §test seam).
+ * Platform coverage for issue #17 (dynamic statement islands, ADR-0016), issue #18 (set / trim
+ * containers) and issue #21 (`<include>` as an opaque reference), extending [MybatisPlatformTestBase]
+ * like every other platform test (notes/14 §test seam).
  *
  * Split by platform, matching the SQL Layer baseline:
  *  * **IU (Database Tools present).** Each checked-in golden case is formatted through the
  *    production SQL adapter and production XML fragment host in one `MapperXmlFormatter.format`
  *    call. The checked-in `expected.xml` is the output of that real chain (regeneration procedure
  *    is recorded in `notes/17-dynamic-core.md`; it is never hand-written). Boundary tags sit on
- *    their own lines, `<foreach>` open tags with every attribute survive byte-for-byte, the token
- *    inventory is conserved, and a second pass is byte-for-byte stable.
+ *    their own lines, open tags with every attribute survive byte-for-byte, `<include>` and its
+ *    `<property>` children stay verbatim opaque units (the referenced `<sql>` fragment is never
+ *    inlined), the token inventory is conserved, and a second pass is byte-for-byte stable.
  *  * **IC (no SQL support).** SQL degrades to pass-through; the chained output equals the XML-only
  *    composition, the inventory stays conserved, and no exception escapes.
  */
@@ -59,7 +61,8 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
                 assertEquals("second format pass must be byte-for-byte stable ('$case')", output, second)
 
                 assertBoundaryTagsOnOwnLines(case, output)
-                assertForeachOpenTagVerbatim(case, output)
+                assertDynamicOpenTagVerbatim(case, output)
+                assertIncludeVerbatim(case, output)
                 writeReport(case, input, output)
             } else {
                 val xmlOnly = runInWriteCommand {
@@ -83,13 +86,13 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
         WriteCommandAction.runWriteCommandAction(project, Computable(block))
 
     private fun statementBody(mapper: String): String {
-        val match = Regex("""<select\b[^>]*>([\s\S]*)</select>""").find(mapper)
+        val match = Regex("""<(select|insert|update|delete)\b[^>]*>([\s\S]*)</\1>""").find(mapper)
         requireNotNull(match) { "statement element not found in mapper" }
-        return match.groupValues[1]
+        return match.groupValues[2]
     }
 
     private fun assertBoundaryTagsOnOwnLines(case: String, mapper: String) {
-        val tagLine = Regex("""</?(if|where|foreach)\b""")
+        val tagLine = Regex("""</?(if|where|foreach|set|trim|include|property)\b""")
         for (line in statementBody(mapper).lines()) {
             val matches = tagLine.findAll(line).count()
             if (matches > 0) {
@@ -101,12 +104,29 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
         }
     }
 
-    private fun assertForeachOpenTagVerbatim(case: String, mapper: String) {
-        val openTag = FOREACH_OPEN_TAGS[case] ?: return
+    private fun assertDynamicOpenTagVerbatim(case: String, mapper: String) {
+        val openTag = DYNAMIC_OPEN_TAGS[case] ?: return
         assertTrue(
-            "[$case] foreach open tag and every attribute value must survive byte-for-byte",
+            "[$case] boundary open tag and every attribute value must survive byte-for-byte",
             mapper.contains(openTag),
         )
+    }
+
+    private fun assertIncludeVerbatim(case: String, mapper: String) {
+        val openTag = INCLUDE_OPEN_TAGS[case]
+        if (openTag != null) {
+            assertTrue(
+                "[$case] include tag and its refid must survive byte-for-byte",
+                mapper.contains(openTag),
+            )
+        }
+        val propertyTag = INCLUDE_PROPERTY_TAGS[case]
+        if (propertyTag != null) {
+            assertTrue(
+                "[$case] include <property> name and value must survive byte-for-byte",
+                mapper.contains(propertyTag),
+            )
+        }
     }
 
     private fun writeReport(case: String, input: String, output: String) {
@@ -132,18 +152,42 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-where-leading-or",
             "dynamic-foreach-separator-comma",
             "dynamic-foreach-open-close",
+            "dynamic-set-trailing-comma",
+            "dynamic-set-empty",
+            "dynamic-trim-basic",
+            "dynamic-trim-prefix-overrides",
+            "dynamic-include-property",
+            "dynamic-include-self-close",
+            "dynamic-include-middle",
+            "dynamic-include-prefix-refid",
             "dynamic-cdata-islands-around",
             "dynamic-cdata-inside-if",
             "dynamic-cdata-only",
         )
 
-        val FOREACH_OPEN_TAGS = mapOf(
+        val DYNAMIC_OPEN_TAGS = mapOf(
             "dynamic-nested-if-where-foreach" to
                 """<foreach collection="idList" item="uid" index="pos" separator="," open="AND id IN (" close=")">""",
             "dynamic-foreach-separator-comma" to
                 """<foreach collection="ids" item="id" separator=",">""",
             "dynamic-foreach-open-close" to
                 """<foreach collection="names" item="name" open="(" close=")" separator=",">""",
+            "dynamic-trim-basic" to
+                """<trim prefix="WHERE" suffixOverrides=",">""",
+            "dynamic-trim-prefix-overrides" to
+                """<trim prefix="WHERE" prefixOverrides="AND |OR " suffixOverrides="AND |OR ">""",
+        )
+
+        val INCLUDE_OPEN_TAGS = mapOf(
+            "dynamic-include-property" to """<include refid="userColumns">""",
+            "dynamic-include-self-close" to """<include refid="userColumns"/>""",
+            "dynamic-include-middle" to """<include refid="userColumns"/>""",
+            "dynamic-include-prefix-refid" to """<include refid="${'$'}{prefix}userColumns">""",
+        )
+
+        val INCLUDE_PROPERTY_TAGS = mapOf(
+            "dynamic-include-property" to """<property name="prefix" value="u"/>""",
+            "dynamic-include-prefix-refid" to """<property name="prefix" value="${'$'}{prefix}"/>""",
         )
     }
 }
