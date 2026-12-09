@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.EntityMapper">
+    <!-- entity regression fixture for issue #26: predefined + numeric entities in SQL body and in an OGNL attribute value, one double-escaped source, and one CDATA carrying entity-shaped text. -->
+    <resultMap id="entityResultMap" type="com.example.User">
+        <result property="remark" column="remark" javaType="string"/>
+    </resultMap>
+
+    <select id="selectWithEntityOperators" resultType="com.example.User">
+        SELECT id FROM users
+        WHERE a &lt; b AND c &gt; d AND e &amp; f AND g = &quot;q&quot; AND h = &apos;y&apos; AND nl = &#10; AND hex = &#x41; AND name = #{name}
+    </select>
+
+    <select id="selectWithOgnlEntityValue" resultType="com.example.User">
+        SELECT id FROM users
+        <where>
+            <if test="a &lt; b and c &amp;&amp; d and q == &quot;x&quot; and s == &apos;y&apos; and nl = &#10; and hex = &#x41;">AND x = #{x}</if>
+        </where>
+    </select>
+
+    <select id="selectWithDoubleEscapedEntity" resultType="com.example.User">
+        SELECT id FROM t WHERE esc = &amp;lt; AND again = &amp;amp; AND flag = 1
+    </select>
+
+    <select id="selectInCdataWithEntityShapedText" resultType="java.util.Map">
+        <![CDATA[ SELECT id FROM notes WHERE title LIKE &apos;draft&apos; AND note = &lt;unparsed&gt; AND nl = &#10; AND hex = &#x41; ]]>
+    </select>
+</mapper>
