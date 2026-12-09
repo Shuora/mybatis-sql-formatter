@@ -39,7 +39,8 @@ cd /home/shuora/.cache/msf-agent/wt/t6
 
 - 测试报告：`build/reports/spike-temp-sql/<id>.txt`（真实侧/临时侧完整文本 + 逐行 diff + 两侧方言名）；JUnit XML：`build/test-results/test/TEST-io.github.shuora.mybatissqlformatter.sql.TempSqlDocumentFormatterTest.xml`。
 - 构建/测试由 `flock` 串行化所有 worktree；等待锁正常，不要并行跑 gradle，不要跑 `runIde`（无 GUI）。
-- **本机实测结果**：IC 全量 `gw test` BUILD SUCCESSFUL，20 用例 `failures=0 errors=0 skipped=0`；IU 上 SQL spike 5 用例全部通过（Generic / MySQL / PostgreSQL 文本对比、样式翻转、缺失支持降级观察）。IU 全量 `gw test` 有 1 个**既有 XML spike fixture** 在标签换行上与 IC 不同（§7.3），与本 SQL spike 无关。
+- **本机实测结果**：IC 默认 `gw build`（含全量测试）BUILD SUCCESSFUL，合并 integration 后 92 用例 `failures=0 errors=0 skipped=0`；IU 上 SQL spike 5 用例全部通过（Generic / MySQL / PostgreSQL 文本对比、样式翻转、缺失支持降级观察），命令见上。
+- **IU 验证范围**：#6 的 IU 验收只要求 SQL spike 测试在带 SQL 支持的平台真实跑通，命令只过滤 `*TempSqlDocumentFormatterTest`。完整 IU `gw test` 不是本 ticket 的验收范围：绕法只经 `MybatisPlatformTestBase` 伴生对象安装；直接继承 `BasePlatformTestCase`、未走该基类的集成测试在 IU 上仍会在 `setUp` 触发同一个 java 插件注册 ERROR（未在合并 integration 后的集成测试上复测）。另在合并前观察到 1 个既有 XML spike fixture 在标签换行上与 IC 不同（§7.3），与本 SQL spike 无关。
 
 ## 3. 生产 seam 与线程/事务要求
 
@@ -211,7 +212,8 @@ group with id "Internal.Java" isn't registered ... [Plugin: com.intellij.java]
 
 - **方言专属排版差异未覆盖**：样本 SQL 不含 MySQL 反引号/标识引用、PostgreSQL 引用标识或方言专属子句；“三种方言格式化文本一致”是与 Generic formatter 输出对比得到的，未验证各方言专属排版规则下的差异。
 - **真实 Mapper XML 内嵌 SQL 端到端**不在本 spike 范围；本 spike 只对比 detached `.sql` 与独立 `.sql`。真实 Mapper 上下文里的方言解析、SQL island 切分、token 序列回填留给后续 ticket（见 `notes/06-sql.md` 给 #14/#15/#16 的接口说明）。
-- **IU 上 1 个既有 XML spike fixture 标签换行不一致**：`TempXmlFragmentFormatTest` 的 `nested-dynamic-tags`（带 DOCTYPE）在 IU 上真实 Mapper 与临时 `<root>` 在 `<where>`/`<if>` 的换行位置不同；同一 fixture 在 IC 逐字符一致。属 XML Layer 行为、与 SQL Layer 无关；本 spike 未定位它是 IU XML 默认样式差异还是 Database 插件介入所致（未验证）。
+- **IU 上 1 个既有 XML spike fixture 标签换行不一致**：`TempXmlFragmentFormatTest` 的 `nested-dynamic-tags`（带 DOCTYPE）在 IU 上真实 Mapper 与临时 `<root>` 在 `<where>`/`<if>` 的换行位置不同；同一 fixture 在 IC 逐字符一致。属 XML Layer 行为、与 SQL Layer 无关；本 spike 未定位它是 IU XML 默认样式差异还是 Database 插件介入所致（未验证）。合并 integration 后未在 IU 复测该 fixture。
+- **直接继承 `BasePlatformTestCase` 的测试在 IU 上仍会 setUp 失败**：绕法处理器由 `MybatisPlatformTestBase` 安装；新增平台测试类应继承该基类，而不是直接继承 `BasePlatformTestCase`。
 - `SqlCodeStyleSettings` 字段与常量反射只在 262.13037.15 / IU 2026.2.6 上验证过；其他平台版本的字段名/常量值未验证。
 - 样式翻转只覆盖关键字大小写与逗号位置两组；子句换行、空格缩进、右距换行等其他 SQL 样式未做翻转对比（spec Test Matrix 的其余项留给后续集成测试）。
 
