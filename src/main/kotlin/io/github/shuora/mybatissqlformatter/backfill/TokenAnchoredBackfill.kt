@@ -27,9 +27,10 @@ package io.github.shuora.mybatissqlformatter.backfill
  * platform formatter appears here; inputs and outputs are plain strings. Applying the result to
  * a document happens later, inside a write command action, by the ReformatCode entry point.
  *
- * Current matcher policy is strict: anchored token text must match exactly. The SQL layer may
- * later relax ordinary keyword/identifier comparison (e.g. legitimate keyword case change)
- * through an explicit normalizer; until then a formatter that changes token text fails safe.
+ * Token-text comparison follows the [BackfillPolicy]: [BackfillPolicy.STRICT] (#11 baseline)
+ * requires exact equality for every anchored token; [BackfillPolicy.SQL_WORD_CASE] (issue #15)
+ * additionally permits an ordinary WORD token to differ by letter case only, adopting the formatted
+ * WORD text. Protected spans and every other token kind remain strict under both policies.
  */
 object TokenAnchoredBackfill {
 
@@ -39,9 +40,19 @@ object TokenAnchoredBackfill {
      * @return [BackfillResult.Success] with the backfilled text, or [BackfillResult.Failure]
      *   whose [BackfillResult.originalText] is the original fragment untouched.
      */
-    fun backfill(original: String, formatted: String): BackfillResult {
+    fun backfill(original: String, formatted: String): BackfillResult =
+        backfill(original, formatted, BackfillPolicy.STRICT)
+
+    /**
+     * Aligns [original] and [formatted] by anchored token sequence under the given [policy].
+     *
+     * @return [BackfillResult.Success] with the backfilled text, or [BackfillResult.Failure]
+     *   whose [BackfillResult.originalText] is the original fragment untouched.
+     */
+    fun backfill(original: String, formatted: String, policy: BackfillPolicy): BackfillResult {
         val orig = parse(original)
         val fmt = parse(formatted)
+        val adoptFormattedText = BooleanArray(orig.tokens.size)
 
         if (orig.tokens.size != fmt.tokens.size) {
             return BackfillResult.Failure(
@@ -68,16 +79,22 @@ object TokenAnchoredBackfill {
                         "formatted ${f.kind} '${f.text}'; keeping the original fragment.",
                 )
                 o.text != f.text -> {
-                    val reason = if (o.kind in PROTECTED_KINDS) {
-                        FailureReason.PROTECTED_SPAN_MISMATCH
-                    } else {
-                        FailureReason.TOKEN_TEXT_MISMATCH
+                    val caseOnlyWordRewrite = policy.allowWordCaseRewrite &&
+                        o.kind == Kind.WORD &&
+                        o.text.equals(f.text, ignoreCase = true)
+                    when {
+                        caseOnlyWordRewrite -> adoptFormattedText[i] = true
+                        o.kind in PROTECTED_KINDS -> return failure(
+                            FailureReason.PROTECTED_SPAN_MISMATCH, i, o.text, f.text, original,
+                            "protected span mismatch at anchored position $i (${o.kind}): original '${o.text}', " +
+                                "formatted '${f.text}'; keeping the original fragment.",
+                        )
+                        else -> return failure(
+                            FailureReason.TOKEN_TEXT_MISMATCH, i, o.text, f.text, original,
+                            "token text mismatch at anchored position $i (${o.kind}): original '${o.text}', " +
+                                "formatted '${f.text}'; keeping the original fragment.",
+                        )
                     }
-                    return failure(
-                        reason, i, o.text, f.text, original,
-                        "token text mismatch at anchored position $i (${o.kind}): original '${o.text}', " +
-                            "formatted '${f.text}'; keeping the original fragment.",
-                    )
                 }
             }
         }
@@ -86,7 +103,7 @@ object TokenAnchoredBackfill {
         val text = buildString {
             append(orig.leadingGap)
             orig.tokens.forEachIndexed { index, originalToken ->
-                append(originalToken.text)
+                append(if (adoptFormattedText[index]) fmt.tokens[index].text else originalToken.text)
                 val gap = if (index == orig.tokens.lastIndex) {
                     orig.trailingGap
                 } else {

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- UserMapper: whole-file combination fixture for issue #16. Eligible statements carry Pure SQL only; deferred statements keep their original body. -->
+<mapper namespace="com.example.mapper.UserMapper">
+    <resultMap id="userResultMap" type="com.example.User">
+        <id property="id" column="id"/>
+        <result property="userName" column="user_name"/>
+        <result property="email" column="email"/>
+    </resultMap>
+
+    <cache eviction="LRU" flushInterval="60000" size="512" readOnly="true"/>
+
+    <select id="selectById" resultMap="userResultMap">
+        SELECT   id,   user_name, email   FROM users   WHERE id = #{id} AND status = 'ACTIVE'   ORDER BY id DESC
+    </select>
+
+    <insert id="insertUser" parameterType="com.example.User">
+        INSERT INTO users (user_name, email) VALUES (#{userName}, #{email})
+    </insert>
+
+    <update id="updateStatus">
+        UPDATE users SET status = #{status}, version = version + 1 WHERE id = #{id} AND deleted = false
+    </update>
+
+    <delete id="deleteUser">
+        DELETE FROM users WHERE id = #{id} AND status = 'DELETED'
+    </delete>
+
+    <select id="selectByCondition" resultType="com.example.User">
+        SELECT id, user_name FROM users
+        <where>
+            <if test="name != null">
+                AND user_name = #{name}
+            </if>
+            <if test="orderBy != null">
+                ORDER BY ${orderBy}
+            </if>
+        </where>
+    </select>
+
+    <select id="selectArchivedInCdata" resultType="java.util.Map">
+        <![CDATA[
+        SELECT id, title FROM notes WHERE archived = true AND title LIKE '%draft%'
+        ]]>
+    </select>
+
+    <select id="selectOrdersWithInlineComment" resultType="java.util.Map">
+        <!-- pending audit query, see TICKET-42 -->
+        SELECT id, status FROM orders WHERE id = #{orderId}
+    </select>
+</mapper>
