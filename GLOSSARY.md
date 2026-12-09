@@ -5,7 +5,7 @@
 ## Language
 
 **Mapper XML**:
-根标签为 `<mapper>`、用 namespace 关联 Mapper 接口的 MyBatis 映射文件。
+根标签为 `<mapper>`、带 MyBatis 特征（namespace 或 mapper DOCTYPE）的 MyBatis 映射文件；识别规则与强 / 弱判据见 `docs/adr/0005-mapper-xml-detection.md`。
 _Avoid_: mapper 文件、MyBatis 配置
 
 **Statement Element**:
@@ -51,3 +51,7 @@ _Avoid_: 手动格式化
 **Coexistence Contract**:
 本插件与 MyBatisCodeHelperPro 的约定：MBC 保留安装但关闭其 formatter；插件不注册 `lang.formatter`，只挂 Reformat Code 动作，不改动 MBC 的其他功能。
 _Avoid_: 兼容方案
+
+**Mapper XML Detection**:
+纯文本识别：根标签 `<mapper>` 且具备 mapper DOCTYPE 或非空 namespace；其余 XML、malformed XML、非 XML 一律不进入格式化，`MapperXmlFormatter.format` 对判定为负的输入原样返回。强 / 弱判据分层见 `docs/adr/0005-mapper-xml-detection.md`。
+_Avoid_: mapper 识别、文件类型判断

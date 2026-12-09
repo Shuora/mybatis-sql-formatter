@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.mapper.UserMapper">
+    <resultMap id="userResultMap" type="User">
+        <id property="id" column="id"/>
+        <result property="name" column="name"/>
+    </resultMap>
+    <select id="selectById" resultMap="userResultMap">
+        SELECT id, name
+        FROM users
+        WHERE id = #{id}
+    </select>
+</mapper>
