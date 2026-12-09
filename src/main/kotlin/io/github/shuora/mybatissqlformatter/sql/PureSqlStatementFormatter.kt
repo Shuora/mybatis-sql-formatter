@@ -12,8 +12,8 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
  * SQL Layer for issue #14 ("Pure SQL Statement" SQL islands, `docs/adr/0010-sql-layer.md`),
- * issue #17 (dynamic statement islands, ADR-0016) and issue #30 (progress, cancellation and chunk
- * performance).
+ * issue #17 (dynamic statement islands, ADR-0016), issue #25 (`<sql>` fragment wrap) and issue #30
+ * (progress, cancellation and chunk performance).
  *
  * A MyBatis statement element (`<select>`, `<insert>`, `<update>`, `<delete>`, `<sql>`) carries a
  * SQL island between its open and close tags. This formatter:
@@ -22,16 +22,19 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *  2. splits the body into SQL islands and boundary tags through the IDE-free
  *     [DynamicStatementSplitter];
  *  3. routes rejected bodies untouched, bodies containing a supported boundary tag through
- *     [DynamicStatementFormatter], and pure-island bodies through the shared [SqlIslandReformer]
- *     engine/guard/backfill pipeline;
- *  4. groups eligible pure islands in chunks for the batch-capable engine seam, placing a
+ *     [DynamicStatementFormatter], plain statement islands through the shared [SqlIslandReformer]
+ *     engine/guard/backfill pipeline, and a plain `<sql>` fragment body through the
+ *     [SqlFragmentReformer] synthetic `SELECT ... FROM dual` wrap/extract pipeline (issue #25);
+ *  4. groups eligible pure statement islands in chunks for the batch-capable engine seam, placing a
  *     cooperative cancellation checkpoint before each chunk and reporting island-level fraction;
  *  5. reassembles the mapper text, preserving the original open tag, close tag and every statement
  *     the Layer does not claim.
  *
  * Batch eligibility is deliberate: a body routed to the dynamic formatter is carved into several
  * islands by the splitter, so it does not enter the fixed-size pure-island batch. Supported
- * `<set>` / `<trim>` bodies (#18) follow that same dynamic route.
+ * `<set>` / `<trim>` bodies (#18) follow that same dynamic route. A wrapped `<sql>` fragment is
+ * reformed per fragment rather than batched: its synthetic wrapper exists only inside that one
+ * detached engine call.
  *
  * Scope boundaries (explicitly deferred to later tickets, see `notes/17-dynamic-core.md`):
  *  * `<include>` (issue #21) is kept as an opaque reference: the tag, its `<property>` children and
@@ -101,12 +104,21 @@ class PureSqlStatementFormatter(
     ): String {
         val regions = collectRegions(text)
         val kinds = regions.map { classify(it.body) }
-        val eligible = regions.indices.filter { !regions[it].selfClosing && kinds[it] == BodyKind.Pure }
+        val pure = regions.indices.filter { !regions[it].selfClosing && kinds[it] == BodyKind.Pure }
+        val islandRegions = pure.filter { regions[it].tagName != "sql" }
+        val fragmentRegions = pure.filter { regions[it].tagName == "sql" }
         val reformed = arrayOfNulls<String>(regions.size)
 
         progress.setPhase(PHASE_SQL_ISLANDS)
         progress.checkCancelled()
-        reformPureIslands(regions, eligible, reformed, style, progress)
+        reformPureIslands(regions, islandRegions, reformed, style, progress)
+        if (fragmentRegions.isNotEmpty()) {
+            fragmentRegions.forEachIndexed { k, index ->
+                progress.checkCancelled()
+                reformed[index] = SqlFragmentReformer.reform(engine, regions[index].body, style, failureSink)
+                progress.update(islandRegions.size + k + 1, pure.size)
+            }
+        }
 
         val builder = StringBuilder(text.length)
         var cursor = 0
@@ -227,12 +239,14 @@ class PureSqlStatementFormatter(
                     closeEnd = next,
                     body = "",
                     selfClosing = true,
+                    tagName = match.groupValues[1].lowercase(),
                 )
                 cursor = next
                 continue
             }
 
-            val closeTag = closeTagRegex(match.groupValues[1]).find(text, match.range.last + 1) ?: break
+            val tagName = match.groupValues[1].lowercase()
+            val closeTag = closeTagRegex(tagName).find(text, match.range.last + 1) ?: break
             val bodyStart = match.range.last + 1
             val bodyEnd = closeTag.range.first
             val body = text.substring(bodyStart, bodyEnd)
@@ -244,6 +258,7 @@ class PureSqlStatementFormatter(
                 closeEnd = closeTag.range.last + 1,
                 body = body,
                 selfClosing = false,
+                tagName = tagName,
             )
             cursor = closeTag.range.last + 1
         }
@@ -258,12 +273,13 @@ class PureSqlStatementFormatter(
         val closeEnd: Int,
         val body: String,
         val selfClosing: Boolean,
+        val tagName: String,
     )
 
     private enum class BodyKind { Pure, Dynamic, Rejected }
 
     private fun closeTagRegex(name: String): Regex =
-        CLOSE_TAG_REGEXES[name.lowercase()]
+        CLOSE_TAG_REGEXES[name]
             ?: Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
 
     private companion object {
