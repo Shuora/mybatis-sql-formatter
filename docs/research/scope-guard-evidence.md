@@ -12,7 +12,7 @@ cd /home/shuora/.cache/msf-agent/wt/t32
 /home/shuora/.cache/msf-agent/bin/gw build         # 构建 + 插件校验
 ```
 
-本票新增 4 个测试类、18 个用例；全量套件 170 个用例，0 failures / 0 errors（headless IC 2026.2.6，JDK 25）：
+本票新增 4 个测试类、18 个用例；merge `integration/mybatis-sql-formatter` 后全量套件 209 个用例，0 failures / 0 errors（headless IC 2026.2.6，JDK 25）：
 
 | 测试类 | 用例数 | 性质 |
 | --- | --- | --- |
