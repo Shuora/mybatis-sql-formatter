@@ -1,0 +1,190 @@
+package io.github.shuora.mybatissqlformatter.combination
+
+import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
+import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
+import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
+import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
+import io.github.shuora.mybatissqlformatter.test.MapperFixtureSupport
+import io.github.shuora.mybatissqlformatter.test.MapperFixtureSupport.FixtureStatement
+import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.assertConserved
+import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.collect
+import io.github.shuora.mybatissqlformatter.test.TestDataPaths
+import io.github.shuora.mybatissqlformatter.xml.XmlFragmentHost
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.charset.StandardCharsets
+
+/**
+ * Pure-JUnit composition coverage for issue #16 (XML + SQL whole-file combination,
+ * `docs/adr/0012-whole-file-combination.md`). The platform SQL and XML formatters are replaced by
+ * recording fakes, so the orchestration contract is exercised without the IDE lifecycle:
+ *
+ *  * the SQL step runs first on the source text, and the XML step receives the SQL-step output
+ *    (the two layers are one whole-file chain, not two passes that overwrite each other);
+ *  * statements do not pollute each other: every statement keeps its own tag, and no placeholder,
+ *    literal, attribute value, tag name, CDATA section, comment or entity migrates or disappears;
+ *  * deferred statements (dynamic tags, CDATA body, inline XML comment) and non-SQL regions
+ *    (resultMap, cache, top-level comment, prolog) keep their source body;
+ *  * a second pass on this fixture is byte-for-byte stable;
+ *  * with the SQL engine unavailable, the chained output is identical to the XML-only composition.
+ *
+ * Real formatter fidelity — each SQL island matching a standalone `.sql` reformat character for
+ * character, and the IC degradation through the production adapter — lives in
+ * [io.github.shuora.mybatissqlformatter.combination.WholeFileCombinationPlatformTest].
+ */
+class WholeFileCombinationTest {
+
+    private val xmlStyle = XmlCodeStyle()
+    private val sqlStyle = SqlCodeStyle()
+
+    private val input: String =
+        TestDataPaths.resolve("fixtures/full-mapper.xml")
+            .toFile().readText(StandardCharsets.UTF_8)
+
+    private val statements: List<FixtureStatement> = MapperFixtureSupport.statements(input)
+    private val eligible: List<FixtureStatement> = statements.filter { it.id in ELIGIBLE_IDS }
+    private val deferred: List<FixtureStatement> = statements.filter { it.id in DEFERRED_IDS }
+
+    @Test
+    fun `sql step runs before xml step, xml host sees the sql-step output once`() {
+        val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
+        val host = RecordingHost()
+        val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), host)
+
+        val output = formatter.format(input, xmlStyle, sqlStyle)
+
+        // The SQL engine sees every eligible statement body, in source order, and nothing else.
+        assertEquals(eligible.size, engine.islands.size)
+        eligible.forEachIndexed { index, statement ->
+            assertEquals("engine island ${index + 1}", statement.body.trim(), engine.islands[index].trim())
+        }
+
+        // The XML host is called once, on the whole SQL-step body — not once per layer over the
+        // raw source. Its fragment carries the SQL-step canonicalization, proving the XML step
+        // received the SQL-step output rather than the original text.
+        assertEquals(1, host.fragments.size)
+        val ragged = eligible.first { it.id == "selectById" }.body
+        assertTrue(
+            "XML host must receive the SQL-step output",
+            host.fragments[0].contains(canonicalize(ragged)),
+        )
+        assertFalse(
+            "XML step must not have received the raw source island",
+            host.fragments[0].contains("SELECT   id"),
+        )
+
+        val outSelect = MapperFixtureSupport.statements(output).first { it.id == "selectById" }
+        assertEquals(canonicalize(ragged), outSelect.body.trim())
+    }
+
+    @Test
+    fun `statements do not pollute each other per statement bodies and inventory are conserved`() {
+        val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
+        val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), RecordingHost())
+
+        val output = formatter.format(input, xmlStyle, sqlStyle)
+
+        assertConserved("whole file", collect(input), collect(output))
+
+        val byInput = statements.associateBy { it.id }
+        val byOutput = MapperFixtureSupport.statements(output).associateBy { it.id }
+        assertEquals("statement ids must be preserved", byInput.keys, byOutput.keys)
+
+        for ((id, inputStatement) in byInput) {
+            val outputStatement = byOutput.getValue(id)
+            assertEquals("statement $id tag", inputStatement.tag, outputStatement.tag)
+            assertConserved("statement '$id' body", collect(inputStatement.body), collect(outputStatement.body))
+        }
+    }
+
+    @Test
+    fun `deferred statements and non-sql regions keep their source body`() {
+        val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
+        val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), RecordingHost())
+
+        val output = formatter.format(input, xmlStyle, sqlStyle)
+
+        // Deferred statements keep their source body interior verbatim: the SQL Layer must not
+        // split, reformat or swallow dynamic-tag, CDATA or comment-bearing islands.
+        for (statement in deferred) {
+            assertTrue(
+                "deferred statement '${statement.id}' body must reach the output verbatim",
+                output.contains(statement.body.trim()),
+            )
+        }
+
+        val inputResultMap = MapperFixtureSupport.namedElement(input, "resultMap")!!
+        val outputResultMap = MapperFixtureSupport.namedElement(output, "resultMap")!!
+        assertConserved("resultMap", collect(inputResultMap), collect(outputResultMap))
+
+        val inputCache = MapperFixtureSupport.namedElement(input, "cache")!!
+        val outputCache = MapperFixtureSupport.namedElement(output, "cache")!!
+        assertConserved("cache", collect(inputCache), collect(outputCache))
+
+        val inputComment = collect(input).comments.first()
+        assertTrue("top-level XML comment must survive verbatim", output.contains(inputComment))
+        assertEquals("prolog (XML declaration + DOCTYPE) must be byte-preserved",
+            MapperFixtureSupport.prolog(input), MapperFixtureSupport.prolog(output))
+    }
+
+    @Test
+    fun `second format pass is byte-for-byte stable on this fixture`() {
+        val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
+        val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), RecordingHost())
+
+        val first = formatter.format(input, xmlStyle, sqlStyle)
+        val second = formatter.format(first, xmlStyle, sqlStyle)
+
+        assertEquals("second combination pass must leave the fixture output unchanged", first, second)
+    }
+
+    @Test
+    fun `sql unavailable chained output equals the xml-only composition`() {
+        val unavailable = RecordingEngine { SqlIslandOutcome.Unavailable("SQL_LANGUAGE_MISSING", "test degradation") }
+        val xmlOnlyHost = RecordingHost()
+
+        val chained = MapperXmlFormatter(PureSqlStatementFormatter(unavailable), xmlOnlyHost)
+            .format(input, xmlStyle, sqlStyle)
+        val xmlOnly = MapperXmlFormatter(xmlHost = xmlOnlyHost)
+            .format(input, xmlStyle, sqlStyle)
+
+        assertEquals("without SQL support the chain must equal the XML-only composition", xmlOnly, chained)
+        assertTrue(
+            "eligible islands keep their source whitespace when SQL is unavailable",
+            chained.contains("SELECT   id"),
+        )
+        assertConserved("degraded whole file", collect(input), collect(chained))
+    }
+
+    private fun canonicalize(sql: String): String =
+        Regex("\\s+").replace(sql.trim(), " ")
+
+    private class RecordingEngine(
+        private val outcome: (String) -> SqlIslandOutcome,
+    ) : SqlIslandEngine {
+        val islands: MutableList<String> = mutableListOf()
+
+        override fun formatIsland(sql: String): SqlIslandOutcome {
+            islands += sql
+            return outcome(sql)
+        }
+    }
+
+    private class RecordingHost : XmlFragmentHost {
+        val fragments: MutableList<String> = mutableListOf()
+
+        override fun formatFragment(fragment: String): String? {
+            fragments += fragment
+            return fragment
+        }
+    }
+
+    private companion object {
+        val ELIGIBLE_IDS = setOf("selectById", "insertUser", "updateStatus", "deleteUser")
+        val DEFERRED_IDS = setOf("selectByCondition", "selectArchivedInCdata", "selectOrdersWithInlineComment")
+    }
+}
