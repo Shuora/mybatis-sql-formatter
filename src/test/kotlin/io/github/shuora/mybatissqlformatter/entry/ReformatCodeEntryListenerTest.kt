@@ -12,8 +12,8 @@ import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.spike.SpikeUndoAccess
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
@@ -35,7 +35,7 @@ import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
  * Document, not the PSI file: a write command does not refresh the cached PSI synchronously in the
  * headless fixture.
  */
-class ReformatCodeEntryListenerTest : BasePlatformTestCase() {
+class ReformatCodeEntryListenerTest : MybatisPlatformTestBase() {
 
     private class RecordingFormatter(
         private val transform: (String) -> String,

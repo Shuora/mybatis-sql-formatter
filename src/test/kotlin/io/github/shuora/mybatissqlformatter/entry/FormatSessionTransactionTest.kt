@@ -6,7 +6,7 @@ import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.spike.SpikeMetrics
 import io.github.shuora.mybatissqlformatter.spike.SpikeUndoAccess
 import java.util.concurrent.CountDownLatch
@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * [SpikeUndoAccess], and that cancellation / failure leave bytes and the undo stack untouched.
  * PSI structure and undo-internal command grouping are out of scope (ADR-0004 §3).
  */
-class FormatSessionTransactionTest : BasePlatformTestCase() {
+class FormatSessionTransactionTest : MybatisPlatformTestBase() {
 
     private lateinit var doc: Document
     private lateinit var original: String
