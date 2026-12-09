@@ -93,7 +93,7 @@ class FormatSession(
 
 ## 后果与未验证
 
-已在本机 headless IC 2026.2.6、JDK 25 验证（`gw test`，BUILD SUCCESSFUL，100 用例 0 失败）：
+已在本机 headless IC 2026.2.6、JDK 25 验证（合并 `integration/mybatis-sql-formatter` 后 `gw build`，BUILD SUCCESSFUL，104 用例 0 失败 / 0 错误 / 0 跳过）：
 
 - 成功路径：文档被改写；fresh fixture 单命令留 1 个撤销可撤销项；两个格式化命令留 2 个（spike 1b / 1c 校准口径）。
 - 原样路径：`Result.Unchanged`（及入口侧 formatter 返回原文）不产生命令、撤销栈深不变、文档不变。
