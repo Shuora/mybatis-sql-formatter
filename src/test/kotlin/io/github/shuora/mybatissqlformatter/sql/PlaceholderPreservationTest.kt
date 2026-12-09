@@ -68,12 +68,11 @@ class PlaceholderPreservationTest {
     }
 
     @Test
-    fun `foreach placeholder is preserved by the deferred whole-body skip, not by placeholder masking`() {
-        // NOTE: the baseline SQL Layer (#14) leaves any statement carrying a dynamic boundary tag —
-        // here `<foreach>` — completely untouched, so `#{item.id}` is preserved by that deferred
-        // skip path. Once ticket #17 merges dynamic statements into per-island SQL formatting,
-        // this assertion must be rechecked against the new dynamic-island path; the deferred skip
-        // guarantee recorded here does not cover that future path.
+    fun `foreach placeholder survives the supported island path and tag source stays verbatim`() {
+        // #17 moved `<foreach>` off the whole-body deferred skip: the carved islands go through the
+        // shared reform pipeline with placeholders masked to opaque sentinels (#20). The dynamic
+        // assembler copies the tag source — collection, item, open, close, separator — verbatim,
+        // and the placeholder slice is restored on the formatter side.
         val mapper = """
             <mapper namespace="com.example.OrderMapper">
                 <select id="selectIn" resultType="map">
@@ -83,18 +82,28 @@ class PlaceholderPreservationTest {
             </mapper>
         """.trimIndent()
 
-        val calls = mutableListOf<String>()
+        val islands = mutableListOf<String>()
         val engine = SqlIslandEngine { sql ->
-            calls += sql
-            SqlIslandOutcome.Available("select 1", "Generic")
+            islands += sql
+            SqlIslandOutcome.Available(canonicalize(sql), "Generic")
         }
         val formatter = PureSqlStatementFormatter(engine)
 
         val output = formatter.formatMapper(mapper, style)
 
-        assertEquals("deferred <foreach> statement: SQL Layer keeps the source body verbatim", mapper, output)
-        assertTrue("deferred statement must not reach the SQL engine", calls.isEmpty())
-        PlaceholderConservation.assertConserved("deferred foreach mapper", mapper, output)
+        assertEquals("two carved islands reach the SQL engine", 2, islands.size)
+        assertTrue("every engine island is placeholder-free", islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
+        assertTrue("the placeholder island reaches the engine as a sentinel", islands[1].contains("_MsfPh"))
+        assertTrue(
+            "foreach open tag and every attribute survive byte-for-byte",
+            output.contains("""<foreach collection="ids" item="item" open="(" close=")" separator=", ">"""),
+        )
+        assertTrue(output.contains("</foreach>"))
+        assertTrue("placeholder slice survives verbatim", output.contains("#{item.id}"))
+        PlaceholderConservation.assertConserved("foreach island-path mapper", mapper, output)
+
+        val second = formatter.formatMapper(output, style)
+        assertEquals("second pass must be byte-for-byte stable", output, second)
     }
 
     @Test

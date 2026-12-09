@@ -70,6 +70,7 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
 
     private val statements: List<FixtureStatement> = MapperFixtureSupport.statements(input)
     private val eligible: List<FixtureStatement> = statements.filter { it.id in ELIGIBLE_IDS }
+    private val dynamic: List<FixtureStatement> = statements.filter { it.id in DYNAMIC_IDS }
     private val deferred: List<FixtureStatement> = statements.filter { it.id in DEFERRED_IDS }
 
     fun testWholeFileCombination_perStatementSqlMatchesDirectSql_inventoryConserved_stableOnSecondPass() {
@@ -95,6 +96,13 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
             for (statement in deferred) {
                 assertConserved(
                     "deferred '${statement.id}' body",
+                    collect(statement.body),
+                    collect(bodyOf(output, statement.id)),
+                )
+            }
+            for (statement in dynamic) {
+                assertConserved(
+                    "dynamic '${statement.id}' body",
                     collect(statement.body),
                     collect(bodyOf(output, statement.id)),
                 )
@@ -325,6 +333,7 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
         const val PLACE = "test"
         const val REPORT_DIR = "build/reports/whole-file-combination"
         val ELIGIBLE_IDS = setOf("selectById", "insertUser", "updateStatus", "deleteUser")
-        val DEFERRED_IDS = setOf("selectByCondition", "selectArchivedInCdata", "selectOrdersWithInlineComment")
+        val DYNAMIC_IDS = setOf("selectByCondition")
+        val DEFERRED_IDS = setOf("selectArchivedInCdata", "selectOrdersWithInlineComment")
     }
 }

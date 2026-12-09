@@ -22,9 +22,10 @@ import org.junit.Assert.assertTrue
  *    second pass must be byte-for-byte stable.
  *  * On IC (no SQL support), the production adapter degrades to `Unavailable` and the whole mapper
  *    comes back byte-for-byte unchanged, placeholders included.
- *  * The `<foreach>` statement is deferred by the #14 baseline: its `#{item.id}` placeholder is
- *    preserved by the whole-body skip, not by placeholder masking. After ticket #17 merges dynamic
- *    islands into the SQL Layer this path must be rechecked (see the test body note).
+ *  * The `<foreach>` statement is a supported dynamic statement after ticket #17: its carved
+ *    islands go through the shared reform pipeline, placeholders are masked to sentinels before
+ *    the engine, the tag source stays verbatim, and the placeholder slice is restored on the
+ *    formatter side.
  *
  * Methods follow the JUnit3 `test*` naming used by the platform TestCase base; do not switch to
  * `@Test` backtick names, which the JUnit38 runner does not discover.
@@ -78,12 +79,11 @@ class PlaceholderPreservationPlatformTest : MybatisPlatformTestBase() {
         }
     }
 
-    fun testDeferredForeachStatementKeepsSourceBodyVerbatim() {
-        // Current guarantee: the #14 baseline defers any statement carrying a dynamic boundary tag,
-        // so the SQL Layer never sees `<foreach>` or its `#{item.id}`; the body is reassembled
-        // untouched. This assertion pins that deferred-path guarantee. When #17 splits dynamic
-        // statements into per-island SQL, the placeholder there must be re-proven on the new
-        // dynamic-island path — the deferred skip covered here will no longer apply.
+    fun testForeachPlaceholderSurvivesIslandPathAndTagVerbatim() {
+        // #17 moved `<foreach>` off the whole-body deferred skip: the carved islands go through the
+        // production detached `.sql` adapter with placeholders masked to opaque sentinels. The
+        // dynamic assembler copies the tag source verbatim, and the placeholder slice is restored
+        // before the mapper is handed back; a second pass stays byte-for-byte stable.
         val mapper = """
             <mapper namespace="com.example.OrderMapper">
                 <select id="selectIn" resultType="map">
@@ -95,8 +95,16 @@ class PlaceholderPreservationPlatformTest : MybatisPlatformTestBase() {
 
         val output = runInWriteCommand { formatter().formatMapper(mapper, sqlStyle) }
 
-        assertEquals("deferred <foreach> statement keeps its source body verbatim", mapper, output)
-        PlaceholderConservation.assertConserved("deferred foreach mapper", mapper, output)
+        assertTrue(
+            "foreach open tag and every attribute survive byte-for-byte",
+            output.contains("""<foreach collection="ids" item="item" open="(" close=")" separator=", ">"""),
+        )
+        assertTrue(output.contains("</foreach>"))
+        assertTrue("placeholder slice survives verbatim", output.contains("#{item.id}"))
+        PlaceholderConservation.assertConserved("foreach island-path mapper", mapper, output)
+
+        val second = runInWriteCommand { formatter().formatMapper(output, sqlStyle) }
+        assertEquals("second format run must be byte-for-byte stable", output, second)
     }
 
     fun testMissingSqlSupportKeepsMapperAndPlaceholders() {

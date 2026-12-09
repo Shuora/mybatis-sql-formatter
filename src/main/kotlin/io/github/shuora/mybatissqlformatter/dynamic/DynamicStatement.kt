@@ -1,0 +1,87 @@
+package io.github.shuora.mybatissqlformatter.dynamic
+
+/**
+ * One segment of a statement body alternated between SQL islands and boundary tags (issue #17).
+ *
+ * The splitter ([DynamicStatementSplitter]) works on plain text, with no PSI and no Project: each
+ * part keeps the exact source slice it came from, and the assembler ([DynamicStatementFormatter])
+ * owns only line breaks and indentation around parts. Token text — SQL words, placeholders,
+ * literals, tag names and attribute values — is anchored back onto the original by the SQL Layer's
+ * token-anchored backfill; this layer never rewrites it.
+ */
+sealed interface DynamicPart {
+
+    /** Exact source slice this part was carved from. */
+    val source: String
+}
+
+/** A run of SQL text between boundary tags; it is sent to the SQL engine as one island. */
+data class SqlIslandPart(
+    override val source: String,
+
+    /** XML nesting level of this island: 0 at statement-body level, one deeper per enclosing tag. */
+    val depth: Int,
+) : DynamicPart
+
+/**
+ * One boundary tag, kept byte-for-byte (tag name, every attribute name and value) and laid out on
+ * its own line by the assembler. Tag whitespace follows XML nesting rules, never SQL rules.
+ */
+data class BoundaryTagPart(
+    override val source: String,
+    val descriptor: DynamicTagDescriptor,
+    val kind: TagKind,
+
+    /** XML nesting level at which this tag sits; 0 at statement-body level. */
+    val depth: Int,
+) : DynamicPart
+
+/** Open tag, close tag or self-closing tag of a boundary element. */
+enum class TagKind {
+    OPEN,
+    CLOSE,
+    SELF_CLOSE,
+}
+
+/**
+ * An opaque structure recognized while scanning but not claimed by the #17 pipeline: a CDATA
+ * section (#23) or an XML comment. The splitter reports the body as rejected rather than carving
+ * the opaque interior into an island.
+ */
+data class OpaquePart(
+    override val source: String,
+    val kind: OpaqueKind,
+) : DynamicPart
+
+enum class OpaqueKind {
+    CDATA,
+    XML_COMMENT,
+}
+
+/** Outcome of splitting one statement body. */
+sealed interface SplitResult {
+
+    /** Body split into [parts]; every boundary tag in it is [DynamicSupport.SUPPORTED]. */
+    data class Parts(val parts: List<DynamicPart>) : SplitResult
+
+    /** Body must stay completely untouched; [reason] and [detail] are diagnostic only. */
+    data class Rejected(
+        val reason: RejectReason,
+        val detail: String,
+    ) : SplitResult
+}
+
+/** Why a statement body is deferred to the follow-up ticket, or rejected as malformed. */
+enum class RejectReason {
+    /** Body carries a tag this release defers (or an unregistered tag name). */
+    DEFERRED_TAG,
+
+    /** Body carries a CDATA section (#23). */
+    CDATA_SECTION,
+
+    /** Body carries an XML comment (comment preservation, #22). */
+    XML_COMMENT,
+
+    /** Tag nesting is unbalanced / mismatched, or the markup cannot be parsed conservatively. */
+    MALFORMED,
+}

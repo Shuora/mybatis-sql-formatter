@@ -1,0 +1,146 @@
+package io.github.shuora.mybatissqlformatter.dynamic
+
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.util.Computable
+import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
+import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
+import io.github.shuora.mybatissqlformatter.sql.TempSqlDocumentFormatter
+import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
+import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
+import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.assertConserved
+import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.collect
+import io.github.shuora.mybatissqlformatter.test.TestDataPaths
+import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Platform coverage for issue #17 (dynamic statement islands, ADR-0016), extending
+ * [MybatisPlatformTestBase] like every other platform test (notes/14 §test seam).
+ *
+ * Split by platform, matching the SQL Layer baseline:
+ *  * **IU (Database Tools present).** Each checked-in golden case is formatted through the
+ *    production SQL adapter and production XML fragment host in one `MapperXmlFormatter.format`
+ *    call. The checked-in `expected.xml` is the output of that real chain (regeneration procedure
+ *    is recorded in `notes/17-dynamic-core.md`; it is never hand-written). Boundary tags sit on
+ *    their own lines, `<foreach>` open tags with every attribute survive byte-for-byte, the token
+ *    inventory is conserved, and a second pass is byte-for-byte stable.
+ *  * **IC (no SQL support).** SQL degrades to pass-through; the chained output equals the XML-only
+ *    composition, the inventory stays conserved, and no exception escapes.
+ */
+class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
+
+    private val xmlStyle = XmlCodeStyle()
+    private val sqlStyle = SqlCodeStyle()
+
+    fun testDynamicGoldenMatchesRealChain_isIdempotent_inventoryConserved() {
+        for (case in CASES) {
+            val dir = TestDataPaths.resolve("golden/$case")
+            val input = Files.readString(dir.resolve("input.xml"), StandardCharsets.UTF_8)
+
+            val output = runInWriteCommand { chainedFormatter().format(input, xmlStyle, sqlStyle) }
+            assertConserved("whole file '$case'", collect(input), collect(output))
+
+            if (TempSqlDocumentFormatter.isSqlSupportPresent()) {
+                val expectedFile = dir.resolve("expected.xml")
+                if (Files.exists(expectedFile)) {
+                    assertEquals(
+                        "golden '$case' matches the real platform chain",
+                        Files.readString(expectedFile, StandardCharsets.UTF_8),
+                        output,
+                    )
+                }
+                val second = runInWriteCommand { chainedFormatter().format(output, xmlStyle, sqlStyle) }
+                assertEquals("second format pass must be byte-for-byte stable ('$case')", output, second)
+
+                assertBoundaryTagsOnOwnLines(case, output)
+                assertForeachOpenTagVerbatim(case, output)
+                writeReport(case, input, output)
+            } else {
+                val xmlOnly = runInWriteCommand {
+                    MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project))
+                        .format(input, xmlStyle, sqlStyle)
+                }
+                assertEquals("without SQL support the chain must equal the XML-only composition", xmlOnly, output)
+                assertConserved("degraded '$case'", collect(input), collect(output))
+            }
+        }
+    }
+
+    // --- Helpers -----------------------------------------------------------------------------
+
+    private fun chainedFormatter(): MapperXmlFormatter {
+        val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
+        return MapperXmlFormatter(sqlFormatter, PlatformXmlFragmentHost(project))
+    }
+
+    private fun <T> runInWriteCommand(block: () -> T): T =
+        WriteCommandAction.runWriteCommandAction(project, Computable(block))
+
+    private fun statementBody(mapper: String): String {
+        val match = Regex("""<select\b[^>]*>([\s\S]*)</select>""").find(mapper)
+        requireNotNull(match) { "statement element not found in mapper" }
+        return match.groupValues[1]
+    }
+
+    private fun assertBoundaryTagsOnOwnLines(case: String, mapper: String) {
+        val tagLine = Regex("""</?(if|where|foreach)\b""")
+        for (line in statementBody(mapper).lines()) {
+            val matches = tagLine.findAll(line).count()
+            if (matches > 0) {
+                assertTrue(
+                    "[$case] boundary tag must own its own line, got: '$line'",
+                    matches == 1,
+                )
+            }
+        }
+    }
+
+    private fun assertForeachOpenTagVerbatim(case: String, mapper: String) {
+        val openTag = FOREACH_OPEN_TAGS[case] ?: return
+        assertTrue(
+            "[$case] foreach open tag and every attribute value must survive byte-for-byte",
+            mapper.contains(openTag),
+        )
+    }
+
+    private fun writeReport(case: String, input: String, output: String) {
+        val dir = Path.of(REPORT_DIR).toAbsolutePath()
+        Files.createDirectories(dir)
+        val report = buildString {
+            appendLine("# Dynamic statement golden report: $case")
+            appendLine()
+            appendLine("## Input")
+            appendLine(input)
+            appendLine("## Output after one MapperXmlFormatter.format (real SQL + XML platform chain)")
+            appendLine(output)
+        }
+        Files.writeString(dir.resolve("$case.xml"), report, StandardCharsets.UTF_8)
+    }
+
+    private companion object {
+        const val REPORT_DIR = "build/reports/dynamic-golden"
+
+        val CASES = listOf(
+            "dynamic-nested-if-where-foreach",
+            "dynamic-where-leading-and",
+            "dynamic-where-leading-or",
+            "dynamic-foreach-separator-comma",
+            "dynamic-foreach-open-close",
+        )
+
+        val FOREACH_OPEN_TAGS = mapOf(
+            "dynamic-nested-if-where-foreach" to
+                """<foreach collection="idList" item="uid" index="pos" separator="," open="AND id IN (" close=")">""",
+            "dynamic-foreach-separator-comma" to
+                """<foreach collection="ids" item="id" separator=",">""",
+            "dynamic-foreach-open-close" to
+                """<foreach collection="names" item="name" open="(" close=")" separator=",">""",
+        )
+    }
+}

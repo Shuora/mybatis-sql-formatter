@@ -75,13 +75,13 @@ class EntityPreservationTest {
         val outputStatements = MapperFixtureSupport.statements(output).associateBy { it.id }
         assertEquals("statement ids must be preserved", inputStatements.keys, outputStatements.keys)
 
-        // Deferred OGNL statement: its body reaches the output verbatim, and the full quoted
-        // attribute value carrying entities is copied from the original token text.
+        // Supported dynamic statement (#17): boundary tag source and its OGNL attribute value stay
+        // verbatim; the SQL island inside <if> follows the SQL style. The full quoted attribute
+        // value carrying entities is copied from the original tag token text.
         val ognl = inputStatements.getValue("selectWithOgnlEntityValue")
-        assertTrue(
-            "deferred OGNL statement body must reach the output verbatim",
-            output.contains(ognl.body.trim()),
-        )
+        assertTrue("dynamic statement id must be preserved", outputStatements.containsKey(ognl.id))
+        assertTrue(output.contains("<where>") && output.contains("</where>") && output.contains("</if>"))
+        assertTrue(output.contains("AND x = #{x}"))
         assertTrue(
             "OGNL attribute value with entities must survive byte-for-byte",
             output.contains(
