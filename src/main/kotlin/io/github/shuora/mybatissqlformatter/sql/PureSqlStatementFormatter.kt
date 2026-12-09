@@ -79,22 +79,29 @@ class PureSqlStatementFormatter(
     }
 
     /**
-     * Reformats one extracted statement [body]: engine format, then token-anchored backfill. On any
-     * unavailable or failed path the original [body] is returned unchanged.
+     * Reformats one extracted statement [body]: placeholders are captured and masked by
+     * [PlaceholderGuard], the masked island goes to the engine, the token-anchored backfill aligns
+     * masked against formatted, and the captured placeholder slices are restored verbatim. On any
+     * unavailable, engine, backfill or guard round-trip failure the original [body] is returned
+     * unchanged; no slice of the formatted island is applied.
      */
     fun formatBody(body: String, style: SqlCodeStyle): String {
+        val masked = PlaceholderGuard.mask(body)
+
         val outcome = try {
-            engine.formatIsland(body)
+            engine.formatIsland(masked.masked)
         } catch (_: Throwable) {
             return body
         }
         val formatted = (outcome as? SqlIslandOutcome.Available)?.formattedText ?: return body
-        if (formatted == body) return body
 
-        return when (val backfill = TokenAnchoredBackfill.backfill(body, formatted, BackfillPolicy.SQL_WORD_CASE)) {
+        val backfill = TokenAnchoredBackfill.backfill(masked.masked, formatted, BackfillPolicy.SQL_WORD_CASE)
+        val backfilledMasked = when (backfill) {
             is BackfillResult.Success -> backfill.text
-            is BackfillResult.Failure -> body
+            is BackfillResult.Failure -> return body
         }
+
+        return PlaceholderGuard.restore(backfilledMasked, masked.placeholders) ?: return body
     }
 
     /**
