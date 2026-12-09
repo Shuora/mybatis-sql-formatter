@@ -8,7 +8,7 @@ Status: accepted
 
 - ADR-0010（SQL Layer 基线）：statement body 作为一个 SQL island 送 detached `.sql` 文档 reformat，再由 token 锚定回填；引擎不可用、抛异常或锚定失败均返回原 body，不写切片。基线用一条 deferred 正则把含 `<selectKey>`、`<if>/<where>/<set>/<trim>/<foreach>/<choose>/<when>/<otherwise>/<include>/<bind>`、CDATA、XML 注释的 statement **整条跳过**。
 - ADR-0012（whole-file combination）：流水线固定 `xmlLayer(sqlLayer(text))`，SQL 步先、XML 步后；XML 回填是严格文本相等锚定。ADR-0015：占位符在进引擎前被 `PlaceholderGuard` 遮蔽为哨兵，回填后有序还原。
-- 本票既要落地 `<if>` / `<where>` / `<foreach>`，也要把后续同族 ticket（#18/#19/#21/#23/#24/#25）直接复用的通用核心建好：标签族表驱动、切分与汇编与具体标签名解耦。
+- 本票既要落地 `<if>` / `<where>` / `<foreach>`，也要把后续同族 ticket（#21/#23/#24/#25）直接复用的通用核心建好：标签族表驱动、切分与汇编与具体标签名解耦。
 - 硬约束沿用 ADR-0004 / ADR-0010：生产 seam 保持 IDE-free 纯字符串；不 import `com.intellij.database.*`；不新增设置项；失败默认“整条 statement 原文不变、不写半个岛”；一次撤销单位不变。格式化器**不模拟 MyBatis 运行时行为**（不判断分支是否命中、不运行 `<where>` 的运行时语义）。
 
 ## 决策
@@ -92,9 +92,9 @@ private fun formatStatementBody(body, style, indentSize): String {
 
 岛在送引擎之前已被切出：`collection` / `item` / `index` / `separator` / `open` / `close` 只存在于 open 标签的属性值中，既不进引擎文本，也不进 SQL 回填；汇编器逐字复制标签源码。因此 `separator=","` 不可能被 SQL 层当成逗号重排进别处，`open="("` / `close=")"` 同理。
 
-### 5. 标签族注册表与扩展点（给 #18/#19/#21/#23/#24/#25）
+### 5. 标签族注册表与扩展点（给 #21/#23/#24/#25）
 
-已落地为 `SUPPORTED`：`if` / `where` / `foreach`（#17）、`set` / `trim`（#18）、`include`（#21，OPAQUE 不透明）；`choose` / `when` / `otherwise`（#19）、`bind`（follow-up）、`selectKey`（#24）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
+已落地为 `SUPPORTED`：`if` / `where` / `foreach`（#17）、`set` / `trim`（§6）、`include`（#21，OPAQUE 不透明）、`choose` / `when` / `otherwise`（§8）、`selectKey`（§9，SQL_BEARING 嵌套语句）；`bind`（follow-up）为 `DEFERRED`，带 TODO 与 follow-up 文本；CDATA（#23）与 XML 注释由切分器拒绝。
 
 **加一个新标签族要改 3 处**（与 `DynamicTagRegistry` KDoc 一致）：
 
@@ -122,6 +122,30 @@ private fun formatStatementBody(body, style, indentSize): String {
 - **`<bind>` 仍 deferred**：与 `<include>` 同属 OPAQUE 家族，将来复用同一 `OPAQUE_TAG` part 模型；本票不落地。
 - 组合 fixture 的 `selectWithInclude` 归入 `DYNAMIC_IDS`；golden 四例：`dynamic-include-property`、`dynamic-include-self-close`、`dynamic-include-middle`、`dynamic-include-prefix-refid`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
 
+### 8. BRANCH 家族 `<choose>` / `<when>` / `<otherwise>`（GitHub issue #18，2026-12-09，worktree t19）
+
+registry 把 `choose` / `when` / `otherwise` 从 `DEFERRED` 翻成 `SUPPORTED`；未新增 `DynamicPart` 子类，切分主循环、栈式嵌套与汇编岛归属规则保持 #17 不变：
+
+- **`<choose>` 不是 SQL 岛容器**：它只分组 `<when>` / `<otherwise>`。`<choose>` 与其后第一个分支标签之间的空白间隙沿用 #17 规则——不产生 `SqlIslandPart`，汇编器也不会在两个相邻边界标签之间插入空岛行或空行。
+- **分支 body 各成一岛**：`<when>` / `<otherwise>` 的 body 是一个普通 SQL island，深度缩进复用现有栈式 `depth`；分支标签各占一行，分支顺序逐字保留。
+- **`test` 属性字节不变**：标签源码逐字复制，`&amp;&amp;` / `&lt;` / `&gt;`、引号、括号嵌套、`#{}` 占位符都不进 SQL 引擎；实体不归本票处理，属性值不被重排。
+- **空 `<otherwise/>` 与空 `<otherwise></otherwise>` 两种形态各自保留**：自闭合切片不被展开成开闭对，空开闭对也不被折叠成自闭合；标签标记来自切分器保留的精确切片，汇编器从不重建标签标记。
+- 失败安全、幂等、token 守恒沿用 #17 同一套不变量：任一岛失败整条 statement 原文；二次格式化逐字节稳定；占位符 / 字面量 / 属性值 / 标签名 / 实体计数守恒。
+
+测试：纯 JUnit `DynamicStatementFormatterTest` 覆盖分支布局与顺序、空 otherwise 两种形态、when 嵌 if、幂等、引擎只见雕刻岛；golden 4 例 `dynamic-choose-when-otherwise`、`dynamic-choose-empty-otherwise`、`dynamic-choose-when-nested-if`、`dynamic-choose-surrounding-islands`，expected 由 IU 真实链路生成（`platform-only.flag`，生成流程同 §1 与 `notes/18-choose-when.md`）。
+
+### 9. #24 落地 `<selectKey>`：SQL-Bearing Element，独立嵌套语句岛
+
+`<selectKey>` 从 `DEFERRED` 翻为 `SUPPORTED`，家族 `SQL_BEARING`（#17 枚举预留）。与 Boundary Tag 不同，它内部是一条**独立嵌套 SQL 语句**（有自己的开头 / 结尾），不是把周围 SQL 片段切开的容器：
+
+- **part 模型**：新增 `NestedStatementPart(openSource, interior, closeSource, descriptor, depth)`，`source = openSource + interior + closeSource`。open / close 标签字节（标签名与每个属性名、值）逐字复制；`order` / `keyProperty` / `keyColumn` / `resultType` / `resultMap` / `statementType` / `databaseId` 等属性不进 SQL 引擎、不进回填。
+- **切分**：`DynamicStatementSplitter` 对 `SQL_BEARING` 走独立分支——自闭合发空 interior 的 `NestedStatementPart`；否则 `readBearingClose` 定位匹配 close tag，截取 interior，**不在父层内联扫描内部 markup**；缺 close tag → `MALFORMED` 拒绝，整条 statement 原样。
+- **两段 SQL 互不污染**：嵌套语句通过注入的 `formatNestedBody` 闭包走自己的严格 statement-body 管线（`formatStatementBodyStrict` 递归：自己的 split、岛、`PlaceholderGuard` 遮蔽 / 还原、token 锚定回填与失败 abort）。嵌套岛与父 statement 岛不共享 engine 调用、占位符遮蔽或回填；父 statement 其余 SQL 仍是父层自己的岛，两段各自排版。
+- **失败安全**：嵌套语句被拒绝（deferred / 未注册标签、CDATA、XML 注释、畸形）或任一嵌套岛失败 → `formatBodyOrNull` 返回 `null` → 父整条 statement 原样落地，不写半个岛、不混排父与嵌套输出。
+- **BEFORE / AFTER 位置**：`order="BEFORE"` / `order="AFTER"` 的运行时执行语义不由格式化器模拟；标签在源码中的位置（父 SQL 岛之前或之后）由父层岛顺序自然表达，`order` 属性字节原样保留。
+- **保守边界**：嵌套内部出现本票未支持的标签（`bind`、#23 CDATA、注释、未注册标签）时，嵌套 strict 管线返回 `null`，父整条 statement 原样；golden `dynamic-selectkey-unsupported-nested` 覆盖该路径。嵌套内部复用受支持标签（`if` / `where` / `set` / `trim` / `foreach` / `include` / `choose` 分支）理论上走同一条嵌套 strict 路径，但本票无专用 JUnit / golden 覆盖。
+- 组合 fixture 的 `insertWithSelectKeyBefore` / `updateWithSelectKeyAfter` 归入 `DYNAMIC_IDS`，`insertWithSelectKeyDeferred` 留在 `DEFERRED_IDS`；golden 三例：`dynamic-selectkey-before`、`dynamic-selectkey-after`、`dynamic-selectkey-unsupported-nested`，期望输出来自 IU 真实链路（同 §已验证流程，不手写）。
+
 ## 已验证（IU 2026.2.6 / IC 2026.2.6，JDK 25）
 
 - IC 默认平台 `gw build` BUILD SUCCESSFUL；IU `-PplatformPath=…/IU-2026.2.6 --tests '*DynamicStatement*' --tests '*Combination*' --tests '*Placeholder*' --tests '*PureSql*' --tests '*EntityPreservation*' --tests '*SqlLayer*' --tests '*XmlLayerFailure*'` BUILD SUCCESSFUL。
@@ -130,7 +154,7 @@ private fun formatStatementBody(body, style, indentSize): String {
 
 ## 未验证 / 留给后续
 
-- deferred 家族落地：#19 `<choose>` / `<when>` / `<otherwise>`、`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）、#24 `<selectKey>` 嵌套语句、#23 CDATA 体、#25 其余注释 / 保留类扩展；#18 `<set>` / `<trim>` 与 #21 `<include>` 已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。
+- deferred 家族落地：`<bind>` 不透明（复用 #21 `OPAQUE_TAG` 模型）、#23 CDATA 体、#25 其余注释 / 保留类扩展；set/trim（§6）、include（#21）、choose/when/otherwise（§8）与 selectKey（§9）已落地（具体语义以对应 issue 为准，接入方式同上 3 步）。`<selectKey>` 内部嵌套受支持动态标签的组合路径本票未加专用用例覆盖。
 - 占位符只由哨兵 + 回填保护；动态岛内部 SQL 片段（如纯条件片段 `AND x = #{x}`）在平台 SQL formatter 下的换行 / 对齐差异，按 ADR-0012 空白所有权口径未做逐行对齐承诺。
 - 切分器是保守文本扫描，不解析 DOCTYPE / 命名空间；未覆盖非标准 MyBatis 方言标签、标签名大小写以外的畸形拼写。
 - 动态标签出现在 statement 开放标签属性 / resultMap 等非 SQL 区域：归 XML 层与后续结构 ticket。

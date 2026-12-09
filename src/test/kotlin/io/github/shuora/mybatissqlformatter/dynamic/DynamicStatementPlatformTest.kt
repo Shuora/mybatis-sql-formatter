@@ -96,7 +96,7 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
     }
 
     private fun assertBoundaryTagsOnOwnLines(case: String, mapper: String) {
-        val tagLine = Regex("""</?(if|where|foreach|set|trim|include|property)\b""")
+        val tagLine = Regex("""</?(if|where|foreach|set|trim|include|property|choose|when|otherwise|selectKey)\b""")
         for (line in statementBody(mapper).lines()) {
             val matches = tagLine.findAll(line).count()
             if (matches > 0) {
@@ -109,7 +109,7 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
     }
 
     private fun assertDynamicOpenTagVerbatim(case: String, mapper: String) {
-        val openTag = DYNAMIC_OPEN_TAGS[case] ?: return
+        val openTag = DYNAMIC_OPEN_TAGS[case] ?: BRANCH_OPEN_TAGS[case] ?: return
         assertTrue(
             "[$case] boundary open tag and every attribute value must survive byte-for-byte",
             mapper.contains(openTag),
@@ -164,6 +164,13 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-include-self-close",
             "dynamic-include-middle",
             "dynamic-include-prefix-refid",
+            "dynamic-choose-when-otherwise",
+            "dynamic-choose-empty-otherwise",
+            "dynamic-choose-when-nested-if",
+            "dynamic-choose-surrounding-islands",
+            "dynamic-selectkey-before",
+            "dynamic-selectkey-after",
+            "dynamic-selectkey-unsupported-nested",
             "dynamic-ognl-preserved",
         )
 
@@ -178,8 +185,17 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
                 """<trim prefix="WHERE" suffixOverrides=",">""",
             "dynamic-trim-prefix-overrides" to
                 """<trim prefix="WHERE" prefixOverrides="AND |OR " suffixOverrides="AND |OR ">""",
+            "dynamic-selectkey-before" to
+                """<selectKey keyProperty="id" order="BEFORE" resultType="long" keyColumn="id">""",
+            "dynamic-selectkey-after" to
+                """<selectKey keyProperty="id" order="AFTER" resultType="java.lang.Integer" databaseId="mysql">""",
             "dynamic-ognl-preserved" to
                 """<foreach collection="${'$'}{prefix}List" item="${'$'}{prefix}Item" index="idx" separator="," open="(" close=")">""",
+        )
+
+        val BRANCH_OPEN_TAGS = mapOf(
+            "dynamic-choose-when-otherwise" to
+                """<when test="name != null &amp;&amp; age &gt; 18">""",
         )
 
         val INCLUDE_OPEN_TAGS = mapOf(

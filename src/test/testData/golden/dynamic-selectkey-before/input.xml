@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.SelectKeyBeforeMapper">
+<insert id="insertWithSelectKeyBefore" parameterType="com.example.User">
+<selectKey keyProperty="id" order="BEFORE" resultType="long" keyColumn="id">
+SELECT nextval('users_seq')
+</selectKey>
+INSERT INTO users (user_name, email) VALUES (#{userName}, #{email})
+</insert>
+</mapper>

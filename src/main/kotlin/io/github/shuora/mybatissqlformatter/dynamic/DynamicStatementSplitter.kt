@@ -15,6 +15,10 @@ package io.github.shuora.mybatissqlformatter.dynamic
  * bytes never reach the SQL engine, and the scanner does not resolve the `refid` against any
  * `<sql>` fragment — no referenced file or mapper statement is read.
  *
+ * SQL-bearing elements (issue #24, `<selectKey>`) are carved as one [NestedStatementPart]: their
+ * interior is an independent nested statement the assembler formats through its own strict
+ * statement-body pipeline; the scanner does not scan the nested interior markup inline.
+ *
  * Conservative failure contract: anything the scanner cannot place on the supported registry path —
  * a deferred / unregistered tag, a CDATA section, an XML comment, unbalanced or mismatched nesting,
  * or malformed markup — produces a [SplitResult.Rejected], and the caller keeps the whole statement
@@ -90,25 +94,40 @@ internal object DynamicStatementSplitter {
                         )
                     }
                     flushIsland(i)
-                    if (descriptor.family == DynamicTagFamily.OPAQUE) {
-                        if (tag.selfClose) {
-                            parts += OpaquePart(tag.source, OpaqueKind.OPAQUE_TAG, depth)
+                    when (descriptor.family) {
+                        DynamicTagFamily.OPAQUE -> {
+                            if (tag.selfClose) {
+                                parts += OpaquePart(tag.source, OpaqueKind.OPAQUE_TAG, depth)
+                                i = tag.end
+                            } else {
+                                val element = readOpaqueElement(body, tag, depth)
+                                    ?: return malformed(i, "opaque <${tag.name}>")
+                                parts += element.parts
+                                i = element.end
+                            }
+                        }
+                        DynamicTagFamily.SQL_BEARING -> {
+                            if (tag.selfClose) {
+                                parts += NestedStatementPart(tag.source, "", "", descriptor, depth)
+                                i = tag.end
+                            } else {
+                                val close = readBearingClose(body, tag.end, tag.name)
+                                    ?: return malformed(i, "close tag of <${tag.name}>")
+                                val interior = body.substring(tag.end, close.start)
+                                parts += NestedStatementPart(tag.source, interior, close.source, descriptor, depth)
+                                i = close.end
+                            }
+                        }
+                        else -> {
+                            if (tag.selfClose) {
+                                parts += BoundaryTagPart(tag.source, descriptor, TagKind.SELF_CLOSE, depth)
+                            } else {
+                                parts += BoundaryTagPart(tag.source, descriptor, TagKind.OPEN, depth)
+                                stack += tag.name
+                                depth++
+                            }
                             i = tag.end
-                        } else {
-                            val element = readOpaqueElement(body, tag, depth)
-                                ?: return malformed(i, "opaque <${tag.name}>")
-                            parts += element.parts
-                            i = element.end
                         }
-                    } else {
-                        if (tag.selfClose) {
-                            parts += BoundaryTagPart(tag.source, descriptor, TagKind.SELF_CLOSE, depth)
-                        } else {
-                            parts += BoundaryTagPart(tag.source, descriptor, TagKind.OPEN, depth)
-                            stack += tag.name
-                            depth++
-                        }
-                        i = tag.end
                     }
                     islandStart = i
                 }
@@ -169,6 +188,33 @@ internal object DynamicStatementSplitter {
 
             return null
         }
+    }
+
+    private data class CloseSlice(val source: String, val start: Int, val end: Int)
+
+    /**
+     * Locates the matching close tag of a SQL-bearing element opened at [ReadTag.end] (`start`); the
+     * close tag carries no attributes, and the interior is deliberately not scanned as markup here.
+     */
+    private fun readBearingClose(s: String, start: Int, name: String): CloseSlice? {
+        var i = start
+        val prefix = "</$name"
+        while (i < s.length) {
+            if (s.startsWith(prefix, i, ignoreCase = true)) {
+                var j = i + prefix.length
+                if (j < s.length && !s[j].isWhitespace() && s[j] != '>') {
+                    i++
+                    continue
+                }
+                while (j < s.length && s[j].isWhitespace()) j++
+                if (j < s.length && s[j] == '>') {
+                    return CloseSlice(s.substring(i, j + 1), i, j + 1)
+                }
+                return null
+            }
+            i++
+        }
+        return null
     }
 
     private fun isOpenTagStart(s: String, i: Int): Boolean {
