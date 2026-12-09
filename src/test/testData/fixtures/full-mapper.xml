@@ -54,6 +54,14 @@
         </trim>
     </select>
 
+    <sql id="userColumns">
+        SELECT id, user_name FROM users
+    </sql>
+
+    <select id="selectWithInclude" resultType="com.example.User">
+        SELECT <include refid="userColumns"/> FROM users u WHERE id = #{id}
+    </select>
+
     <select id="selectArchivedInCdata" resultType="java.util.Map">
         <![CDATA[
         SELECT id, title FROM notes WHERE archived = true AND title LIKE '%draft%'
