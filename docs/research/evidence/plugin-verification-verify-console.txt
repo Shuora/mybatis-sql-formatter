@@ -1,0 +1,32 @@
+> Task :verifyPlugin
+Starting the IntelliJ Plugin Verifier 1.411
+Verification reports directory: /home/shuora/.cache/msf-agent/wt/t33/build/reports/pluginVerifier
+2026-12-10T00:19:42 [main] INFO  verification - Reading IDE /home/shuora/.local/ide-ic
+2026-12-10T00:19:42 [main] INFO  c.j.p.options.OptionsParser - Reading IDE from /home/shuora/.local/ide-ic
+2026-12-10T00:19:43 [main] INFO  verification - Reading IDE /home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6
+2026-12-10T00:19:43 [main] INFO  c.j.p.options.OptionsParser - Reading IDE from /home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6
+2026-12-10T00:20:00 [main] INFO  verification - Task check-plugin parameters:
+Scheduled verifications (2):
+2026-12-10T00:25:52 [main] INFO  verification - Finished 1 of 2 verifications (in 352.9 s): IU-262.13037.15 against io.github.shuora.mybatissqlformatter:0.1.0: Compatible. 2 usages of deprecated API. 1 plugin configuration defect
+2026-12-10T00:28:07 [main] INFO  verification - Finished 2 of 2 verifications (in 487.3 s): IC-262.13037.15 against io.github.shuora.mybatissqlformatter:0.1.0: Compatible. 2 usages of deprecated API. 1 plugin configuration defect
+Plugin io.github.shuora.mybatissqlformatter:0.1.0 against IU-262.13037.15: Compatible. 2 usages of deprecated API. 1 plugin configuration defect
+Plugin structure warnings (1): 
+    Optional dependency declaration on 'com.intellij.database' should specify "config-file". Declare config-file attribute in addition to optional dependency in the plugin.xml file.
+    #Deprecated method com.intellij.psi.codeStyle.CodeStyleSettingsManager.getCurrentSettings() invocation
+        Deprecated method com.intellij.psi.codeStyle.CodeStyleSettingsManager.getCurrentSettings() : com.intellij.psi.codeStyle.CodeStyleSettings is invoked in io.github.shuora.mybatissqlformatter.entry.DefaultCodeStyleSnapshotProvider.snapshots(Project, VirtualFile) : BoundarySnapshots
+        Deprecated method com.intellij.psi.codeStyle.CodeStyleSettingsManager.getCurrentSettings() : com.intellij.psi.codeStyle.CodeStyleSettings is invoked in io.github.shuora.mybatissqlformatter.entry.ReflectiveSqlSettings.read(Project) : ReflectiveSqlSettings.Raw
+Dynamic Plugin Eligibility:
+Plugin io.github.shuora.mybatissqlformatter:0.1.0 against IC-262.13037.15: Compatible. 2 usages of deprecated API. 1 plugin configuration defect
+Plugin structure warnings (1): 
+    Optional dependency declaration on 'com.intellij.database' should specify "config-file". Declare config-file attribute in addition to optional dependency in the plugin.xml file.
+Missing dependencies: 
+    com.intellij.database (optional): Unavailable
+    #Deprecated method com.intellij.psi.codeStyle.CodeStyleSettingsManager.getCurrentSettings() invocation
+        Deprecated method com.intellij.psi.codeStyle.CodeStyleSettingsManager.getCurrentSettings() : com.intellij.psi.codeStyle.CodeStyleSettings is invoked in io.github.shuora.mybatissqlformatter.entry.DefaultCodeStyleSnapshotProvider.snapshots(Project, VirtualFile) : BoundarySnapshots
+        Deprecated method com.intellij.psi.codeStyle.CodeStyleSettingsManager.getCurrentSettings() : com.intellij.psi.codeStyle.CodeStyleSettings is invoked in io.github.shuora.mybatissqlformatter.entry.ReflectiveSqlSettings.read(Project) : ReflectiveSqlSettings.Raw
+Dynamic Plugin Eligibility:
+2026-12-10T00:28:07 [main] INFO  c.j.p.PluginVerifierMain - Finished printing results in 199ms
+2026-12-10T00:28:07 [main] INFO  verification - Total time spent downloading plugins and their dependencies: 2 m 16 s 451 ms
+2026-12-10T00:28:07 [main] INFO  verification - Total time spent in plugin verification: 8 m 24 s 588 ms
+BUILD SUCCESSFUL in 8m 57s
+VERIFY_EXIT=0

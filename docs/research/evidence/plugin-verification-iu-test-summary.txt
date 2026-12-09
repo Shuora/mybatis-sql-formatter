@@ -1,0 +1,30 @@
+Plugin verification gate - Ultimate subset regression, after the #33 descriptor/build change.
+
+Date: 2026-12-10
+Worktree: /home/shuora/.cache/msf-agent/wt/t33
+Branch: ticket/33-plugin-verification
+Command:
+  /home/shuora/.cache/msf-agent/bin/gw cleanTest test --no-build-cache \
+    -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 \
+    --tests '*Golden*' --tests '*Combination*' --tests '*Idempot*' --tests '*Mbc*'
+Platform: IntelliJ IDEA Ultimate 2026.2.6, build IU-262.13037.15, bundled plugins/DatabaseTools;
+          MBC 3.7.3 attached to the test runtime per issue #31.
+Aggregated from build/test-results/test/*.xml: suites=15 tests=72 failures=0 errors=0 skipped=0
+Test log: /home/shuora/.cache/msf-agent/notes/t33-iu-test.log (BUILD SUCCESSFUL in 1m 3s)
+
+Executed suites (test counts):
+  3  combination.WholeFileCombinationPlatformTest
+  5  combination.WholeFileCombinationTest
+  1  dynamic.DynamicStatementPlatformTest
+  1  entry.MapperCoexistencePlatformTest
+  3  entry.MbcCoexistencePlatformTest
+  1  golden.GoldenAssertTest
+ 19  golden.GoldenFormatTest
+  5  idempotency.IdempotencyCoverageTest
+  3  idempotency.IdempotencyPlatformTest
+ 23  idempotency.IdempotencyPureSeamTest
+  3  spike.PerformanceIdempotencySpikeTest
+  1  sql.PlaceholderPreservationPlatformTest
+  1  sql.PureSqlStatementFormatterPlatformTest
+  1  sql.SqlFragmentWrapPlatformTest
+  2  xml.XmlLayerFormatterPlatformTest

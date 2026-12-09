@@ -1,0 +1,5 @@
+io.github.shuora.mybatissqlformatter:0.1.0
+
+--- unique com.intellij.database dependency lines (indentation stripped; full tree in build/reports/pluginVerifier/IC-262.13037.15/...) ---
+(failed) com.intellij.database (optional): Unavailable
+(failed) com.intellij.database.ide (optional): Unavailable

@@ -1,0 +1,2 @@
+Deprecated method com.intellij.psi.codeStyle.CodeStyleSettingsManager.getCurrentSettings() : com.intellij.psi.codeStyle.CodeStyleSettings is invoked in io.github.shuora.mybatissqlformatter.entry.DefaultCodeStyleSnapshotProvider.snapshots(Project, VirtualFile) : BoundarySnapshots
+Deprecated method com.intellij.psi.codeStyle.CodeStyleSettingsManager.getCurrentSettings() : com.intellij.psi.codeStyle.CodeStyleSettings is invoked in io.github.shuora.mybatissqlformatter.entry.ReflectiveSqlSettings.read(Project) : ReflectiveSqlSettings.Raw
