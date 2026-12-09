@@ -4,7 +4,7 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Computable
 import com.intellij.psi.PsiFile
 import com.intellij.psi.codeStyle.CodeStyleManager
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -18,7 +18,7 @@ import java.nio.file.Path
  * transaction that the platform rejects outside a command, even inside a plain write
  * action (verified by the stack trace recorded during this spike).
  */
-class TempXmlFragmentFormatTest : BasePlatformTestCase() {
+class TempXmlFragmentFormatTest : MybatisPlatformTestBase() {
 
     private data class Fixture(val id: String, val fragment: String)
 

@@ -1,6 +1,5 @@
 package io.github.shuora.mybatissqlformatter.platform
 
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import io.github.shuora.mybatissqlformatter.test.TestDataPaths
 import org.junit.Assert
 
@@ -10,7 +9,7 @@ import org.junit.Assert
  * configure XML / SQL code styles here and trigger ReformatCode against this host; this class
  * asserts external behavior only (Document text), not fixture file paths or PSI structure.
  */
-class MapperXmlFixtureTest : BasePlatformTestCase() {
+class MapperXmlFixtureTest : MybatisPlatformTestBase() {
 
     override fun getTestDataPath(): String = "src/test/testData"
 
