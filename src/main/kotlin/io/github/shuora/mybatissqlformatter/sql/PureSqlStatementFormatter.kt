@@ -4,6 +4,7 @@ import io.github.shuora.mybatissqlformatter.dynamic.BoundaryTagPart
 import io.github.shuora.mybatissqlformatter.dynamic.OpaquePart
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter
+import io.github.shuora.mybatissqlformatter.dynamic.NestedStatementPart
 import io.github.shuora.mybatissqlformatter.dynamic.SplitResult
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
@@ -37,12 +38,13 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  *    every attribute value stay verbatim and never become SQL islands; the referenced `<sql>` fragment
  *    is neither resolved nor inlined, and no other mapper file is read. A body holding an opaque
  *    markup part is routed to the dynamic formatter, never to the pure-island batch.
- *  * A CDATA section (issue #23) is carved the same way: its whole source slice — boundaries and
- *    interior — stays byte-for-byte and never reaches the SQL engine; SQL islands outside the CDATA
- *    follow the normal island pipeline.
- *  * Deferred families — `<choose>`/`<when>/<otherwise>` (#19), `<bind>` (follow-up), `<selectKey>`
- *    (#24) — and bodies carrying an XML comment stay completely untouched, as does anything the
- *    splitter rejects as malformed. Tag eligibility is table-driven by
+ *  * A CDATA section (issue #23) is carved as an opaque part the same way: its whole source slice —
+ *    boundaries and interior — stays byte-for-byte and never reaches the SQL engine; SQL islands
+ *    outside the CDATA follow the normal island pipeline.
+ *  * `<selectKey>` (SQL-bearing element, #24) is claimed: its interior is an independent nested
+ *    statement with its own split, islands and failure-safe abort. Deferred families — `<bind>`
+ *    (follow-up) — and bodies carrying an XML comment stay completely untouched, as does anything
+ *    the splitter rejects as malformed. Tag eligibility is table-driven by
  *    [io.github.shuora.mybatissqlformatter.dynamic.DynamicTagRegistry].
  *
  * Failure contract (ADR-0006, "failure default is leave the original untouched"): an unavailable
@@ -67,7 +69,10 @@ class PureSqlStatementFormatter(
     private val failureSink: FailureSink = FailureSink.NONE,
 ) {
 
-    private val dynamicFormatter = DynamicStatementFormatter { raw, style -> reformIsland(raw, style) }
+    private val dynamicFormatter = DynamicStatementFormatter(
+        { raw, style -> reformIsland(raw, style) },
+        { body, style, indentSize -> formatStatementBodyStrict(body, style, indentSize) },
+    )
 
     /** Reformats every claimed SQL island in [text] with the default XML indent size and no progress. */
     fun formatMapper(text: String, style: SqlCodeStyle): String =
@@ -140,6 +145,24 @@ class PureSqlStatementFormatter(
     internal fun reformIsland(raw: String, style: SqlCodeStyle): String? =
         SqlIslandReformer.reform(engine, raw, style, failureSink)
 
+    /**
+     * Strict body pipeline: returns `null` on any rejected split, unavailable or failed island,
+     * or failed nested SQL-bearing statement, instead of the original body. Shared by the
+     * nested-statement closure supplied to [DynamicStatementFormatter].
+     */
+    private fun formatStatementBodyStrict(body: String, style: SqlCodeStyle, indentSize: Int): String? {
+        val split = DynamicStatementSplitter.split(body)
+        if (split is SplitResult.Rejected) return null
+        val parts = (split as SplitResult.Parts).parts
+        val hasClaimedMarkup = parts.any {
+            it is BoundaryTagPart || it is OpaquePart || it is NestedStatementPart
+        }
+        if (!hasClaimedMarkup) {
+            return SqlIslandReformer.reform(engine, body, style, failureSink)
+        }
+        return dynamicFormatter.formatBodyOrNull(body, style, indentSize)
+    }
+
     private fun reformPureIslands(
         regions: List<Region>,
         eligible: List<Int>,
@@ -179,7 +202,10 @@ class PureSqlStatementFormatter(
     private fun classify(body: String): BodyKind = when (val split = DynamicStatementSplitter.split(body)) {
         is SplitResult.Rejected -> BodyKind.Rejected
         is SplitResult.Parts ->
-            if (split.parts.any { it is BoundaryTagPart || it is OpaquePart }) BodyKind.Dynamic
+            if (split.parts.any {
+                    it is BoundaryTagPart || it is OpaquePart || it is NestedStatementPart
+                }
+            ) BodyKind.Dynamic
             else BodyKind.Pure
     }
 

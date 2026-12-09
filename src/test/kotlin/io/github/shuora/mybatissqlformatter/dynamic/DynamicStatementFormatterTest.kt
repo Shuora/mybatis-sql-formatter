@@ -413,9 +413,7 @@ class DynamicStatementFormatterTest {
 
         val mapper = mapper(
             """
-            <select id="chooseCase"><choose><when test="x != null">AND a = #{a}</when><otherwise>AND b = #{b}</otherwise></choose></select>
             <select id="bindCase"><bind name="orderColumn" value="name"/></select>
-            <select id="selectKeyCase"><selectKey keyProperty="id" order="BEFORE">SELECT nextval('users_seq')</selectKey></select>
             <update id="commentCase"><!-- audit query -->update t set a = 1</update>
             """.trimIndent(),
         )
@@ -546,6 +544,125 @@ class DynamicStatementFormatterTest {
         assertConserved("trim statements", collect(mapper), collect(output))
     }
 
+    @Test
+    fun `selectKey BEFORE keeps nested statement and parent statement as separate islands and attributes verbatim`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val selectKeyOpen =
+            """<selectKey keyProperty="id" order="BEFORE" resultType="long" statementType="PREPARED" databaseId="mysql" keyColumn="id">"""
+        val mapper = mapper(
+            """
+            <insert id="insertWithSelectKeyBefore" parameterType="com.example.User">
+            $selectKeyOpen
+            SELECT #{seqName}.nextval FROM dual
+            </selectKey>
+            INSERT INTO users (user_name, email) VALUES (#{userName}, #{email})
+            </insert>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "insertWithSelectKeyBefore")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                selectKeyOpen,
+                "    SELECT #{seqName}.nextval FROM dual",
+                "</selectKey>",
+                "INSERT INTO users (user_name, email) VALUES (#{userName}, #{email})",
+            ),
+            lines,
+        )
+
+        // The nested selectKey statement and the parent insert statement reach the engine as two
+        // independent islands in source order: the nested statement owns its own mask, engine call
+        // and backfill, and never shares one with the parent statement.
+        assertEquals("two independent statement islands reach the SQL engine", 2, engine.islands.size)
+        assertTrue(engine.islands[0].contains("nextval"))
+        assertTrue(engine.islands[1].contains("INSERT INTO users"))
+        assertTrue(engine.islands.none { it.contains("<") })
+        assertTrue(engine.islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
+        assertTrue(
+            "selectKey attribute bytes (keyProperty/order/resultType/statementType/databaseId/keyColumn) stay verbatim",
+            output.contains(selectKeyOpen),
+        )
+        assertTrue(
+            "no selectKey attribute reaches the SQL engine",
+            engine.islands.none {
+                it.contains("keyProperty") || it.contains("order=") || it.contains("resultType") ||
+                    it.contains("statementType") || it.contains("databaseId") || it.contains("keyColumn")
+            },
+        )
+        assertConserved("selectKey BEFORE statement", collect(mapper), collect(output))
+
+        val second = formatter.formatMapper(output, style, indentSize)
+        assertEquals("selectKey BEFORE output must be idempotent", output, second)
+    }
+
+    @Test
+    fun `selectKey AFTER keeps parent statement island before the nested selectKey island in source order`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val selectKeyOpen =
+            """<selectKey keyProperty="id" order="AFTER" resultType="java.lang.Integer" databaseId="mysql">"""
+        val mapper = mapper(
+            """
+            <update id="updateWithSelectKeyAfter">
+            UPDATE users SET user_name = #{userName}, email = #{email} WHERE id = #{id}
+            $selectKeyOpen
+            SELECT LAST_INSERT_ID()
+            </selectKey>
+            </update>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "updateWithSelectKeyAfter")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "UPDATE users SET user_name = #{userName}, email = #{email} WHERE id = #{id}",
+                selectKeyOpen,
+                "    SELECT LAST_INSERT_ID()",
+                "</selectKey>",
+            ),
+            lines,
+        )
+
+        assertEquals("two independent statement islands reach the SQL engine", 2, engine.islands.size)
+        assertTrue(engine.islands[0].contains("UPDATE users"))
+        assertTrue(engine.islands[1].contains("LAST_INSERT_ID"))
+        assertTrue(output.contains(selectKeyOpen))
+        assertConserved("selectKey AFTER statement", collect(mapper), collect(output))
+    }
+
+    @Test
+    fun `selectKey interior carrying an unsupported tag leaves the whole statement untouched and reaches no engine call`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <insert id="selectKeyWithUnsupportedNested">
+            <selectKey keyProperty="id" order="AFTER" resultType="long">
+            <futureTag>SELECT nextval('users_seq')</futureTag>
+            </selectKey>
+            INSERT INTO deferred_table (id) VALUES (#{id})
+            </insert>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        assertEquals("unsupported nested markup inside selectKey aborts the whole statement", mapper, output)
+        assertTrue("the deferred statement must not reach the SQL engine", engine.islands.isEmpty())
+        assertConserved("selectKey conservative statement", collect(mapper), collect(output))
+    }
+
     private fun String.countOccurrence(c: Char): Int = count { it == c }
 
     private fun collapse(sql: String): String =
@@ -641,6 +758,155 @@ class DynamicStatementFormatterTest {
         assertTrue("no line mixes a boundary tag with SQL", lines.none { it.contains("<if") && it.contains("AND a") })
     }
 
+    @Test
+    fun `choose branches each own a line, branch order and test attributes stay byte-identical`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val whenFirst = """<when test="name != null &amp;&amp; age &gt; 18">"""
+        val whenSecond = """<when test="(status == 'ACTIVE') and age &lt; 65">"""
+        val mapper = mapper(
+            """
+            <select id="branchCase" resultType="User">
+            SELECT id, name FROM users
+            <choose>$whenFirst AND name = #{name}</when>$whenSecond AND age = #{age}</when><otherwise>AND deleted = false</otherwise></choose>
+            ORDER BY id
+            </select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "branchCase")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "SELECT id, name FROM users",
+                "<choose>",
+                "    " + whenFirst,
+                "        AND name = #{name}",
+                "    </when>",
+                "    " + whenSecond,
+                "        AND age = #{age}",
+                "    </when>",
+                "    <otherwise>",
+                "        AND deleted = false",
+                "    </otherwise>",
+                "</choose>",
+                "ORDER BY id",
+            ),
+            lines,
+        )
+
+        // Branch order follows the source: first when, second when, otherwise; no branch moves.
+        assertTrue(output.indexOf(whenFirst) < output.indexOf(whenSecond))
+        assertTrue(output.indexOf(whenSecond) < output.indexOf("<otherwise>"))
+
+        assertEquals("five carved islands reach the SQL engine", 5, engine.islands.size)
+        assertTrue(engine.islands.none { it.contains("<") })
+        assertTrue(engine.islands.none { it.contains("test=") })
+        assertTrue(engine.islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
+        assertTrue(output.contains("#{name}") && output.contains("#{age}"))
+        assertConserved("choose branch statement", collect(mapper), collect(output))
+
+        val second = formatter.formatMapper(output, style, indentSize)
+        assertEquals("choose branch output must be idempotent", output, second)
+    }
+
+    @Test
+    fun `empty otherwise keeps its markup form, self-closing is not expanded and paired is not collapsed`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="selfClosing"><choose><when test="x != null">AND a = #{a}</when><otherwise/></choose></select>
+            <select id="emptyPair"><choose><when test="x != null">AND a = #{a}</when><otherwise></otherwise></choose></select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+
+        val selfBody = bodyOf(output, "selfClosing")
+        val pairBody = bodyOf(output, "emptyPair")
+
+        // The self-closing slice survives verbatim and is never expanded to an open/close pair.
+        assertTrue("self-closing <otherwise/> survives byte-for-byte", selfBody.contains("<otherwise/>"))
+        assertFalse(selfBody.contains("<otherwise></otherwise>"))
+        assertFalse(selfBody.contains("<otherwise>"))
+
+        // The empty paired slice survives as two tags and is never collapsed to a self-close.
+        assertTrue("empty paired <otherwise> open tag survives", pairBody.contains("<otherwise>"))
+        assertTrue("empty paired </otherwise> close tag survives", pairBody.contains("</otherwise>"))
+        assertFalse(pairBody.contains("<otherwise/>"))
+
+        assertEquals(
+            listOf(
+                "<choose>",
+                "    <when test=\"x != null\">",
+                "        AND a = #{a}",
+                "    </when>",
+                "    <otherwise/>",
+                "</choose>",
+            ),
+            selfBody.lines().filter { it.isNotBlank() },
+        )
+        assertEquals(
+            listOf(
+                "<choose>",
+                "    <when test=\"x != null\">",
+                "        AND a = #{a}",
+                "    </when>",
+                "    <otherwise>",
+                "    </otherwise>",
+                "</choose>",
+            ),
+            pairBody.lines().filter { it.isNotBlank() },
+        )
+
+        assertEquals("one when island per branch statement reaches the engine", 2, engine.islands.size)
+        assertConserved("empty otherwise statements", collect(mapper), collect(output))
+
+        val second = formatter.formatMapper(output, style, indentSize)
+        assertEquals("empty otherwise output must be idempotent", output, second)
+    }
+
+    @Test
+    fun `when nested if keeps branch and conditional depth with no empty island between tags`() {
+        val engine = RecordingEngine()
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val mapper = mapper(
+            """
+            <select id="nestedBranch"><choose><when test="x != null"><if test="y != null">AND a = #{a}</if></when><otherwise>AND b = #{b}</otherwise></choose></select>
+            """.trimIndent(),
+        )
+
+        val output = formatter.formatMapper(mapper, style, indentSize)
+        val body = bodyOf(output, "nestedBranch")
+        val lines = body.lines().filter { it.isNotBlank() }
+
+        assertEquals(
+            listOf(
+                "<choose>",
+                "    <when test=\"x != null\">",
+                "        <if test=\"y != null\">",
+                "            AND a = #{a}",
+                "        </if>",
+                "    </when>",
+                "    <otherwise>",
+                "        AND b = #{b}",
+                "    </otherwise>",
+                "</choose>",
+            ),
+            lines,
+        )
+
+        assertEquals("nested if island and otherwise island reach the engine", 2, engine.islands.size)
+        assertTrue(engine.islands.none { it.contains("<") })
+        assertConserved("nested branch statement", collect(mapper), collect(output))
+    }
+
     private companion object {
         private fun mapper(statements: String): String =
             """<mapper namespace="com.example.mapper.DynamicMapper">
@@ -648,9 +914,11 @@ $statements
 </mapper>"""
 
         private fun bodyOf(mapper: String, id: String): String {
-            val open = Regex("""<select id="$id"[^>]*>""").find(mapper) ?: error("statement '$id' not found")
-            val close = mapper.indexOf("</select>", open.range.last)
-            return mapper.substring(open.range.last + 1, close)
+            val open = Regex("""<(select|insert|update|delete)\b[^>]*\bid="$id"[^>]*>""").find(mapper)
+                ?: error("statement '$id' not found")
+            val close = Regex("</${Regex.escape(open.groupValues[1])}\\s*>", RegexOption.IGNORE_CASE)
+                .find(mapper, open.range.last + 1) ?: error("close tag for '$id' not found")
+            return mapper.substring(open.range.last + 1, close.range.first)
         }
 
         private fun countOccurrences(text: String, sub: String): Int {
