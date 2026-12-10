@@ -6,6 +6,7 @@ import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
@@ -37,7 +38,7 @@ internal object SqlIslandReformer {
         sink: FailureSink,
     ): String? {
         if (raw.isBlank()) return ""
-        val masked = PlaceholderGuard.mask(raw)
+        val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(raw) }
         val outcome = try {
             engine.formatIsland(masked.masked)
         } catch (t: Throwable) {
@@ -61,8 +62,8 @@ internal object SqlIslandReformer {
     ): List<String?> {
         if (engine !is BatchedSqlIslandEngine) return raws.map { reform(engine, it, style, sink) }
 
-        val masked = raws.map { raw ->
-            if (raw.isBlank()) null else PlaceholderGuard.mask(raw)
+        val masked = FormatPerfTracer.measure("SQL_MASK") {
+            raws.map { raw -> if (raw.isBlank()) null else PlaceholderGuard.mask(raw) }
         }
         val outcomes = try {
             engine.formatBatch(masked.map { it?.masked ?: "" })
@@ -93,16 +94,18 @@ internal object SqlIslandReformer {
         val formatted = (outcome as SqlIslandOutcome.Available).formattedText
         if (formatted == masked.masked) return raw
 
-        val backfill = TokenAnchoredBackfill.backfill(masked.masked, formatted, BackfillPolicy.SQL_WORD_CASE)
-        val backfilledMasked = when (backfill) {
-            is BackfillResult.Success -> backfill.text
-            is BackfillResult.Failure -> {
-                sink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
-                return null
+        return FormatPerfTracer.measure("SQL_BACKFILL") {
+            val backfill = TokenAnchoredBackfill.backfill(masked.masked, formatted, BackfillPolicy.SQL_WORD_CASE)
+            val backfilledMasked = when (backfill) {
+                is BackfillResult.Success -> backfill.text
+                is BackfillResult.Failure -> {
+                    sink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
+                    return@measure null
+                }
             }
-        }
 
-        return PlaceholderGuard.restore(backfilledMasked, masked.placeholders)
+            PlaceholderGuard.restore(backfilledMasked, masked.placeholders)
+        }
     }
 
     /**

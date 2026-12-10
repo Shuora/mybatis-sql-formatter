@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter
 
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
@@ -79,7 +80,7 @@ open class MapperXmlFormatter(
         sqlStatementFormatter: PureSqlStatementFormatter?,
         progress: FormatProgress,
     ): String {
-        if (!MapperXmlDetector.isMapperXml(text)) return text
+        if (!FormatPerfTracer.measure("DETECT") { MapperXmlDetector.isMapperXml(text) }) return text
         // SQL step first (ADR-0010 §5), XML step second; the XML layer preserves SQL island token
         // text and owns only tag/attribute/blank-line/comment layout. The XML indent size is
         // passed to the SQL Layer only for dynamic boundary-tag indentation (ADR-0016 boundary

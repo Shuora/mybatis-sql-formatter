@@ -101,3 +101,7 @@ sealed interface SqlIslandOutcome {
 - 生产：`src/main/kotlin/.../sql/SqlIslandEngine.kt`、`sql/TempSqlSqlIslandEngine.kt`、`sql/PureSqlStatementFormatter.kt`；seam 接线：`MapperXmlFormatter.kt`、`entry/ReformatCodeEntryListener.kt`。
 - 测试：`src/test/kotlin/.../sql/PureSqlStatementFormatterTest.kt`（纯 JUnit）、`sql/PureSqlStatementFormatterPlatformTest.kt`（平台，继承 `MybatisPlatformTestBase`）。
 - 接入要点与命令：`/home/shuora/.cache/msf-agent/notes/14-sql-layer.md`。
+
+## 追加（issue #36，2026-12-10）
+
+岛 detached 文档的生命周期：生产引擎 `TempSqlSqlIslandEngine` 持有一个 `TempSqlDocumentSession`，在一次格式化运行内复用同一个 detached `.sql` PSI 文件；这是引擎实例内状态，不是跨运行缓存，也没有静态持有。复用只发生在文本交换层面（`viewProvider.document` → `doPostponedOperationsAndUnblockDocument` → `document.setText` → `commitDocument`）；平台 reformat 每次仍在该文件上重新执行。缓存文件失效、文本交换失败或 reformat 失败时立即退回新建 detached 文件。岛结果的失败边界、占位符锚定和幂等契约与 #11 / #15 / #17 保持不变：一次撤销单位、真实文档单写命令归 `FormatSession` 所有、失败保持原始字节、逐岛失败不扩散到兄弟岛。

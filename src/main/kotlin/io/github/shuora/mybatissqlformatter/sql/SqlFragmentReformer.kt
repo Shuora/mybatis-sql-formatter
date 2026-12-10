@@ -6,6 +6,7 @@ import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 
 /**
  * Wrapped-fragment reform pipeline for issue #25 ("`<sql>` 片段包裹格式化", ADR-0016 §12).
@@ -77,7 +78,7 @@ internal object SqlFragmentReformer {
     ): String? {
         if (raw.isBlank()) return ""
 
-        val masked = PlaceholderGuard.mask(raw)
+        val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(raw) }
         val wrapped = WRAP_PREFIX + masked.masked + WRAP_SUFFIX
 
         val outcome = try {
@@ -107,19 +108,21 @@ internal object SqlFragmentReformer {
             return null
         }
 
-        val backfill = TokenAnchoredBackfill.backfill(masked.masked, list, BackfillPolicy.SQL_WORD_CASE)
-        val backfilledMasked = when (backfill) {
-            is BackfillResult.Success -> backfill.text
-            is BackfillResult.Failure -> {
-                sink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
-                return null
+        return FormatPerfTracer.measure("SQL_BACKFILL") {
+            val backfill = TokenAnchoredBackfill.backfill(masked.masked, list, BackfillPolicy.SQL_WORD_CASE)
+            val backfilledMasked = when (backfill) {
+                is BackfillResult.Success -> backfill.text
+                is BackfillResult.Failure -> {
+                    sink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
+                    return@measure null
+                }
             }
-        }
 
-        // A restore round-trip failure returns null silently, mirroring SqlIslandReformer: the
-        // original fragment is kept; the #29 record for that narrow path stays with the shared
-        // island pipeline's existing semantics.
-        return PlaceholderGuard.restore(backfilledMasked, masked.placeholders)
+            // A restore round-trip failure returns null silently, mirroring SqlIslandReformer: the
+            // original fragment is kept; the #29 record for that narrow path stays with the shared
+            // island pipeline's existing semantics.
+            PlaceholderGuard.restore(backfilledMasked, masked.placeholders)
+        }
     }
 
     /**

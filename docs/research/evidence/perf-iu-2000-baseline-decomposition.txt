@@ -1,0 +1,58 @@
+# Issue #36 baseline segment decomposition — Ultimate 2026.2.6, 2000-line Mapper
+# Date: 2026-12-10 (session time) ; parent issue: #30 / #36
+# Worktree: /home/shuora/.cache/msf-agent/wt/t36 ; branch: ticket/36-perf-iu-2000
+#
+# Machine and run口径
+# --------------------
+# - Host: 16 cores, 9 GB RAM; WSL2 Ubuntu; JDK 25; gw /home/shuora/.cache/msf-agent/bin/gw (flock-serialized).
+# - Platform: IU IU-262.13037.15 at /home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 (Database Tools and SQL attached).
+#   IC at /home/shuora/.local/ide-ic (no SQL plugin, sqlSupport=false).
+# - Fixture: MapperFixtureSupport.benchmarkMapper(430) = 1986 lines, 430 elements, 356 top-level statements.
+# - Gate口径: 1 cold sample + 2 untimed warmup + 5 timed warm reps; segments are cumulative over the 6
+#   formatter passes recorded by the internal FormatPerfTracer (disabled, zero-cost off the production path).
+# - Benchmark口径 (canonical, FormatPerformanceBenchmarkTest): 3 warmup + 7 reps; raw record kept in
+#   progress-cancel-perf-iu-post17.txt: median 3155 ms, p95/worst 4177 ms, idempotent=true.
+#
+# Hypothesis under test (issue hint): per-island creation of a temporary detached `.sql` PSI file plus
+# platform formatter init dominates the wall time (~11 ms/statement). The decomposition below was taken
+# before any #36 optimization, on integration HEAD 2631043. Segment raw record was overwritten by later
+# gate runs; totals here are reconstructed from the session trace record captured before optimization.
+
+## Pre-optimization segment table (cumulative over 6 passes; per-pass = total / 6)
+
+| Segment            | Role                                                       | Total (6 passes) | Calls | Per-pass | Single-call max |
+|--------------------|------------------------------------------------------------|------------------|-------|----------|-----------------|
+| DETECT             | MapperXmlDetector gate                                     | 2 ms             | 6     | 0.3 ms   | 0 ms            |
+| SQL_SCAN           | PureSqlStatementFormatter region collect + classify        | 6 ms             | 6     | 1.0 ms   | 1 ms            |
+| SQL_PSI_CREATE     | per-island detached `.sql` PsiFile creation                | 657 ms           | 3312  | 109.5 ms | —               |
+| SQL_REFORMAT      | platform CodeStyleManager.reformat on detached `.sql`      | 3571 ms          | 3312  | 595.2 ms | —               |
+| SQL_DIALECT        | detached-file dialect display-name reflection              | 44 ms            | 3312  | 7.3 ms   | —               |
+| SQL_MASK           | PlaceholderGuard mask pass                                 | 3 ms             | 1764  | 0.5 ms   | —               |
+| SQL_BACKFILL       | TokenAnchoredBackfill on SQL islands                       | 21 ms            | 2136  | 3.5 ms   | —               |
+| SQL_REASSEMBLY     | SQL layer dynamic-body / chunk reassembly loop (outer)      | 630 ms           | 6     | 105.0 ms | —               |
+| DYNAMIC_BODY       | DynamicStatementFormatter.formatBody (outer; nested SQL RF) | 626 ms          | 366   | 104.3 ms | —               |
+| XML_PSI_CREATE     | detached XML PsiFile creation                              | 33 ms            | 6     | 5.5 ms   | —               |
+| XML_REFORMAT      | platform CodeStyleManager.reformat on detached XML fragment| 10706 ms         | 6     | 1784.3 ms| 1834 ms         |
+| XML_HOST           | whole XML layer host call (XML_PSI_CREATE + XML_REFORMAT)  | 10745 ms         | 6     | 1790.8 ms| 1840 ms         |
+| XML_BACKFILL       | TokenAnchoredBackfill on XML fragment                      | 8 ms             | 6     | 1.3 ms   | 3 ms            |
+
+## Reading
+
+- The per-island detached `.sql` PSI creation costs ~0.20 ms/call (657 ms / 3312), NOT ~11 ms/statement;
+  the "temporary file + PSI build fixed overhead dominates" hypothesis is **not confirmed** by the tracer.
+- The SQL platform reformat itself is ~1.08 ms/call (3571 ms / 3312).
+- The largest attributed segment is the XML platform reformat on the SQL-layer output fragment
+  (XML_REFORMAT ~1.78 s/pass); the XML PSI file creation itself is ~5.5 ms/pass.
+- The pure-Kotlin SQL guard mask, SQL backfill and SQL scan together account for < 10 ms over all six
+  passes; they are not hotspots.
+- Segment totals overlap (SQL_REASSEMBLY and DYNAMIC_BODY contain nested SQL_REFORMAT work), so they do
+  not sum to plan wall time.
+
+## Wall-time layer attribution (isolation probe, same fixture, 2 warmup + 5 reps)
+
+| Layer configuration        | Median wall time (warm reps) | Notes |
+|-----------------------------|------------------------------|-------|
+| none                        | 2-4 ms                       | platform/no-op control |
+| SQL layer only              | 765-843 ms                   | production TempSqlSqlIslandEngine, XML host disabled |
+| XML layer only (original)   | ~110 ms                      | detached XML formatter on the untouched original body |
+| SQL layer + XML layer       | 2533-2930 ms                 | production chain; non-additive interaction ~1.8 s appears only after the SQL detached-PSI path, around the XML detached reformat |
