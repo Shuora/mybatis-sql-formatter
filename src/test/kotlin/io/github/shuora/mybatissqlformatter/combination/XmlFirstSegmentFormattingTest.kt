@@ -151,6 +151,56 @@ class XmlFirstSegmentFormattingTest {
     }
 
     @Test
+    fun `rebuilt multi-line sql segment preserves the next sibling tag xml layer indent`() {
+        val host = RecordingHost()
+        val engine = RecordingEngine { masked ->
+            if (masked.contains("x")) {
+                SqlIslandOutcome.Available(masked, "Generic")
+            } else {
+                SqlIslandOutcome.Available("SELECT id\nFROM users", "Generic")
+            }
+        }
+        val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), host)
+
+        val output = formatter.format(INPUT_SIBLING_INDENT, xmlStyle, sqlStyle)
+
+        assertEquals(2, engine.islands.size)
+        assertTrue(
+            "the sibling <where> stays one indent deeper than <select>",
+            output.contains("\n        <where>"),
+        )
+        assertTrue(
+            "the nested <if> stays one indent deeper than <where>",
+            output.contains("\n            <if test=\"x != null\">"),
+        )
+        PlaceholderConservation.assertConserved("sibling tag indent", INPUT_SIBLING_INDENT, output)
+
+        val second = formatter.format(output, xmlStyle, sqlStyle)
+        assertEquals("second pass must be byte-for-byte stable", output, second)
+    }
+
+    @Test
+    fun `text islands on both sides of an opaque include reach the engine in document order`() {
+        val host = RecordingHost()
+        val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
+        val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), host)
+
+        val output = formatter.format(INPUT_INCLUDE_SIBLINGS, xmlStyle, sqlStyle)
+
+        assertEquals(2, engine.islands.size)
+        assertTrue("segment before <include> reaches the engine", engine.islands[0].contains("SELECT"))
+        assertTrue("segment after <include> reaches the engine", engine.islands[1].contains("WHERE"))
+        assertTrue("include markup never reaches the SQL engine", engine.islands.none { it.contains("<include") })
+        assertTrue("before-include SQL is normalized by the engine", output.contains("SELECT a, b FROM t"))
+        assertTrue("after-include SQL reaches the engine", output.contains("WHERE c = #{c}"))
+        assertTrue(output.contains("""<include refid="cols"/>"""))
+        PlaceholderConservation.assertConserved("islands around <include>", INPUT_INCLUDE_SIBLINGS, output)
+
+        val second = formatter.format(output, xmlStyle, sqlStyle)
+        assertEquals("second pass must be byte-for-byte stable", output, second)
+    }
+
+    @Test
     fun `inline sql keeps the shared tag lines and aligns continuation to the head column`() {
         val host = RecordingHost()
         val engine = RecordingEngine {
@@ -326,6 +376,24 @@ class XmlFirstSegmentFormattingTest {
         val INPUT_INLINE_SHARED_LINES = """
             <mapper namespace="com.example.Mapper">
                 <select id="inline"><if test="x != null">AND x = #{x}</if></select>
+            </mapper>
+        """.trimIndent()
+
+        val INPUT_INCLUDE_SIBLINGS = """
+            <mapper namespace="com.example.Mapper">
+                <select id="includeIslands">SELECT   a,   b   FROM t <include refid="cols"/> WHERE c = #{c}</select>
+            </mapper>
+        """.trimIndent()
+
+        val INPUT_SIBLING_INDENT = """
+            <mapper namespace="com.example.Mapper">
+                <select id="siblingIndent" resultType="map">
+                    SELECT id
+                    FROM users
+                    <where>
+                        <if test="x != null">AND x = #{x}</if>
+                    </where>
+                </select>
             </mapper>
         """.trimIndent()
 

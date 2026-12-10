@@ -111,6 +111,7 @@ class PureSqlStatementFormatter(
         val sourceRaw: String,
         val parentOpenT: Int,
         val ownerOpenT: Int,
+        val followedBySibling: Boolean,
     )
 
     private sealed class PlanNode {
@@ -159,7 +160,8 @@ class PureSqlStatementFormatter(
         if (sourceNodes.size != targetNodes.size) return null
         val nodes = mutableListOf<PlanNode>()
         val segments = mutableListOf<Segment>()
-        for ((s, t) in sourceNodes.zip(targetNodes)) {
+        for ((nodeIndex, paired) in sourceNodes.zip(targetNodes).withIndex()) {
+            val (s, t) = paired
             when {
                 s is SideNode.Text && t is SideNode.Text -> {
                     if (s.nonblank != t.nonblank) return null
@@ -174,6 +176,7 @@ class PureSqlStatementFormatter(
                         sourceRaw = raw,
                         parentOpenT = parentOpenT,
                         ownerOpenT = ownerOpenT,
+                        followedBySibling = nodeIndex + 1 < sourceNodes.size,
                     )
                     segments += segment
                     nodes += PlanNode.Ref(segments.size - 1)
@@ -273,8 +276,9 @@ class PureSqlStatementFormatter(
      * non-blank line keeps the segment's own text after its leading gap is dropped, then receives
      * the Base Column prefix. A segment that shares the open tag's line keeps that shared leading
      * context on its first line; continuation lines are aligned to the segment head's current
-     * column instead of parent indentation plus one unit. A segment that shares the close tag's
-     * line keeps that trailing markup on the last line.
+     * column instead of parent indentation plus one unit. The trailing gap belongs to the following
+     * sibling tag: a sibling keeps the XML Layer's one-level-deep indent, while the closing tag
+     * keeps the parent indent. Inline-only tail whitespace is copied from the target slice.
      */
     private fun shiftSegment(reformed: String, segment: Segment, xmlText: String, xmlStyle: XmlCodeStyle): String {
         val parentIndent = lineIndentBefore(xmlText, segment.parentOpenT)
@@ -295,20 +299,25 @@ class PureSqlStatementFormatter(
                 else -> base + line.trimStart()
             }
         }.joinToString("\n")
+        val targetSlice = xmlText.substring(segment.tStart, segment.tEnd)
+        val trailingIndent = if (segment.followedBySibling) parentIndent + xmlStyle.indentUnit() else parentIndent
+        val trailingGap = if (tailInline) trailingWhitespace(targetSlice) else "\n$trailingIndent"
         return buildString {
             if (!headInline) append("\n")
             append(sql)
-            if (!tailInline) append("\n").append(parentIndent)
+            append(trailingGap)
         }
     }
 
     private fun sharesLineAtHead(raw: String): Boolean =
         raw.takeWhile { it.isWhitespace() }.none { it == '\n' || it == '\r' }
 
-    private fun sharesLineAtTail(raw: String): Boolean {
-        val lastNonBlank = raw.indexOfLast { !it.isWhitespace() }
-        if (lastNonBlank < 0) return false
-        return raw.substring(lastNonBlank + 1).none { it == '\n' || it == '\r' }
+    private fun sharesLineAtTail(raw: String): Boolean =
+        raw.reversed().takeWhile { it.isWhitespace() }.none { it == '\n' || it == '\r' }
+
+    private fun trailingWhitespace(text: String): String {
+        val lastNonBlank = text.indexOfLast { !it.isWhitespace() }
+        return if (lastNonBlank < 0) text else text.substring(lastNonBlank + 1)
     }
 
     private fun inlineBasePrefix(

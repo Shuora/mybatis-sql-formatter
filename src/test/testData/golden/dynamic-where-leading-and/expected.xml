@@ -4,6 +4,6 @@
     <select id="whereLeadingAnd" resultType="com.example.User">
         SELECT id
         FROM users
-    <where>AND a = #{a} AND b = #{b}</where>
+        <where>AND a = #{a} AND b = #{b}</where>
     </select>
 </mapper>

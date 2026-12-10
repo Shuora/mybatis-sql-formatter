@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.mapper.IncludeMapper">
-    <sql id="userColumns">
-        SELECT u.id, u.user_name
-        FROM users u
-    </sql>
+    <sql id="userColumns">SELECT u.id, u.user_name
+                          FROM users u</sql>
     <select id="selectSelfClose" resultType="com.example.User">
         SELECT u.id, u.user_name
         FROM users u

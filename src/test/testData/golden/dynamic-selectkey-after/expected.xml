@@ -6,7 +6,7 @@
         SET user_name = #{userName},
         email     = #{email}
         WHERE id = #{id}
-    <selectKey keyProperty="id" order="AFTER" resultType="java.lang.Integer" databaseId="mysql">
+        <selectKey keyProperty="id" order="AFTER" resultType="java.lang.Integer" databaseId="mysql">
             SELECT LAST_INSERT_ID()
         </selectKey>
     </update>

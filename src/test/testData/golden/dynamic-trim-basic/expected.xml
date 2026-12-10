@@ -4,7 +4,7 @@
     <select id="trimBasic" resultType="com.example.User">
         SELECT id
         FROM users
-    <trim prefix="WHERE" suffixOverrides=",">
+        <trim prefix="WHERE" suffixOverrides=",">
             AND status = #{status},
             AND deleted = false,
         </trim>

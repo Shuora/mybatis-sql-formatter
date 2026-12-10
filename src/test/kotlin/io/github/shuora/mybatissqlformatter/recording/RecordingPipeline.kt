@@ -124,6 +124,7 @@ object RecordingPipeline {
         val sourceRaw: String,
         val parentOpenT: Int,
         val ownerOpenT: Int,
+        val followedBySibling: Boolean,
     )
 
     private sealed class PNode {
@@ -164,7 +165,8 @@ object RecordingPipeline {
         if (sourceNodes.size != targetNodes.size) return null
         val nodes = mutableListOf<PNode>()
         val segments = mutableListOf<Segment>()
-        for ((s, t) in sourceNodes.zip(targetNodes)) {
+        for ((nodeIndex, paired) in sourceNodes.zip(targetNodes).withIndex()) {
+            val (s, t) = paired
             when {
                 s is SideNode.Text && t is SideNode.Text -> {
                     if (s.nonblank != t.nonblank) return null
@@ -179,6 +181,7 @@ object RecordingPipeline {
                         sourceRaw = raw,
                         parentOpenT = parentOpenT,
                         ownerOpenT = ownerOpenT,
+                        followedBySibling = nodeIndex + 1 < sourceNodes.size,
                     )
                     segments += segment
                     nodes += PNode.Ref(segments.size - 1)
@@ -273,10 +276,16 @@ object RecordingPipeline {
                 else -> base + line.trimStart()
             }
         }.joinToString("\n")
+        val trailingIndent = if (segment.followedBySibling) {
+            RecordingBaseColumn.baseIndent(parentIndent, xmlStyle, style)
+        } else {
+            parentIndent
+        }
+        val trailingGap = if (tailInline) trailingWhitespace(targetSlice) else "\n$trailingIndent"
         return buildString {
             if (!headInline) append("\n")
             append(sql)
-            if (!tailInline) append("\n").append(parentIndent)
+            append(trailingGap)
         }
     }
 
@@ -447,10 +456,12 @@ object RecordingPipeline {
     private fun sharesLineAtHead(raw: String): Boolean =
         raw.takeWhile { it.isWhitespace() }.none { it == '\n' || it == '\r' }
 
-    private fun sharesLineAtTail(raw: String): Boolean {
-        val lastNonBlank = raw.indexOfLast { !it.isWhitespace() }
-        if (lastNonBlank < 0) return false
-        return raw.substring(lastNonBlank + 1).none { it == '\n' || it == '\r' }
+    private fun sharesLineAtTail(raw: String): Boolean =
+        raw.reversed().takeWhile { it.isWhitespace() }.none { it == '\n' || it == '\r' }
+
+    private fun trailingWhitespace(text: String): String {
+        val lastNonBlank = text.indexOfLast { !it.isWhitespace() }
+        return if (lastNonBlank < 0) text else text.substring(lastNonBlank + 1)
     }
 
     private fun inlineBasePrefix(

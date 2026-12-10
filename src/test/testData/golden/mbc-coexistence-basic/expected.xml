@@ -15,7 +15,7 @@
     <select id="selectByCondition" resultType="com.example.User">
         SELECT id, name
         FROM users
-    <where>
+        <where>
             <if test="name != null">AND name = #{name}</if>
             <if test="status != null">AND status = #{status}</if>
         </where>

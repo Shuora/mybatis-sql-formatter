@@ -160,6 +160,8 @@ class MbcCoexistencePlatformTest : MybatisPlatformTestBase() {
             if (Files.exists(expectedFile)) {
                 val expected = Files.readString(expectedFile, StandardCharsets.UTF_8)
                 if (expected != afterFirst) failGolden(GOLDEN_CASE, expected, afterFirst)
+                assertTagColumn(afterFirst, "<where>", 8)
+                assertTagColumn(afterFirst, "<if ", 12)
             }
         }
 
@@ -305,6 +307,13 @@ class MbcCoexistencePlatformTest : MybatisPlatformTestBase() {
         project.javaClass.getMethod("getService", Class::class.java).invoke(project, serviceClass)
     } catch (_: Throwable) {
         null
+    }
+
+    private fun assertTagColumn(output: String, tagPrefix: String, expectedColumn: Int) {
+        val line = output.lines().firstOrNull { it.trimStart().startsWith(tagPrefix) }
+        requireNotNull(line) { "tag '$tagPrefix' was not found in MBC golden output" }
+        val actualColumn = line.takeWhile { it == ' ' }.length
+        assertEquals("MBC golden $tagPrefix tag column", expectedColumn, actualColumn)
     }
 
     private fun failGolden(case: String, expected: String, actual: String): Nothing {
