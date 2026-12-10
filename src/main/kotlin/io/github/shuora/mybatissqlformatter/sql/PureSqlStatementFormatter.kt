@@ -239,7 +239,7 @@ class PureSqlStatementFormatter(
                         val reformedIsland = reformed[index]
                         when {
                             reformedIsland == null -> entry.target.body
-                            sqlUnchanged(raw, reformedIsland) -> raw
+                            sqlUnchanged(raw, reformedIsland) -> entry.target.body
                             else -> shiftToBase(reformedIsland, entry.target, xmlText, xmlStyle)
                         }
                     }

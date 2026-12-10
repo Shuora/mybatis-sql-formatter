@@ -1,13 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.mapper.PlaceholderMapper">
-    <select id="selectWithPlaceholders" resultMap="userResultMap">
-        SELECT id, user_name
-        FROM users
-        WHERE id = #{id}
-        AND name = #{ user.name }
-        AND tenant = #{tenant,jdbcType=BIGINT,mode=IN}
-        ORDER BY ${orderByColumn}
+    <select id="selectWithPlaceholders" resultMap="userResultMap">SELECT id, user_name FROM users WHERE id = #{id} AND
+        name = #{ user.name } AND tenant = #{tenant,jdbcType=BIGINT,mode=IN} ORDER BY ${orderByColumn}
     </select>
     <select id="selectWithForeach" resultType="map">SELECT id FROM users WHERE id IN
         <foreach collection="ids" item="item" open="(" close=")" separator=",">#{item.id}</foreach>

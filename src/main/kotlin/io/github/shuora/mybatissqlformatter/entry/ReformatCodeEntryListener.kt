@@ -15,6 +15,8 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.VirtualFile
+import java.util.Collections
+import java.util.WeakHashMap
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.failure.DefaultFormatFailureReporter
@@ -77,6 +79,38 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
     private val failureReporter: FormatFailureReporter = DefaultFormatFailureReporter,
 ) : AnActionListener {
 
+    /**
+     * The standard ReformatCode processor applies the platform's own XML layout before this
+     * `afterActionPerformed` listener runs. The XML-first seam derives tag layout and the SQL Base
+     * Column from the input document, so formatting the post-processor Document would make the
+     * entry a second pass over platform output and diverge from the same-runtime direct chain.
+     * Capture the pre-action source and selection; the post-action write still happens after the
+     * platform action, as required by ADR-0007 §4.
+     */
+    private val preActionState = Collections.synchronizedMap(WeakHashMap<Editor, PreReformatState>())
+
+    override fun beforeActionPerformed(action: AnAction, event: AnActionEvent) {
+        try {
+            if (ActionManager.getInstance().getId(action) != IdeActions.ACTION_EDITOR_REFORMAT) return
+            val context = ApplicationManager.getApplication().runReadAction(Computable {
+                EntryContext(
+                    project = event.getData(CommonDataKeys.PROJECT),
+                    editor = event.getData(CommonDataKeys.EDITOR),
+                    file = event.getData(CommonDataKeys.VIRTUAL_FILE),
+                )
+            })
+            val editor = context.editor ?: return
+            val file = context.file ?: return
+            if (!isXmlFile(file)) return
+            preActionState[editor] = PreReformatState(
+                original = editor.document.text,
+                selection = selectionRange(editor),
+            )
+        } catch (t: Throwable) {
+            logger.warn("Mybatis SQL Formatter: ReformatCode pre-action snapshot failed; Document untouched", t)
+        }
+    }
+
     override fun afterActionPerformed(
         action: AnAction,
         event: AnActionEvent,
@@ -117,7 +151,9 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         if (!isXmlFile(file)) return
 
         val document = editor.document
-        val original = document.text
+        val preState = preActionState.remove(editor)
+        val original = preState?.original ?: document.text
+        val selection = preState?.selection ?: selectionRange(editor)
 
         // 4. Mapper content gate on raw Document text.
         if (!MapperXmlDetector.isMapperXml(original)) return
@@ -139,7 +175,6 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         // constructed here (the pure seam never sees a Project); the SQL Layer degrades to the
         // original text when SQL support is absent or formatting fails.
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project), failureSink)
-        val selection = selectionRange(editor)
 
         FormatSession(project, taskRunner, fileKey, failureReporter).run { indicator ->
             val progress = IndicatorFormatProgress(indicator)
@@ -154,9 +189,19 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
             // to know about #30 progress.
             val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql, sqlFormatter)
 
-            when (val scope = SelectionResolver.resolve(original, selection)) {
+            val resolvedScope = SelectionResolver.resolve(original, selection)
+            // Region edits are offsets into the pre-action source. If the platform ReformatCode
+            // processor moved offsets before this listener ran, fall back to the whole-document
+            // replacement instead of splicing stale ranges into the current Document.
+            val scope = if (resolvedScope is SelectionScope.Regions && document.text != original) {
+                SelectionScope.WholeFile
+            } else {
+                resolvedScope
+            }
+
+            when (scope) {
                 SelectionScope.WholeFile -> {
-                    if (formatted == original) FormatSession.Result.Unchanged
+                    if (formatted == document.text) FormatSession.Result.Unchanged
                     else FormatSession.Result.Changed { document.setText(formatted) }
                 }
                 is SelectionScope.Regions -> {
@@ -201,6 +246,11 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         val project: Project?,
         val editor: Editor?,
         val file: VirtualFile?,
+    )
+
+    private data class PreReformatState(
+        val original: String,
+        val selection: IntRange?,
     )
 
     private companion object {

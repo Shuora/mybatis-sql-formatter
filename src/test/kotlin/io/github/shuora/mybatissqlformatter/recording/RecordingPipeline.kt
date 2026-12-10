@@ -133,11 +133,11 @@ object RecordingPipeline {
         if (engineSql.isBlank()) return target.body
 
         val outcome = runCommand(project) { TempSqlDocumentFormatter.format(project, engineSql) }
-        val available = outcome as? TempSqlDocumentFormatter.Result.Available ?: return rawBody
+        val available = outcome as? TempSqlDocumentFormatter.Result.Available ?: return target.body
         val formatted = available.formattedText
-        if (formatted.trim() == engineSql.trim()) return rawBody
+        if (formatted.trim() == engineSql.trim()) return target.body
 
-        val restored = RecordingPlaceholderMask.restore(formatted, masked.placeholders) ?: return rawBody
+        val restored = RecordingPlaceholderMask.restore(formatted, masked.placeholders) ?: return target.body
 
         val parentIndent = RecordingBaseColumn.lineIndentBefore(formattedBody, target.openStart)
         val base = RecordingBaseColumn.baseIndent(parentIndent, xmlStyle, style)

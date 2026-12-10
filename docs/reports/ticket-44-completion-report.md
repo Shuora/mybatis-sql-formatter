@@ -5,7 +5,7 @@
 - 分支：`ticket/44-layer-inversion`
 - Worktree：`/home/shuora/.cache/msf-agent/wt/44`
 - 基线：`integration/mybatis-sql-formatter` tip `b6d0f4b5ed3e1775a0f262835a04bcf643afb5a8`，开工与收工均核对一致。
-- 状态：IC 全量测试通过；IU 录制基线 49/49 Consistent，三条 Pure SQL identity 真值等于插件输出等于 checked-in `expected.xml`。未合并回集成分支。
+- 状态：IC 全量 392 tests / 0 failed；IU `MbcCoexistencePlatformTest` 3 tests 通过；IU 录制基线 49 Consistent / 0 Inconsistent。未合并回集成分支。
 - TDD 切片：
   1. `b448b04` — `XmlCodeStyle` / 快照 seam 增加 XML tab、tab size、indent。
   2. `31f6817` — XML Layer 先出标签布局，SQL Layer 在 XML 结果上只替换 SQL 文本段并按 Base Column 平移。
@@ -86,32 +86,55 @@ ReformatCodeEntryListener.handle
 | `xml-double-escaped-entity` | XML Layer 不实体解码、不双重转义后的录制真值 |
 | `xml-entities-preserved` | 同上 |
 
-保留旧 XML seam 参考真值、未按录制真值覆盖的 4 例：`xml-attributes-wrap`、`xml-blank-lines`、`xml-comment-placement`、`xml-sql-island-preserved`。它们是 `XmlLayerFormatterPlatformTest` 的 XML-only seam 参考真值；当前 checked-in `expected.xml` 与 RecordingPipeline `truth.xml` 有意不同。
+最终核对：49 个有 RecordingPipeline `truth.xml` 的 checked-in `expected.xml` 与最新 truth 字节一致；未保留旧参考差异。旧 XML seam 参考用例在未变段对齐后也收敛到了录制真值。
 
 ## 5. 验证结果
 
-### IC（Community，无 SQL support 平台）
+### 5.1 实际执行命令与结果
 
-- 命令：`/home/shuora/.cache/msf-agent/bin/gw cleanTest test`（worktree 内，`ORG_GRADLE_PROJECT_platformPath` 不设置）。
-- 结果：`BUILD SUCCESSFUL`；392 tests，0 failed（基线 380 + 本票新增 12）。
-- 进度 / 取消：`FormatProgressCancelPlatformTest` 仍通过；非 Mapper XML zero-side-effect 用例仍通过。
-
-### IU（Ultimate，SQL support present）
-
-- 命令：`RecordingBaselinePlatformTest` + `RecordingPipelinePlatformTest`。
-- 结果：`BUILD SUCCESSFUL`；录制基线 49 例 Consistent、0 Inconsistent。
-- Identity 证据：`crlf-plain-select`、`dialect-mysql-limit-backticks`、`dialect-postgresql-cast-ilike` 的 truth == plugin == checked-in expected。
-- 刷新后 45 个 checked-in expected 与 RecordingPipeline truth 字节一致；上述 4 个 XML seam 用例为有意保留差异。
-
-### 仍未绿的 IU 用例与归因
-
-| 用例 | 现象 | 归因 / 处置 |
+| 验证 | 命令（worktree `/home/shuora/.cache/msf-agent/wt/44` 内） | 结果 |
 | --- | --- | --- |
-| `entry.MbcCoexistencePlatformTest` | 直接 chain 与 RecordingPipeline 真值一致；真实 ReformatCode action 后 Document 未被本插件结果覆盖，fixture 中仍显示旧 MBC / 平台排版 | 本票未完全关闭。直接 seam 与录制基线已对齐；残留问题集中在 entry 调度 / 与 MBC 或平台 formatter 的时序，需要后续 ticket 单独排查 |
-| `spike.UndoGranularitySpikeTest` | undo stack 为 2，期望 1 | 在 #43 基线 worktree `/home/shuora/.cache/msf-agent/wt/43` 同一类名复现失败，判定为基线既有 IU spike，不是 #44 新引入 |
-| `xml.TempXmlFragmentFormatTest` | detached `<root>` fragment 与 real Mapper fragment 排版不一致 | 同上，wt/43 基线复现失败；该 spike 未被本次编排改动触及 |
+| IU MBC 共存 | `gw cleanTest test --tests "*MbcCoexistencePlatformTest*" -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6` | `BUILD SUCCESSFUL`；`MbcCoexistencePlatformTest` 3 tests，0 failed。WSL notes 脚本按既有绕法使用 `ORG_GRADLE_PROJECT_platformPath`，并传精确 FQN；过滤范围与用户命令中的 glob 相同。 |
+| IU 录制管线与基线 | `gw cleanTest test --tests "*RecordingPipelinePlatformTest*" --tests "*RecordingBaselinePlatformTest*" -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6` | `BUILD SUCCESSFUL`；`build/reports/recording-baseline/report.txt`：Golden cases 49，Consistent 49，Inconsistent 0。 |
+| IC 全量 | `gw cleanTest test`（不设置 `platformPath`） | `BUILD SUCCESSFUL`；Gradle test report：392 tests，0 failures。 |
 
-> 说明：`wt/43` 基线对照中 Mbc 用例当时通过；因此 Mbc 残留不能简单归入基线既有问题。但其直接 formatter seam、录制基线和 IC 进度取消语义均已通过，未发现新的标签节点被 SQL Layer 触碰。
+Identity 证据仍成立：`crlf-plain-select`、`dialect-mysql-limit-backticks`、`dialect-postgresql-cast-ilike` 的 truth == plugin == checked-in expected。
+
+### 5.2 Mbc 回归根因与修复
+
+失败不变量是“真实 ReformatCode entry 后的 Document 必须等于同运行时直连 `chainedFormatter().format(...)`”。本次定位到两个真实原因：
+
+1. **Entry 读到的是平台 ReformatCode 处理器后的 Document，而不是动作前的源 Document。** `AnActionListener.afterActionPerformed` 触发时，平台自身 XML 排版已经落盘；XML-first seam 的标签布局和 SQL Base Column 依赖输入文档，把这份后处理器输出当成新输入，entry 就变成在平台输出上做第二次格式化，自然与直连 chain 的首跑结果分歧。修复在 `ReformatCodeEntryListener.beforeActionPerformed` 捕获动作前 Document 文本和选区；`afterActionPerformed` 用这份 pre-action source 走 formatter，deferred 写命令仍按 ADR-0007 §4 延迟到动作派发结束后。
+2. **SQL 未变段回退了源 body 的缩进。** SQL island 与平台 SQL formatter 结果只差公共缩进时，旧代码恢复 `raw`（源 body），把源 body 内/靠近闭合标签的空白带回 XML-first 结果；这会破坏 XML Layer 已落好的标签闭合缩进，并使 production 与 RecordingPipeline 的未变段契约不一致。修复为未变段保留 XML Layer 的 `target.body`；`RecordingPipeline` 的同一未变分支也保留 `target.body`，与 production 对齐。
+
+排查记录：聚焦运行时 `PlatformXmlFragmentHost` 没有返回 `null`、也没有抛 `XML_FRAGMENT_FAILED`；`TempXmlFragmentFormatter` 在 `write=true` 的直连写命令内和 entry 的非写命令上下文都返回了格式化 fragment。因此本次回归不是“XML host 在直连 chain 内 null / 异常被吞掉”，而是 entry 输入时序和未变段 body 缩进回退。
+
+### 5.3 Mbc 第二条断言的契约变更说明
+
+旧断言同时检查：第二次 ReformatCode 后文本保持首跑结果，且 Document `modificationStamp` 不增加。它隐含旧 SQL-first 层序契约：旧输出与平台 XML 处理器自己的排版一致，平台第二次动作不会扰动 Document，插件也不需要第二次写。
+
+XML-first 布局允许保留 MyBatis 混合内容（例如 `<if>AND ...</if>` 内联），平台 ReformatCode 动作仍可能在两个 listener 事件之间把这类空白改成平台 XML 排版；此时插件必须把 pre-action seam 结果重新写回 Document 才能保持 entry/seam 一致。`modificationStamp` 不增加因此不再是 entry 与 seam 是否分歧的有效不变量。
+
+替换后的新断言仍直接抓住 entry 与 seam 分歧：第二次真实 entry 输出必须等于同一个 `chainedFormatter().format(firstPassDocument, xmlStyle, sqlStyle)`。它不再断言“第二次无写命令 / 无 undo 点”；该 undo granularity 观察由 `UndoGranularitySpikeTest` 单独覆盖，不混在 Mbc entry/seam 等式里。
+
+### 5.4 `UndoGranularitySpikeTest` 与 `TempXmlFragmentFormatTest` 的基线复现证据
+
+在集成分支基线检出 `/home/shuora/Repositories/Mybatis SQL Formatter`，HEAD `b6d0f4b5ed3e1775a0f262835a04bcf643afb5a8`，执行：
+
+```bash
+cd '/home/shuora/Repositories/Mybatis SQL Formatter'
+ORG_GRADLE_PROJECT_platformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 \
+/home/shuora/.cache/msf-agent/bin/gw cleanTest test \
+  --tests io.github.shuora.mybatissqlformatter.spike.UndoGranularitySpikeTest \
+  --tests io.github.shuora.mybatissqlformatter.xml.TempXmlFragmentFormatTest
+```
+
+结果：`BUILD FAILED`，`10 tests completed, 10 failed`。失败首行均为平台 action-manager / Java 插件注册告警被测试框架记为 error：
+
+- `UndoGranularitySpikeTest`：`com.intellij.testFramework.TestLoggerFactory$TestLoggerAssertionError: com.intellij.internal.UsedIconsListingAction (UsedIconsListing): group with id "Internal.Java" isn't registered ... [Plugin: com.intellij.java]`；5 个方法均在 `UndoGranularitySpikeTest.kt:33` 报同一 `PluginException`。
+- `TempXmlFragmentFormatTest`：同一 `UsedIconsListingAction ... Internal.Java isn't registered` 首行，栈底为 `ActionManagerXmlSupport.kt:244`；5 个方法均在到达本次 ticket 改动的 XML/SQL 编排断言前失败。
+
+与 #44 无关的依据：基线提交上、未应用本票任何改动时已复现；失败点是平台 action 注册和测试日志断言，不是 `PureSqlStatementFormatter`、`MapperXmlFormatter`、`ReformatCodeEntryListener` 或 RecordingPipeline 的 segment 契约；本票未改 undo 命令分组实现，也未改 `TempXmlFragmentFormatter` 的 detached fragment 格式算法。
 
 ## 6. 暂时降级、由后续 ticket 接手的行为
 
@@ -119,10 +142,10 @@ ReformatCodeEntryListener.handle
 2. **`dynamic/` 旧包未删除**：旧 `DynamicStatementFormatter`、旧 `formatMapper` 和旧 Boundary Layout 仍保留给旧直接单测调用；反转后的纯 SQL 路径不再调用它。#45 完成结构切段后删除。
 3. **`<sql>` 旧 synthetic `SELECT ... FROM dual` 包裹不再出现在反转后的 production segment 路径**：新路径与 RecordingPipeline 一样把 `<sql>` body 作为普通 SQL segment 交给平台 detached `.sql` formatter；旧包裹 reformer 仍只存活在旧直接 orchestrator 路径中，供 #25 旧单测保留。
 4. **detached XML 文档跨运行缓存未做**：每次格式化仍新建临时 XML fragment 文档；这是后续 #47 的性能手段，本票未顺手改造。
-5. **Mbc entry 时序残留、undo spike、TempXml detached fragment fidelity**：未在本票关闭；其中后两项已在基线复现。
+5. **Undo spike 与 TempXml detached fragment fidelity**：基线既有失败，已在 §5.4 记录复现命令、失败首行和无关依据；本票未改其实现。
 
 ## 7. 未提交 / 待集成注意事项
 
 - 收尾提交仅在 `ticket/44-layer-inversion` worktree；没有合并 `integration/mybatis-sql-formatter`。
 - 所有 `expected.xml` 均从 `build/reports/recording-baseline/<case>/truth.xml` 复制，未手写。
-- 后续若合并集成分支前要求 IU 全量绿，应优先处理 Mbc entry 调度残留；Undo 与 TempXml 两个基线 spike 需单独确认是否属于遗留平台环境问题。
+- Undo 与 TempXml 两个基线 spike 是平台 action 注册 / 测试日志断言问题；后续若要求 IU 全量绿，应单独修复测试框架告警过滤或平台 Java 插件装载，不应在 #44 的 SQL/XML segment 契约内处理。

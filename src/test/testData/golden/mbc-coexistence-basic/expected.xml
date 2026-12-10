@@ -7,10 +7,10 @@
     </resultMap>
 
     <select id="selectById" resultType="com.example.User">
-SELECT id, name
-FROM users
-WHERE id = #{id}
-</select>
+        SELECT id, name
+        FROM users
+        WHERE id = #{id}
+    </select>
 
     <select id="selectByCondition" resultType="com.example.User">
         SELECT id, name FROM users
@@ -22,7 +22,6 @@ WHERE id = #{id}
     </select>
 
     <insert id="insertUser" parameterType="com.example.User">
-        INSERT INTO users (name, status)
-        VALUES (#{name}, #{status})
+        INSERT INTO users (name, status) VALUES (#{name}, #{status})
     </insert>
 </mapper>

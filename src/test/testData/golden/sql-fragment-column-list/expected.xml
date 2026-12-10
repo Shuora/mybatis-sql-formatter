@@ -1,7 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <mapper namespace="com.example.UserMapper">
-    <sql id="userColumns">
-        id
-        ,  ${prefix}user_name,   email
-    </sql>
+    <sql id="userColumns">id, ${prefix}user_name, email</sql>
 </mapper>

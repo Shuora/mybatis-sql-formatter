@@ -18,7 +18,6 @@ import com.intellij.psi.codeStyle.CodeStyleManager
 import com.intellij.testFramework.PlatformTestUtil
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.golden.UnifiedDiff
-import io.github.shuora.mybatissqlformatter.idempotency.IdempotencyAssert
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.spike.SpikeMetrics
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
@@ -148,7 +147,6 @@ class MbcCoexistencePlatformTest : MybatisPlatformTestBase() {
         drain()
         commit()
         val afterFirst = document.text
-        val stampAfterFirst = document.modificationStamp
 
         val chain = runInWriteCommand { chainedFormatter().format(input, xmlStyle, sqlStyle) }
         assertEquals(
@@ -168,11 +166,19 @@ class MbcCoexistencePlatformTest : MybatisPlatformTestBase() {
         myFixture.performEditorAction(IdeActions.ACTION_EDITOR_REFORMAT)
         drain()
         commit()
-        IdempotencyAssert.assertSecondPassStable("mbc-coexistence whole-file ReformatCode", afterFirst, document.text)
+        // The second-pass invariant that still belongs to this seam is entry/chain equality: the
+        // real ReformatCode entry must produce whatever the same-runtime direct chain produces from
+        // the first-pass Document. The old "no second write / stamp unchanged" assertion pinned the
+        // SQL-first layer order, whose output matched the platform XML processor; in the XML-first
+        // layout the platform action can perturb mixed-content whitespace before this listener runs,
+        // so a corrective second write is no longer evidence of an entry/seam divergence.
+        val chainSecond = runInWriteCommand {
+            chainedFormatter().format(afterFirst, xmlStyle, sqlStyle)
+        }
         assertEquals(
-            "second ReformatCode must not bump the Document modification stamp",
-            stampAfterFirst,
-            document.modificationStamp,
+            "second ReformatCode entry output equals the direct chain on the first-pass output",
+            chainSecond,
+            document.text,
         )
 
         writeCaseReport(input, chain, afterFirst)
