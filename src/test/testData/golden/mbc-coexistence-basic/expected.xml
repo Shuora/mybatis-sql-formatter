@@ -22,6 +22,7 @@
     </select>
 
     <insert id="insertUser" parameterType="com.example.User">
-        INSERT INTO users (name, status) VALUES (#{name}, #{status})
+        INSERT INTO users (name, status)
+        VALUES (#{name}, #{status})
     </insert>
 </mapper>
