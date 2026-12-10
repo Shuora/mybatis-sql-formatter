@@ -152,16 +152,47 @@ IU 目标集含本票新增 `MbcCoexistencePlatformTest` 3 例；其余为既有
 - **未取得** Settings 对话框下拉框显示 `No formatter` 的截图：unattended Xvfb 无 WM、键盘导航未在本票走完设置面板；本票不声称 UI 下拉已目视确认。
 - §4 的等价论证在 GUI 下得到补充：restriction 扩展在场、listener 入口被真实动作派发到达、整文件回填成功；`No formatter` 翻转本身未在 GUI 观测。
 
-### 9.5 GUI 下发现的两处 SEVERE 异常（本票未修生产代码）
+### 9.5 两处 SEVERE 异常：已在 issue #41 修复（读锁 + 指示器状态机）
 
-headless 355 用例未暴露，真实 GUI 下 `idea.log` 记录两处归属本插件的 SEVERE：
+#37 真机 GUI 采集在 `idea.log` 记录了两处归属本插件的 SEVERE（原始证据：`docs/research/evidence/mbc-gui-e2e/idea-log-excerpt.txt` 行 8–57、89–104）。issue #41 在本 worktree 修复这两处生产代码；修复方式、测试与验证证据记录在本节，GUI 复跑的未验证边界如实写明。
 
-1. **EDT 上未包 read action 读数据上下文**：`handle:99` 从 `event.getData(CommonDataKeys.VIRTUAL_FILE)` 取文件，`VirtualFileRule` → `PsiManager.findFile` 在 EDT 触发 `ThreadingAssertions.softAssertReadAccess`（摘录 8–57、89–93 行）。`softAssert` 只记录不中断，后台格式化任务仍启动并跑完、落盘结果正确；但按平台线程契约应把入口对 model 的读取包进 read action / WriteIntentReadAction。
-2. **indeterminate 指示器上设 fraction**：`IndicatorFormatProgress.update:29` 对 `BackgroundableProcessIndicator` 调 `indicator.fraction = done/total`，指示器未 `setIndeterminate(false)`，抛 `IllegalStateException`（摘录 94–103 行）。异常在 SQL island 进度上报路径上抛出；本次各 island 已在临时 PSI 上完成、XML 回填与 golden 一致，但进度条状态与后续 island 的进度上报可能受影响。
+#### 缺陷 1：EDT 上未包 read action 读取数据上下文
 
-未修的理由与边界：本票档位是复核入口是否被拦，不是修线程 / 进度缺陷；改生产代码需按工单要求说明不变量影响并复跑 IC 全量 355 + IU 目标集。两处缺陷的复现路径、堆栈与建议（入口读取包 read action；指示器先 `setIndeterminate(false)` 或仅在 determinate 时写 fraction）留在本节作为后续票输入。
+- 原现象：`ReformatCodeEntryListener.handle` 在 EDT 上直接 `event.getData(CommonDataKeys.VIRTUAL_FILE)`；`VirtualFileRule` → `PsiManager.findFile` 在 EDT 触发 `ThreadingAssertions.softAssertReadAccess`（原摘录 8–57、89–93，trace `handle:99`）。`softAssert` 只记录不中断，后台格式化任务仍启动跑完、落盘结果正确；但按平台线程契约，入口对 model 的读取必须在 read action 内完成。
+- 修复（`src/main/kotlin/io/github/shuora/mybatissqlformatter/entry/ReformatCodeEntryListener.kt`）：`PROJECT` / `EDITOR` / `VIRTUAL_FILE` 三个 `getData` 整体包进 `ApplicationManager.getApplication().runReadAction(Computable { EntryContext(...) })`（:105–111）；新增私有 `EntryContext` 数据类（:200–204）。
+- 不变量核对：read action 同步在调用线程执行、在后台 `FormatSession` 计划入队之前关闭——不引入新的线程切换；延迟单写命令、一次「Reformat Code」= 一次撤销单元的不变量不变；五道门禁（动作身份 + `isPerformed`、上下文齐全、XML 快筛、Mapper 内容判定、事务格式化）的判定顺序与结果不变；动作是否被本插件接管的判定结果不变。
+- 为何这条没有 headless 红→绿：fixture 下测试线程不在 EDT、平台线程断言被放松，`isReadAccessAllowed` 在 read action 外也返回 true；fake `DataContext` 的 `VIRTUAL_FILE` 规则不走 `PsiManager` 查找，探针在旧代码上同样通过（该断言已删除）。按任务允许，此处改用结构化论证 + GUI 日志证据：`runReadAction` 内满足 `assertReadAccess`；读取在调用线程同步完成、无后台任务穿插；门禁条件表达式未变。旧 GUI 堆栈仍是基线复现；修复后 GUI 未正向触达本入口（见本节「GUI 复跑状态」），故读锁修复在真实 GUI 下尚非正向观测。
 
-非致命噪音（不计入上述缺陷）：缺 `platform-daemon-plugin/jetbrainsd_linux_x86_64.tar.gz` 的 DaemonClient SEVERE、缺 `/run/user/1000/jb.station.sock` 的 StationSocketConnectionLoop、fsnotifier 不可执行、文件 watcher 警告、MBC「插件未激活」通知。
+#### 缺陷 2：indeterminate 指示器上写 fraction
+
+- 原现象：`IndicatorFormatProgress.update:29` 对起步 indeterminate 的 `BackgroundableProcessIndicator` 直接 `indicator.fraction = done/total`；平台 `AbstractProgressIndicatorBase.setFraction` 在 indeterminate 时记录带 `IllegalStateException` 附件的诊断（原摘录 94–104，trace `IndicatorFormatProgress.update:29`）。字节码口径：平台随后会自行 `setIndeterminate(false)` 并存 fraction，所以旧 GUI 落盘结果正确、仅日志有诊断。
+- 修复（`src/main/kotlin/io/github/shuora/mybatissqlformatter/entry/IndicatorFormatProgress.kt:27–41`）：`total > 0` 分支先 `if (indicator.isIndeterminate) indicator.setIndeterminate(false)`，再写 `fraction` 与 `text2`。既有进度检查点（计划前 / 计划后 / chunk 前 / XML host 前）、`checkCancelled()` 取消语义、阶段名、`done / total` 文本均未改变；`total <= 0` 仍保持指示器不动。
+- 状态机测试：`src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/IndicatorFormatProgressStateMachineTest.kt`，三个用例：
+  - `testFirstReportTransitionsToDeterminateBeforeFraction`：首份进度报告先 `setIndeterminate(false)`，之后才写 fraction；
+  - `testSecondUpdateStaysDeterminateWithoutRepeatingTransition`：第二次上报保持 determinate，不重复转换；
+  - `testNonPositiveTotalLeavesIndicatorUntouched`：`total <= 0` 不触碰指示器。
+  红：旧代码前两例在 `IllegalStateException` 失败（`red-test-run.txt`：2 failed，trace `IndicatorFormatProgressStateMachineTest.kt:58 / :74`）；绿：修复后 targeted 与全量通过（`green-targeted-test-run.txt`、`ic-full-build.txt`）。
+
+#### 验证结果（headless）
+
+- IC 全量 `gw cleanTest build --no-build-cache`：**366 tests，0 failures，0 errors**（基线 363 + 3 个状态机用例）。
+- IU 目标集（`-PplatformPath=...IU-2026.2.6`，Golden / Idempotency / Combination / Failure / Dialect / Crlf）：**113 tests，0 failures，0 errors**。
+- 幂等设施：**54 例**（golden 49 + fixture 3 + synthetic 2；pure-seam 23）两遍字节稳定，`build/reports/idempotency/matrix.txt`；既有 golden 零改动（`git diff --stat integration/mybatis-sql-formatter -- src/test/testData/golden` 为空）。
+- 范围核对：未新增扩展点 / 设置项 / `lang.formatter` 注册；生产代码未链接 `com.intellij.database.*`；未改动选择、SQL 岛、失败安全与占位符守恒语义。
+
+#### GUI 复跑状态（未取得正向验证，如实记录）
+
+脚本 `scripts/gui/run-mbc-gui-e2e.sh` 在本环境（Xvfb `:99`、IU-262.13037.15、MBC 3.7.3 预置）共跑三次：
+
+1. 第一次：Reformat Code 确认对话框（Options / Filters / Run / Cancel）滞留屏上，文件未格式化；
+2. 第二次：脚本原 `setsid` 启动使 pid 文件指向已退出的包装进程、真实 JVM 成为孤儿，下次启动被既有实例复用（idea.log 只追加 external-instance 行），入口未触达；
+3. 第三次：修复脚本进程回收（去掉 `setsid`、pid + `pkill -f platform-loader.jar` 双保险）并在快捷键前点击编辑器聚焦；插件装载 marker 正常出现（`Loaded custom plugins: Mybatis SQL Formatter (0.1.0), MyBatisCodeHelperPro (3.7.3+2321)`），但落盘 Mapper 与 golden 仍不一致；日志无本插件失败堆栈、无后台 runner 痕迹。
+
+两次缺陷签名在第三次采集的 `idea.log` 中均为 0（`gui-log-verdict.txt`），但因本插件入口在无人值守会话中未被正向触达，**该 0 不能作为修复后 GUI 正向验证**；#37 原始 severe 堆栈仍是唯一真机复现证据。阻塞点：Xvfb 无窗口管理器下，Reformat Code 确认对话框与索引期焦点时机不受控，键盘序列不能稳定把动作连同 editor 上下文送达本 listener；这属于 GUI 自动化保真度问题，不在本票生产修复范围，也未用 headless 结果冒充 GUI。证据：`docs/research/evidence/gui-severe-fixes/`（verdict、日志摘录、截图、before/after 与 golden diff、manifest、红/绿/IC/IU 控制台摘录）。
+
+#### 非致命噪音（不计入上述缺陷）
+
+缺 `platform-daemon-plugin/jetbrainsd_linux_x86_64.tar.gz` 的 DaemonClient SEVERE、缺 `/run/user/1000/jb.station.sock` 的 StationSocketConnectionLoop、fsnotifier 不可执行、文件 watcher 警告、MBC「插件未激活」通知。
 
 ### 9.6 Pro 功能：按范围调整跳过
 
@@ -169,12 +200,23 @@ MBC 补全项内容、Mapper 方法跳转解析、CRUD / 按方法名生成代�
 
 ### 9.7 复现命令与脚本边界
 
+issue #41 验证（worktree `ticket/41-gui-severe-fixes`，目录 `/home/shuora/.cache/msf-agent/wt/t41`）：
+
 ```bash
-cd /home/shuora/.cache/msf-agent/wt/t37
-bash scripts/gui/run-mbc-gui-e2e.sh
+cd /home/shuora/.cache/msf-agent/wt/t41
+# headless 全量
+/home/shuora/.cache/msf-agent/bin/gw cleanTest build --no-build-cache
+# IU 目标集
+/home/shuora/.cache/msf-agent/bin/gw cleanTest test --no-build-cache \
+  -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 \
+  --tests '*Golden*' --tests '*Idempot*' --tests '*Combination*' --tests '*Failure*' --tests '*Dialect*' --tests '*Crlf*'
+# GUI 复跑（无人值守保真度见 §9.5「GUI 复跑状态」）
+EVID="$PWD/docs/research/evidence/gui-severe-fixes" \
+RUNTIME=/home/shuora/.cache/msf-agent/gui-e2e-41/run \
+  bash scripts/gui/run-mbc-gui-e2e.sh
 ```
 
-脚本幂等：固定 runtime 目录、按 pid 停旧 IDE、覆盖写证据，不删除已提交证据；缺插件 zip 时先 `gw buildPlugin`，缺 MBC prepared 目录时先跑 `prepare-mbc-test-plugin.sh`。脚本内首启对话框键盘序列由 §9.2 手工步骤转写；本次提交的证据来自手工 GUI 会话，脚本的完整无人值守复跑未在本票二次采集。
+脚本幂等：固定 runtime 目录、按 pid + 进程名双保险停旧 IDE、覆盖写证据，不删除已提交证据；缺插件 zip 时先 `gw buildPlugin`，缺 MBC prepared 目录时先跑 `prepare-mbc-test-plugin.sh`。脚本内首启对话框键盘序列由 §9.2 手工步骤转写；#41 三次复跑均未取得入口正向触达（§9.5），GUI 端到端保真度留给后续在已登录 / 有 WM 环境的会话复核。
 
 ### 9.8 证据文件
 

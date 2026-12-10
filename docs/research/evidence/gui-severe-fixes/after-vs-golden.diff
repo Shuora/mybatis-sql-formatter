@@ -1,0 +1,18 @@
+--- /home/shuora/.cache/msf-agent/wt/t41/src/test/testData/golden/mbc-coexistence-basic/expected.xml	2026-12-10 09:31:21.101376035 +0800
++++ /home/shuora/.cache/msf-agent/wt/t41/docs/research/evidence/gui-severe-fixes/after-mapper.xml	2026-12-10 10:08:02.979512320 +0800
+@@ -1,10 +1,14 @@
+-<?xml version="1.0" encoding="UTF-8"?>
++    
++        
++        
++        <?xml version="1.0" encoding="UTF-8"?>
+ <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+ <mapper namespace="com.example.mbc.CoexistenceMapper">
+     <resultMap id="userResultMap" type="com.example.User">
+         <id property="id" column="id"/>
+         <result property="name" column="name"/>
+     </resultMap>
++    
+ 
+     <select id="selectById" resultType="com.example.User">
+         SELECT id, name

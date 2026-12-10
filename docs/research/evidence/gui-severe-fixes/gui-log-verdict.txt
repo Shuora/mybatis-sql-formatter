@@ -1,0 +1,22 @@
+# issue #41 GUI rerun verdict - 2026-12-10T10:08:07+08:00
+e2e-script-exit=1
+
+## defect 1: softAssertReadAccess at ReformatCodeEntryListener.handle
+softAssertReadAccess occurrences in idea.log: 0
+--- ReformatCodeEntryListener frames (if any):
+(none)
+
+## defect 2: indeterminate indicator setFraction diagnostic
+indeterminate-progress diagnostics: 0
+--- IndicatorFormatProgress frames (if any):
+(none)
+
+## entry reached / plugin load / backgroundable runner
+318:2026-12-10 10:07:07,974 [    674]   INFO - #c.i.p.i.b.AppStarter - Loaded custom plugins: Mybatis SQL Formatter (0.1.0), MyBatisCodeHelperPro (3.7.3+2321)
+
+## on-disk mapper vs golden (empty diff = byte-identical)
+--- /home/shuora/.cache/msf-agent/wt/t41/src/test/testData/golden/mbc-coexistence-basic/expected.xml	2026-12-10 09:31:21.101376035 +0800
++++ /home/shuora/.cache/msf-agent/wt/t41/docs/research/evidence/gui-severe-fixes/after-mapper.xml	2026-12-10 10:08:02.979512320 +0800
+@@ -1,10 +1,14 @@
+-<?xml version="1.0" encoding="UTF-8"?>
++    

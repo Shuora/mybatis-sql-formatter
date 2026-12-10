@@ -1,0 +1,60 @@
+gw: t41 :: ./gradlew test --tests *IndicatorFormatProgressStateMachineTest --tests *ReformatCodeEntryListenerTest --no-build-cache
+Reusing configuration cache.
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :initializeIntellijPlatformPlugin
+> Task :patchPluginXml UP-TO-DATE
+> Task :generateManifest UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :processTestResources UP-TO-DATE
+> Task :compileKotlin
+> Task :compileJava NO-SOURCE
+> Task :classes UP-TO-DATE
+> Task :jar
+> Task :instrumentCode
+> Task :instrumentedJar
+> Task :composedJar
+> Task :prepareTestSandbox
+> Task :prepareTest
+
+> Task :compileTestKotlin
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/combination/WholeFileCombinationPlatformTest.kt:206:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/FailureReportingSessionTest.kt:161:73 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/MapperCoexistencePlatformTest.kt:145:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/NonMapperScopeGuardPlatformTest.kt:132:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/ReformatCodeEntryListenerTest.kt:120:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/ReformatCodeEntryListenerTest.kt:176:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/idempotency/IdempotencyPlatformTest.kt:213:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/selection/SelectionFormattingPlatformTest.kt:273:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+
+> Task :compileTestJava NO-SOURCE
+> Task :testClasses UP-TO-DATE
+> Task :instrumentTestCode UP-TO-DATE
+Dec 10, 2026 9:45:21 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Index dispose started
+Dec 10, 2026 9:45:21 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: StubIndexExtension-s were unloaded
+Dec 10, 2026 9:45:21 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Start shutting down /home/shuora/.cache/msf-agent/wt/t41/.intellijPlatform/sandbox/mybatis-sql-formatter/IC-2026.2.6/system-test/index/rep.names
+Dec 10, 2026 9:45:21 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Finished shutting down /home/shuora/.cache/msf-agent/wt/t41/.intellijPlatform/sandbox/mybatis-sql-formatter/IC-2026.2.6/system-test/index/rep.names
+Dec 10, 2026 9:45:21 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Index dispose completed in 29ms.
+Dec 10, 2026 9:45:21 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS disconnect started
+Dec 10, 2026 9:45:21 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS closing
+Dec 10, 2026 9:45:21 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS disconnect completed in 1 ms.
+> Task :test
+
+[Incubating] Problems report is available at: file:///home/shuora/.cache/msf-agent/wt/t41/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 10.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/9.9.2/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 9s
+14 actionable tasks: 9 executed, 5 up-to-date
+Configuration cache entry reused.

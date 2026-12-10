@@ -1,0 +1,63 @@
+gw: t41 :: ./gradlew cleanTest build --no-build-cache
+Reusing configuration cache.
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :initializeIntellijPlatformPlugin
+> Task :patchPluginXml UP-TO-DATE
+> Task :generateManifest UP-TO-DATE
+> Task :processTestResources UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :compileKotlin UP-TO-DATE
+> Task :compileJava NO-SOURCE
+> Task :classes UP-TO-DATE
+> Task :instrumentCode UP-TO-DATE
+> Task :jar UP-TO-DATE
+> Task :instrumentedJar UP-TO-DATE
+> Task :composedJar UP-TO-DATE
+> Task :assemble UP-TO-DATE
+> Task :cleanTest
+> Task :prepareTestSandbox
+> Task :prepareTest
+
+> Task :compileTestKotlin
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/combination/WholeFileCombinationPlatformTest.kt:206:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/FailureReportingSessionTest.kt:161:73 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/MapperCoexistencePlatformTest.kt:145:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/NonMapperScopeGuardPlatformTest.kt:132:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/ReformatCodeEntryListenerTest.kt:120:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/entry/ReformatCodeEntryListenerTest.kt:176:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/idempotency/IdempotencyPlatformTest.kt:213:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/progress/FormatProgressCancelPlatformTest.kt:181:64 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ProgressIndicatorBase'.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/progress/FormatProgressCancelPlatformTest.kt:182:43 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ProgressIndicatorBase'.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/progress/FormatProgressCancelPlatformTest.kt:183:47 Unnecessary non-null assertion (!!) on a non-null receiver of type 'ProgressIndicatorBase'.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/selection/SelectionFormattingPlatformTest.kt:273:35 'static fun createFromDataContext(p0: String, p1: Presentation?, p2: DataContext): AnActionEvent' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/sql/SqlSettingsDialectPlatformTest.kt:229:61 'static fun getSettings(p0: Project?): CodeStyleSettings' is deprecated. Deprecated in Java.
+w: file:///home/shuora/.cache/msf-agent/wt/t41/src/test/kotlin/io/github/shuora/mybatissqlformatter/sql/TempSqlDocumentFormatterTest.kt:94:53 'static fun getSettings(p0: Project?): CodeStyleSettings' is deprecated. Deprecated in Java.
+
+> Task :compileTestJava NO-SOURCE
+> Task :testClasses UP-TO-DATE
+> Task :instrumentTestCode UP-TO-DATE
+Dec 10, 2026 10:16:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Index dispose started
+Dec 10, 2026 10:16:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: StubIndexExtension-s were unloaded
+Dec 10, 2026 10:16:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Start shutting down /home/shuora/.cache/msf-agent/wt/t41/.intellijPlatform/sandbox/mybatis-sql-formatter/IC-2026.2.6/system-test/index/rep.names
+Dec 10, 2026 10:16:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Finished shutting down /home/shuora/.cache/msf-agent/wt/t41/.intellijPlatform/sandbox/mybatis-sql-formatter/IC-2026.2.6/system-test/index/rep.names
+Dec 10, 2026 10:16:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Index dispose completed in 23ms.
+Dec 10, 2026 10:16:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS disconnect started
+Dec 10, 2026 10:16:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS closing
+Dec 10, 2026 10:16:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS disconnect completed in 1 ms.
+> Task :test
+> Task :check
+> Task :build
+
+[Incubating] Problems report is available at: file:///home/shuora/.cache/msf-agent/wt/t41/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 20s
+15 actionable tasks: 5 executed, 10 up-to-date
+Configuration cache entry reused.

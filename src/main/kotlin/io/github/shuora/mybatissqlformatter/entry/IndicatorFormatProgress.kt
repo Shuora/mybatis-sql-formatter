@@ -26,6 +26,16 @@ class IndicatorFormatProgress(
 
     override fun update(done: Int, total: Int) {
         if (total > 0) {
+            // Issue #41: the backgroundable task indicator starts indeterminate; a fraction write
+            // in that state violates the progress contract (the platform logs an
+            // IllegalStateException attachment, see docs/research/evidence/mbc-gui-e2e/
+            // idea-log-excerpt.txt lines 94-104, trace IndicatorFormatProgress.update:29). Transition
+            // to determinate on the first fraction report, before writing the fraction. Cancellation
+            // checkpoints stay owned by FormatSession / checkCancelled, phase reporting by setPhase;
+            // neither changes here.
+            if (indicator.isIndeterminate) {
+                indicator.setIndeterminate(false)
+            }
             indicator.fraction = done.toDouble() / total
             indicator.text2 = "$done / $total"
         }
