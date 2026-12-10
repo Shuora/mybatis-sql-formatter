@@ -138,4 +138,70 @@ Community 路径不创建 detached SQL PSI；当前数字与基线在毫秒噪�
 - `docs/research/evidence/progress-cancel-perf-ic-post17.txt`：合并 integration（#17/#18/#27）后的 Community 当前记录。
 - `docs/research/evidence/progress-cancel-perf-iu-post17.txt`：合并 integration（#17/#18/#27）后的 Ultimate 当前记录与 20 慢岛取消延迟。
 
+## 7. #36 后测：IU 2000 行性能分解与优化候选（2026-12-10）
+
+> 分支 `ticket/36-perf-iu-2000`，worktree `/home/shuora/.cache/msf-agent/wt/t36`，基于 integration HEAD 2631043。机器：16 核 / 9 GB，WSL2 Ubuntu，JDK 25，headless IC/IU 2026.2.6（IU build 262.13037.15）。fixture 口径同 §1：430 元素 / 356 顶层语句 / 1986 行。原始计时、分项表与探针记录见 `docs/research/evidence/perf-iu-2000-baseline-decomposition.txt`、`perf-iu-2000-isolation-probe.txt`、`perf-iu-2000-after.txt`。
+
+### 7.1 优化前分项分解
+
+口径：gate 测试 1 冷样本 + 2 次未计时预热 + 5 次热重复；下表分项是 6 次格式化累计值，单次 = 累计 / 6。分解在 integration HEAD 2631043 上、任何 #36 改动之前取得。
+
+| 分项 | 职责 | 累计（6 次） | 调用次数 | 单次格式化分摊 |
+| --- | --- | --- | --- | --- |
+| DETECT | Mapper 识别门 | 2 ms | 6 | 0.3 ms |
+| SQL_SCAN | SQL 区域收集与分类 | 6 ms | 6 | 1.0 ms |
+| SQL_PSI_CREATE | 逐岛创建 detached `.sql` PsiFile | 657 ms | 3312 | 109.5 ms |
+| SQL_REFORMAT | detached `.sql` 上的平台 reformat | 3571 ms | 3312 | 595.2 ms |
+| SQL_DIALECT | detached 文件方言名反射 | 44 ms | 3312 | 7.3 ms |
+| SQL_MASK | 占位符守卫掩码 | 3 ms | 1764 | 0.5 ms |
+| SQL_BACKFILL | SQL 岛 token 锚定回填 | 21 ms | 2136 | 3.5 ms |
+| SQL_REASSEMBLY | SQL 层动态 body / chunk 重组循环（外层） | 630 ms | 6 | 105.0 ms |
+| DYNAMIC_BODY | `DynamicStatementFormatter.formatBody`（外层，嵌套 SQL reformat） | 626 ms | 366 | 104.3 ms |
+| XML_PSI_CREATE | detached XML PsiFile 创建 | 33 ms | 6 | 5.5 ms |
+| XML_REFORMAT | detached XML 片段上的平台 reformat | 10706 ms | 6 | 1784.3 ms |
+| XML_HOST | XML 层 host 整体调用（XML_PSI_CREATE + XML_REFORMAT） | 10745 ms | 6 | 1790.8 ms |
+| XML_BACKFILL | XML 片段 token 锚定回填 | 8 ms | 6 | 1.3 ms |
+
+结论：
+
+- 工单假设「每岛新建临时 `.sql` PSI 的固定开销占大头」**未被证实**：SQL_PSI_CREATE ≈ 0.20 ms/岛；SQL 平台 reformat ≈ 1.08 ms/岛。
+- 最大归因段是 **SQL 层输出片段上的 XML 平台 reformat**（XML_REFORMAT ≈ 1.78 s/次格式化）；XML PSI 文件创建本身只有 ≈ 5.5 ms/次。
+- 纯 Kotlin 侧的占位符掩码、SQL 回填、SQL 扫描六次累计 < 10 ms，不是热点。
+- 分项之间有嵌套重叠（SQL_REASSEMBLY / DYNAMIC_BODY 内含嵌套 SQL_REFORMAT），分项之和不等于计划阶段墙钟。
+
+### 7.2 采纳的优化
+
+- **会话级复用 detached `.sql` PSI 文件**：`TempSqlDocumentSession` 在引擎实例生命周期内持有同一个 detached PSI 文件、缓存一次方言名。文本经该文件自己的 view document 交换（`doPostponedOperationsAndUnblockDocument` → `document.setText` → `commitDocument`）；文件失效、文本交换失败或 reformat 失败时退回新建 detached 文件，逐岛失败安全契约不变。会话对象随引擎实例消亡，**没有静态或跨运行状态**；公开静态 seam `TempSqlDocumentFormatter.format(project, sql)` 仍委托一次短会话，既有保真测试保持一文件一调用。
+- 新增默认关闭的 `FormatPerfTracer` 分项计时；关闭时每次调用只多一次 volatile 读，格式化行为与可观察输出不变。
+
+### 7.3 被否决的候选与实测
+
+| 候选 | 实测结果 | 结论 |
+| --- | --- | --- |
+| 跨岛共享同一个 detached `.sql` 文档 | 上游已否决：3675 / 4110 ms，且解析语句切分锚定错位 | 不重走（ADR-0018 已记录） |
+| 送入 detached XML 格式化前，把 SQL 文本叶逐 token 替换为中性占位符 | 原型未接线：XML_REFORMAT 仍 ≈1591 ms / 6 次（未掩码基线 ≈1389 ms），恢复 pass 另加 ≈139 ms / 6 次；reformat 无可见收益 | 否决；未接入 `XmlLayerFormatter`，原型仅留作代码级记录 |
+| 守卫掩码 / 回填 / 扫描合并成单遍 | 跟踪器：SQL_MASK 4 ms、SQL_BACKFILL 25-26 ms、SQL_SCAN 6-8 ms（六次累计） | 非热点，否决 |
+| 降低 `FormatProgress` 检查点频率 | 检查点在 chunk / 层边界；跟踪器看不到逐岛检查点成本 | 否决 |
+| 复用 `CodeStyleSettings` 快照 | 按运行 / chunk 解析，不是逐岛热点；无实测收益 | 否决 |
+| 逐岛 vs 逐 chunk 写命令 | MBC 关闭下 noCmd 2375-2684 ms、chunkCmd 2301-2679 ms，无差异 | 否决；保留 chunk 分组 |
+| MBC 插件共存是交互成本来源 | `-PattachMbc=false` 全链路墙钟不变 | 否决为原因 |
+
+### 7.4 前后对比（同机、同 fixture）
+
+| 口径 | 基线（post17，#36 之前） | #36 之后 | 来源 |
+| --- | --- | --- | --- |
+| Benchmark 中位（3 预热 + 7 重复） | 3155 ms | 2831 ms | `progress-cancel-perf-iu-post17.txt`；`perf-iu-2000-after.txt` §3 |
+| Benchmark 最坏 | 4177 ms | 3133 ms | 同上 |
+| Gate 中位（2 预热 + 5 热重复，三次 after 运行） | 2992 ms（本机基线 gate 口径） | 2815 / 2938 / 2839 ms | `perf-iu-2000-after.txt` §2 |
+| Gate 最坏（同上） | 3174 ms | 3039 / 3213 / 3105 ms；另有一次噪声运行 3643 ms | 同上 |
+| IC 2000 行 | 中位 116 ms / 最坏 194 ms | 未回归；IC 全量构建 357 用例 0 失败 | §9.5 表；IC SQL 路径不启用会话复用 |
+| 冷样本 | 8396 ms | 7618-8603 ms（冷启动不参与断言） | gate 记录 |
+
+### 7.5 达成条件、未决项与边界
+
+- **1 秒软目标在本机仍未达到**；5 秒硬上限在干净热运行保持（benchmark 最坏 3133 ms）。
+- 未解释的平台侧成本：SQL 层输出片段上的 detached XML reformat 约 1.3-1.5 s。探针证明它与**内容**相关：同一个 detached XML 文件在原始 body 上 36-49 ms，在 after-SQL body 上 1250-1481 ms；与分块写命令、MBC 插件、XML PSI 解析无关。剩余假设：完整 SQL 语句被注入到 XML 文本叶；格式化模型的换行 / 缩进计算随 SQL token 数退化；detached SQL PSI 跨 pass 保留带来 GC 压力。
+- 若后续要把 IU 2000 行压进 1 秒，需要先在真实 Ultimate 上用 JFR 或线程转储定位该 XML 平台格式化段的具体平台方法；优化不能以牺牲占位符锚定、幂等或失败安全为代价。
+- 本票未验证：真实 GUI IDEA Ultimate + MBC 3.7.3 交互；CRLF、极端方言 / SQL 样式组合；超大文件 PSI/VFS 内存；长稳 JIT 后平台 SQL formatter 的稳态耗时。
+
 相关设计决策见 `docs/adr/0018-progress-cancel-performance.md`；既有取消与撤销形状见 `docs/research/spike-undo-cancel-perf.md` 和 ADR-0008。

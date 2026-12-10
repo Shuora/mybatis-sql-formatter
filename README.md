@@ -158,7 +158,7 @@ ORDER BY id DESC
 
 - **一次 Reformat Code = 一个撤销步骤**：整文档在一个 `WriteCommandAction` 内写入；失败或取消时文档逐字节不变，绝不部分写入（[ADR-0008](docs/adr/0008-format-transaction.md)）。
 - headless 下 detached 层命令会让撤销栈深度多 1（#27 / [ADR-0017](docs/adr/0017-selection-minimal-complete-element.md) §5）；用户可见口径仍是「一次 Reformat Code = 一次撤销」。
-- **性能参考**（benchmark fixture 口径，不是 SLA）：Ultimate 2000 行 Mapper 中位 **3155 ms**、最坏 **4177 ms**（5 s 硬上限）；Community 无 SQL 路径中位 **116 ms**。环境为 WSL2、JDK 25、headless 2026.2.6；真实 GUI、更大文件或平台负载下数字可能不同。来源 [`docs/research/progress-cancel-perf.md`](docs/research/progress-cancel-perf.md) §2；不要把 1 秒当作承诺。
+- **性能参考**（benchmark fixture 口径，不是 SLA）：Ultimate 2000 行 Mapper 中位 **2831 ms**、最坏 **3133 ms**（5 s 硬上限）；Community 无 SQL 路径中位 **116 ms**。环境为 WSL2、JDK 25、headless 2026.2.6；真实 GUI、更大文件或平台负载下数字可能不同。来源 [`docs/research/progress-cancel-perf.md`](docs/research/progress-cancel-perf.md) §7；不要把 1 秒当作承诺。
 
 ## 8. 开发者命令
 

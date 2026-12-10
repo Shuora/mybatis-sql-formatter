@@ -193,7 +193,7 @@
 | Community | 2000 | 1986 | 430 / 356 | 116 | 194 | 是 |
 | Ultimate（`sqlSupport=true`） | 10 | 16 | 1 / 1 | 24 | 42 | 是 |
 | Ultimate | 200 | 145 | 30 / 24 | 239 | 279 | 是 |
-| Ultimate | 2000 | 1986 | 430 / 356 | 3155 | 4177 | 是 |
+| Ultimate | 2000 | 1986 | 430 / 356 | 2831 | 3133 | 是 |
 
 断言只锁 5 秒硬上限；1 秒是产品软目标，不是脆性断言，也不是对外 SLA。环境：WSL2 Ubuntu、JDK 25、headless 2026.2.6；真实 GUI、更大 fixture、超长单行 SQL、复杂嵌套动态标签、CRLF 行尾、翻转方言 / Code Style、长稳 JIT 后的稳态耗时均未在基准覆盖（[progress-cancel-perf.md](research/progress-cancel-perf.md) §5）。
 

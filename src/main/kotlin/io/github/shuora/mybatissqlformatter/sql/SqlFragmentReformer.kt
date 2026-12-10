@@ -6,6 +6,7 @@ import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 
 /**
  * Wrapped-fragment reform pipeline for issue #25 ("`<sql>` 片段包裹格式化", ADR-0016 §12).
@@ -78,7 +79,7 @@ internal object SqlFragmentReformer {
     ): String? {
         if (raw.isBlank()) return ""
 
-        val masked = PlaceholderGuard.mask(raw)
+        val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(raw) }
         val wrapped = WRAP_PREFIX + masked.masked + WRAP_SUFFIX
 
         val outcome = try {
@@ -108,26 +109,25 @@ internal object SqlFragmentReformer {
             return null
         }
 
-        val backfill = TokenAnchoredBackfill.backfill(masked.masked, list, BackfillPolicy.SQL_WORD_CASE)
-        val backfilledMasked = when (backfill) {
-            is BackfillResult.Success -> backfill.text
-            is BackfillResult.Failure -> {
-                sink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
-                return null
+        return FormatPerfTracer.measure("SQL_BACKFILL") {
+            val backfill = TokenAnchoredBackfill.backfill(masked.masked, list, BackfillPolicy.SQL_WORD_CASE)
+            val backfilledMasked = when (backfill) {
+                is BackfillResult.Success -> backfill.text
+                is BackfillResult.Failure -> {
+                    sink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
+                    return@measure null
+                }
             }
-        }
 
-        // A restore round-trip failure keeps the original fragment, the same fail-safe contract as
-        // the shared island pipeline; the degradation is recorded once on the sink under
-        // BACKFILL_MISMATCH (protected-span / anchor mismatch, ADR-0022).
-        val restored = restore(backfilledMasked, masked.placeholders)
-        if (restored == null) {
-            sink.onFailure(
-                FailureCategory.BACKFILL_MISMATCH,
-                "placeholder sentinel inventory did not round-trip after backfill; the fragment was kept unchanged.",
-            )
+            val restored = restore(backfilledMasked, masked.placeholders)
+            if (restored == null) {
+                sink.onFailure(
+                    FailureCategory.BACKFILL_MISMATCH,
+                    "placeholder sentinel inventory did not round-trip after backfill; the fragment was kept unchanged.",
+                )
+            }
+            restored
         }
-        return restored
     }
 
     /**

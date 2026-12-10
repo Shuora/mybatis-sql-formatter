@@ -5,6 +5,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.codeStyle.CodeStyleManager
 import com.intellij.psi.xml.XmlFile
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 
 /**
  * Reformatting of a MyBatis Mapper XML fragment through a synthetic, non-`<mapper>` root
@@ -117,10 +118,14 @@ object TempXmlFragmentFormatter {
         }
 
         val document = "<$rootTag>\n$fragment\n</$rootTag>"
-        val file = PsiFileFactory.getInstance(project)
-            .createFileFromText("mybatis-fragment.xml", XMLLanguage.INSTANCE, document) as XmlFile
+        val file = FormatPerfTracer.measure("XML_PSI_CREATE") {
+            PsiFileFactory.getInstance(project)
+                .createFileFromText("mybatis-fragment.xml", XMLLanguage.INSTANCE, document) as XmlFile
+        }
 
-        CodeStyleManager.getInstance(project).reformat(file)
+        FormatPerfTracer.measure("XML_REFORMAT") {
+            CodeStyleManager.getInstance(project).reformat(file)
+        }
 
         return extract(file, rootTag)
     }

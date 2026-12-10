@@ -62,6 +62,85 @@ object MapperFixtureSupport {
         val open = Regex("<mapper\\b", RegexOption.IGNORE_CASE).find(xml) ?: return xml
         return xml.substring(0, open.range.first)
     }
+
+    /**
+     * Mixed benchmark mapper for issue #30/#36 performance work: select / insert / update / delete /
+     * `<sql>` rotation, one dynamic `<if>` + `<foreach>` statement every seven, plus resultMap, cache,
+     * placeholders and literals. 430 statements produce ~1986 lines and 356 top-level statements; the
+     * generator is shared by the #30 baseline benchmark, the #36 gate test and the detached-cost probe
+     * so all three measure the same sample.
+     */
+    fun benchmarkMapper(statements: Int): String {
+        val sb = StringBuilder(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mapper namespace="com.example.PerfMapper">
+                <resultMap id="userMap" type="com.example.User">
+                    <id property="id" column="id"/>
+                    <result property="name" column="name"/>
+                </resultMap>
+                <cache flushInterval="60000"/>
+            """.trimIndent(),
+        )
+        sb.append('\n')
+        val tags = listOf("select", "insert", "update", "delete", "sql")
+        for (i in 0 until statements) {
+            if (i % DYNAMIC_EVERY == DYNAMIC_EVERY - 1) {
+                sb.append(benchmarkDynamicStatement(i))
+            } else {
+                sb.append(benchmarkEligibleStatement(i, tags[i % tags.size]))
+            }
+            sb.append('\n')
+        }
+        sb.append("</mapper>\n")
+        return sb.toString()
+    }
+
+    private fun benchmarkEligibleStatement(i: Int, tag: String): String = when (tag) {
+        "insert" -> """
+            |    <insert id="insert_$i">
+            |        INSERT INTO perf_$i (id, name, status)
+            |        VALUES (#{id_$i}, #{name_$i}, 'ACTIVE')
+            |    </insert>
+        """.trimMargin()
+        "update" -> """
+            |    <update id="update_$i">
+            |        UPDATE perf_$i SET name = #{name_$i}, status = 'ACTIVE'
+            |        WHERE id = #{id_$i}
+            |    </update>
+        """.trimMargin()
+        "delete" -> """
+            |    <delete id="delete_$i">
+            |        DELETE FROM perf_$i WHERE id = #{id_$i}
+            |    </delete>
+        """.trimMargin()
+        "sql" -> """
+            |    <sql id="columns_$i">
+            |        SELECT id, name, status FROM perf_$i
+            |    </sql>
+        """.trimMargin()
+        else -> """
+            |    <select id="select_$i" resultType="map">
+            |        SELECT id, name, status
+            |        FROM perf_$i
+            |        WHERE id = #{id_$i}
+            |        AND status = 'ACTIVE'
+            |        ORDER BY created_at DESC
+            |    </select>
+        """.trimMargin()
+    }
+
+    private fun benchmarkDynamicStatement(i: Int): String = """
+        |    <select id="dynamic_$i" resultType="map">
+        |        SELECT id, name
+        |        FROM perf_$i
+        |        WHERE 1 = 1
+        |        <if test="name != null">AND name = #{name_$i}</if>
+        |        <foreach collection="ids" item="id">AND id = #{id}</foreach>
+        |    </select>
+    """.trimMargin()
+
+    private const val DYNAMIC_EVERY = 7
 }
 
 /** Ordered, comparable inventory of the structural / protected spans a combination format must conserve. */

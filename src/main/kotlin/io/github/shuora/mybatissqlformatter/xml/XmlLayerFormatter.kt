@@ -6,6 +6,7 @@ import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 
 /**
@@ -73,12 +74,14 @@ internal class XmlLayerFormatter(
         progress.checkCancelled()
 
         var hostThrew = false
-        val formattedFragment = try {
-            host?.formatFragment(doc.body)
-        } catch (t: Throwable) {
-            hostThrew = true
-            failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
-            null
+        val formattedFragment = FormatPerfTracer.measure("XML_HOST") {
+            try {
+                host?.formatFragment(doc.body)
+            } catch (t: Throwable) {
+                hostThrew = true
+                failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
+                null
+            }
         }
         if (formattedFragment == null) {
             // A `null` host is the disabled-seam case (layer intentionally skipped), not a
@@ -97,7 +100,9 @@ internal class XmlLayerFormatter(
 
         val originalTrimmed = doc.body.trim()
         val formattedTrimmed = formattedFragment.trim()
-        val backfill = TokenAnchoredBackfill.backfill(originalTrimmed, formattedTrimmed)
+        val backfill = FormatPerfTracer.measure("XML_BACKFILL") {
+            TokenAnchoredBackfill.backfill(originalTrimmed, formattedTrimmed)
+        }
         if (backfill !is BackfillResult.Success) {
             val failure = backfill as BackfillResult.Failure
             failureSink.onFailure(FailureCategory.BACKFILL_MISMATCH, failure.message)

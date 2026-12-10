@@ -9,6 +9,7 @@ import io.github.shuora.mybatissqlformatter.dynamic.RejectReason
 import io.github.shuora.mybatissqlformatter.dynamic.SplitResult
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
@@ -104,9 +105,11 @@ class PureSqlStatementFormatter(
         indentSize: Int,
         progress: FormatProgress,
     ): String {
-        val regions = collectRegions(text)
-        val splits = regions.map { DynamicStatementSplitter.split(it.body) }
-        val kinds = splits.map { classify(it) }
+        val (regions, splits, kinds) = FormatPerfTracer.measure("SQL_SCAN") {
+            val collected = collectRegions(text)
+            val split = collected.map { DynamicStatementSplitter.split(it.body) }
+            Triple(collected, split, split.map { classify(it) })
+        }
         val pure = regions.indices.filter { !regions[it].selfClosing && kinds[it] == BodyKind.Pure }
         val islandRegions = pure.filter { regions[it].tagName != "sql" }
         val fragmentRegions = pure.filter { regions[it].tagName == "sql" }
@@ -123,37 +126,41 @@ class PureSqlStatementFormatter(
             }
         }
 
-        val builder = StringBuilder(text.length)
-        var cursor = 0
-        regions.forEachIndexed { index, region ->
-            builder.append(text, cursor, region.openStart)
-            builder.append(text, region.openStart, region.bodyStart)
+        return FormatPerfTracer.measure("SQL_REASSEMBLY") {
+            val builder = StringBuilder(text.length)
+            var cursor = 0
+            regions.forEachIndexed { index, region ->
+                builder.append(text, cursor, region.openStart)
+                builder.append(text, region.openStart, region.bodyStart)
 
-            val bodyOut = when {
-                region.selfClosing -> ""
-                kinds[index] == BodyKind.Rejected -> {
-                    val rejected = splits[index] as SplitResult.Rejected
-                    if (rejected.reason == RejectReason.DEFERRED_TAG) {
-                        failureSink.onFailure(
-                            FailureCategory.DEFERRED_CONTENT,
-                            deferredDetail(text, regions[index].bodyStart, rejected),
-                        )
+                val bodyOut = when {
+                    region.selfClosing -> ""
+                    kinds[index] == BodyKind.Rejected -> {
+                        val rejected = splits[index] as SplitResult.Rejected
+                        if (rejected.reason == RejectReason.DEFERRED_TAG) {
+                            failureSink.onFailure(
+                                FailureCategory.DEFERRED_CONTENT,
+                                deferredDetail(text, regions[index].bodyStart, rejected),
+                            )
+                        }
+                        region.body
                     }
-                    region.body
+                    kinds[index] == BodyKind.Dynamic -> {
+                        progress.checkCancelled()
+                        FormatPerfTracer.measure("DYNAMIC_BODY") {
+                            dynamicFormatter.formatBody(region.body, style, indentSize)
+                        }
+                    }
+                    else -> reformed[index] ?: region.body
                 }
-                kinds[index] == BodyKind.Dynamic -> {
-                    progress.checkCancelled()
-                    dynamicFormatter.formatBody(region.body, style, indentSize)
-                }
-                else -> reformed[index] ?: region.body
-            }
 
-            builder.append(bodyOut)
-            builder.append(region.closeValue)
-            cursor = region.closeEnd
+                builder.append(bodyOut)
+                builder.append(region.closeValue)
+                cursor = region.closeEnd
+            }
+            builder.append(text, cursor, text.length)
+            builder.toString()
         }
-        builder.append(text, cursor, text.length)
-        return builder.toString()
     }
 
     /**

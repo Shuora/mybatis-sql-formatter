@@ -23,12 +23,21 @@ import com.intellij.openapi.util.Computable
  * Layer keeps the original island text.
  *
  * Chunk formatting ([formatBatch]) acquires one write command for several eligible islands instead
- * of one command per island; each island still keeps its own detached `.sql` document and its own
- * per-island outcome, so the single-island failure contract is unchanged (issue #30).
+ * of one command per island. Since issue #36 the islands share the session's reused detached PSI
+ * file rather than each creating a new one; each island still keeps its own outcome, so the
+ * single-island failure contract is unchanged (issue #30): no half-reformatted island, and a failed
+ * island keeps the original body while its siblings keep their own outcomes.
  */
 class TempSqlSqlIslandEngine(
     private val project: Project?,
 ) : BatchedSqlIslandEngine {
+
+    /**
+     * Per-run detached-document session (issue #36): one reused PSI file and one cached dialect
+     * name for the engine's whole lifetime. The engine is constructed per ReformatCode run in the
+     * production entry, so this is within-run state, never cross-run cache.
+     */
+    private val session = TempSqlDocumentSession(project)
 
     override fun formatIsland(sql: String): SqlIslandOutcome = formatBatch(listOf(sql)).single()
 
@@ -50,16 +59,10 @@ class TempSqlSqlIslandEngine(
         }
         return try {
             WriteCommandAction.runWriteCommandAction(project, Computable {
-                // Detached documents inherit the project default dialect; resolve it once for the
-                // chunk instead of reflectively per island.
-                var dialectName: String? = null
                 sqls.map { sql ->
-                    when (val result = TempSqlDocumentFormatter.format(project, sql)) {
-                        is TempSqlDocumentFormatter.Result.Available -> {
-                            val resolved = dialectName ?: result.dialectName
-                            dialectName = resolved
-                            SqlIslandOutcome.Available(result.formattedText, resolved)
-                        }
+                    when (val result = session.format(sql)) {
+                        is TempSqlDocumentFormatter.Result.Available ->
+                            SqlIslandOutcome.Available(result.formattedText, result.dialectName)
                         is TempSqlDocumentFormatter.Result.Unavailable ->
                             SqlIslandOutcome.Unavailable(result.reason.name, result.detail)
                     }

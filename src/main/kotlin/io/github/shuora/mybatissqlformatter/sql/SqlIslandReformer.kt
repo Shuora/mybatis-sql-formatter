@@ -6,6 +6,7 @@ import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
@@ -38,7 +39,7 @@ internal object SqlIslandReformer {
         restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
     ): String? {
         if (raw.isBlank()) return ""
-        val masked = PlaceholderGuard.mask(raw)
+        val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(raw) }
         val outcome = try {
             engine.formatIsland(masked.masked)
         } catch (t: Throwable) {
@@ -63,8 +64,8 @@ internal object SqlIslandReformer {
     ): List<String?> {
         if (engine !is BatchedSqlIslandEngine) return raws.map { reform(engine, it, style, sink, restore) }
 
-        val masked = raws.map { raw ->
-            if (raw.isBlank()) null else PlaceholderGuard.mask(raw)
+        val masked = FormatPerfTracer.measure("SQL_MASK") {
+            raws.map { raw -> if (raw.isBlank()) null else PlaceholderGuard.mask(raw) }
         }
         val outcomes = try {
             engine.formatBatch(masked.map { it?.masked ?: "" })
@@ -96,27 +97,25 @@ internal object SqlIslandReformer {
         val formatted = (outcome as SqlIslandOutcome.Available).formattedText
         if (formatted == masked.masked) return raw
 
-        val backfill = TokenAnchoredBackfill.backfill(masked.masked, formatted, BackfillPolicy.SQL_WORD_CASE)
-        val backfilledMasked = when (backfill) {
-            is BackfillResult.Success -> backfill.text
-            is BackfillResult.Failure -> {
-                sink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
-                return null
+        return FormatPerfTracer.measure("SQL_BACKFILL") {
+            val backfill = TokenAnchoredBackfill.backfill(masked.masked, formatted, BackfillPolicy.SQL_WORD_CASE)
+            val backfilledMasked = when (backfill) {
+                is BackfillResult.Success -> backfill.text
+                is BackfillResult.Failure -> {
+                    sink.onFailure(FailureCategory.BACKFILL_MISMATCH, backfill.message)
+                    return@measure null
+                }
             }
-        }
 
-        val restored = restore(backfilledMasked, masked.placeholders)
-        if (restored == null) {
-            // The placeholder sentinel inventory did not round-trip after the anchor succeeded:
-            // a protected-span (placeholder) mismatch one layer later. The island stays original;
-            // reuse BACKFILL_MISMATCH because the user-visible situation is the same — the
-            // formatted fragment could not be anchored back onto the original (ADR-0022).
-            sink.onFailure(
-                FailureCategory.BACKFILL_MISMATCH,
-                "placeholder sentinel inventory did not round-trip after backfill; the island was kept unchanged.",
-            )
+            val restored = restore(backfilledMasked, masked.placeholders)
+            if (restored == null) {
+                sink.onFailure(
+                    FailureCategory.BACKFILL_MISMATCH,
+                    "placeholder sentinel inventory did not round-trip after backfill; the island was kept unchanged.",
+                )
+            }
+            restored
         }
-        return restored
     }
 
     /**

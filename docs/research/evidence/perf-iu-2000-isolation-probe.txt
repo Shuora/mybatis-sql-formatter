@@ -1,0 +1,63 @@
+# Issue #36 isolation probe records — root-cause bisection of the XML-after-SQL cost
+# Date: 2026-12-10 ; probe test: src/test/kotlin/.../spike/DetachedPlatformCostProbeTest.kt (skips on IC)
+# Platform: IU IU-262.13037.15, 16 cores / 9 GB, WSL2 Ubuntu, JDK 25, headless 2026.2.6.
+# Fixture: benchmarkMapper(430), 1986 lines, 356 top-level statements.
+
+## 1. Command grouping and MBC coexistence (ruled out)
+
+Earlier probe variants, same fixture, 2 warmup + 5 reps:
+
+| Variant                                   | Wall-time reps (ms) | Median |
+|-------------------------------------------|---------------------|--------|
+| SQL-only engine, no detached XML command  | 2633 / 2870 / —     | ~2.75 s chain |
+| SQL-only engine, chunk write command      | 2446 / 3682 / —     | ~3.06 s chain |
+| MBC plugin disabled (`-PattachMbc=false`), no detached XML command | 2375 / 2684 / 2394 / 2538 / 2375 | ~2.54 s |
+| MBC disabled, chunk write command         | 2301 / 2679 / 2357 / 2341 / 2301 | ~2.35 s |
+
+Conclusion: per-chunk vs per-island write command and MyBatisCodeHelper-Pro coexistence are not the
+interaction driver; disabling MBC leaves the full-chain wall time unchanged.
+
+## 2. Detached XML PSI parse vs reformat (same fixture, 5 reps, create and reformat timed separately)
+
+| Body            | PSI create ms (per rep)        | Platform reformat ms (per rep) |
+|-----------------|--------------------------------|--------------------------------|
+| Original body   | 6 / 5 / 6 / 4 / 4              | 61 / 43 / 42 / 36 / 44         |
+| After-SQL body  | 6 / 7 / 5 / 5 / 4              | 1481 / 1366 / 1310 / 1280 / 1250 |
+
+Conclusion: the XML PSI file parses in ~5 ms either way; the cost is entirely inside
+`CodeStyleManager.reformat` on the detached XML file, not parsing.
+
+## 3. Synthetic structure ablation (detached XML formatter only, whole create+reformat timed, 5 reps)
+
+| Body variant                                                    | Wall-time reps (ms) | Median |
+|-----------------------------------------------------------------|---------------------|--------|
+| Real after-SQL mapper body                                      | 1266 / 1193 / 1272 / 1227 / 1233 | 1233 |
+| Real original mapper body                                      | 49 / 36 / 44 / 42 / 36 | 42 |
+| Synthetic: inline SQL island in `<select>`                     | 658 / 660 / 654 / 658 / 643 | 658 |
+| Synthetic: flush-left multiline SQL island                      | 1596 / 1606 / 1455 / 1535 / 1566 | 1535 |
+| Synthetic: `<select>` + multiline SQL + block-nested `<if>`/`<foreach>` | 93 / 115 / 100 / 88 / 104 | 100 |
+| Synthetic: tag-only skeleton, whitespace text leaves          | 63 / 64 / 69 / 61 / 67 | 64 |
+| Synthetic: one neutral placeholder token per inline island      | 24 / 30 / 26 / 35 / 38 | 30 |
+| Synthetic: one neutral placeholder token, multiline island     | 265 / 267 / 254 / 257 / 263 | 257 |
+
+Observations:
+
+- Tag-only skeleton and a single neutral placeholder per leaf are cheap (24-70 ms).
+- A multiline non-whitespace text leaf alone costs ~257 ms; complete SQL lexemes in the leaf add a
+  further ~1.2 s on top (flush-left multiline SQL 1455-1596 ms vs placeholder multiline 254-267 ms).
+- The block-nested `<if>`/`<foreach>` variant, whose outer SQL island is an incomplete `WHERE 1 = 1`
+  fragment and whose placeholders live inside nested element text, stays fast (86-104 ms).
+
+## 4. Unresolved platform-side question
+
+The XML-after-SQL cost is content-driven (proven: the same detached XML file on the original body after
+the SQL path is still 36-49 ms; re-running on the after-SQL body stays slow at 1659-1706 ms), but the
+probe did not identify the exact platform formatter responsible. Remaining untested hypotheses:
+
+- Injection of a SQL language context into XML text leaves containing a complete statement (and why the
+  original fixture's indented SQL leaves evade it);
+- A formatting-model / wrap-computation cost that scales with SQL token count or multiline mixed leaves;
+- GC pressure retained across passes from the detached SQL PSI files accumulated by the SQL layer.
+
+The plugin's own Kotlin pipeline was measured separately: PlaceholderGuard mask ~4 ms, SQL backfill
+~25-26 ms, SQL scan ~6-8 ms over six gate passes; none is a hotspot.

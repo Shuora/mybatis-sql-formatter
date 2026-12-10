@@ -86,3 +86,10 @@ SQL / XML 层的重排都在临时内存 PSI 上完成；计划阶段不触碰�
 - 当前后测代码包含 #17/#18 动态岛与容器标签格式化、#20 占位符守卫、#29 失败通知 sink 和 #27 选区替换；前测基线尚未包含这些路径，因此 Ultimate 前后差值不能单独归因于本票检查点或 chunk 命令。
 - 未验证：真实 GUI IDEA Ultimate + MyBatisCodeHelperPro 3.7.3 下的取消按钮交互、撤销/重做归属；CRLF、极端方言 / SQL 样式组合；超大文件 PSI/VFS 内存行为；长稳 JIT 后平台 SQL formatter 的真实稳态耗时。
 - 若后续要把 IU 2000 行压进 1 秒，主要成本仍是逐岛 detached `.sql` PSI 创建与平台 SQL reformat；需要先测量这两部分在真实 Ultimate 的占比，再评估解析复用或平台 formatter 缓存，不能以牺牲占位符锚定和幂等为代价。
+
+## 追加（issue #36，2026-12-10）
+
+- **成本归因修正**：#30 §5 与本 ADR 早期结论把主要成本归于逐岛 detached `.sql` PSI 创建与平台 SQL reformat；#36 分项分解显示 PSI 创建 ≈ 0.20 ms/岛，SQL 平台 reformat ≈ 1.08 ms/岛。真正的大头是 SQL 层输出片段上的 XML 平台 reformat（≈1.4-1.8 s/次格式化），探针证明它与 after-SQL 内容相关，与写命令分组、MBC 插件、XML PSI 解析无关。详见 `docs/research/progress-cancel-perf.md` §7 与 `docs/research/evidence/perf-iu-2000-*.txt`。
+- **会话级 detached `.sql` 文件复用是实例内优化，不改变岛的时空契约**：`TempSqlDocumentSession` 在一次 ReformatCode 运行内复用一个 detached PSI 文件、缓存一次方言名；文本经 view document 交换，失效 / 交换失败 / reformat 失败即退回新建文件。状态不跨运行、不静态持有；公开静态 seam `TempSqlDocumentFormatter.format` 仍每次短会话委托。不变量不变：一次撤销单位、真实文档单写命令归 `FormatSession` 所有、失败保持原始字节、逐岛失败安全不扩散。
+- **占位符掩码 XML 叶方案否决**：逐 token 中性占位符原型没有降低 XML reformat 成本（XML_REFORMAT ≈1591 ms / 6 次，未掩码基线 ≈1389 ms），恢复 pass 另加 ≈139 ms / 6 次；未接入 `XmlLayerFormatter`，可观察输出契约不变。
+- **断言策略**：新 `FormatPerformancePlatformTest` 在 IC 跳过、IU 运行；记录 5 次热重复的中位 / 最坏与分项耗时，但只锁 4000 ms 回归上限（低于 #36 前最坏 4177 ms）。1 秒软目标仍是产品目标，不写成脆性断言；5 秒硬上限仍由 `FormatPerformanceBenchmarkTest` 锁定。
