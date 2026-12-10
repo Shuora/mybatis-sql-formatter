@@ -6,7 +6,8 @@
         FROM users
     </sql>
     <select id="selectWithOgnl" resultType="com.example.User">
-        SELECT id, user_name FROM users
+        SELECT id, user_name
+        FROM users
         <where>
             <if test="age != null and age &gt; 18">AND age = #{age}</if>
             <if test='role != "admin"'>AND role = #{role}</if>

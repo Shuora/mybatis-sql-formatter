@@ -30,13 +30,14 @@ import java.nio.file.Path
  *  * **IU (Database Tools present).** Each checked-in golden case is formatted through the
  *    production SQL adapter and production XML fragment host in one `MapperXmlFormatter.format`
  *    call. The checked-in `expected.xml` is the output of that real chain (regeneration procedure
- *    is recorded in `notes/17-dynamic-core.md`; it is never hand-written). Under the #44 layer
- *    reversal, boundary statements keep the XML Layer body as-is: boundary tag open/close bytes
- *    and attributes survive byte-for-byte, but the old own-line Boundary Layout is deferred to
- *    #45. `<include>` and its `<property>` children and a CDATA section stay verbatim opaque
- *    units (the referenced `<sql>` fragment is never inlined, and CDATA interior never reaches the
- *    engine), `<selectKey>` keeps its nested statement as an independent island, the token
- *    inventory is conserved, and a second pass is byte-for-byte stable.
+ *    is recorded in `notes/17-dynamic-core.md`; it is never hand-written). Under the #45
+ *    structural-island rule, every nonblank text node inside a statement or `<sql>` element is a
+ *    SQL island, and each child element boundary is an island boundary. Open/close tag bytes and
+ *    attributes survive byte-for-byte. `<include>` and its `<property>` children and a CDATA section
+ *    stay verbatim opaque units (the referenced `<sql>` fragment is never inlined, and CDATA
+ *    interior never reaches the engine), `<selectKey>` is a nested statement element on the same
+ *    structural rule, the token inventory is conserved, and three consecutive passes are
+    byte-for-byte stable.
  *  * **IC (no SQL support).** SQL degrades to pass-through; the chained output equals the XML-only
  *    composition, the inventory stays conserved, and no exception escapes.
  */
@@ -66,7 +67,9 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
                     )
                 }
                 val second = runInWriteCommand { chainedFormatter().format(output, xmlStyle, sqlStyle) }
+                val third = runInWriteCommand { chainedFormatter().format(second, xmlStyle, sqlStyle) }
                 assertEquals("second format pass must be byte-for-byte stable ('$case')", output, second)
+                assertEquals("third format pass must be byte-for-byte stable ('$case')", second, third)
 
                 assertBoundaryTagBytesConserved(input, output, case)
                 assertDynamicOpenTagVerbatim(case, output)

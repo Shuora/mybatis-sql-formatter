@@ -93,7 +93,9 @@ class PlaceholderPreservationPlatformTest : MybatisPlatformTestBase() {
             </mapper>
         """.trimIndent()
 
-        val output = runInWriteCommand { formatter().formatMapper(mapper, sqlStyle) }
+        val output = runInWriteCommand {
+            MapperXmlFormatter(formatter()).format(mapper, xmlStyle, sqlStyle)
+        }
 
         assertTrue(
             "foreach open tag and every attribute survive byte-for-byte",
@@ -103,7 +105,9 @@ class PlaceholderPreservationPlatformTest : MybatisPlatformTestBase() {
         assertTrue("placeholder slice survives verbatim", output.contains("#{item.id}"))
         PlaceholderConservation.assertConserved("foreach island-path mapper", mapper, output)
 
-        val second = runInWriteCommand { formatter().formatMapper(output, sqlStyle) }
+        val second = runInWriteCommand {
+            MapperXmlFormatter(formatter()).format(output, xmlStyle, sqlStyle)
+        }
         assertEquals("second format run must be byte-for-byte stable", output, second)
     }
 

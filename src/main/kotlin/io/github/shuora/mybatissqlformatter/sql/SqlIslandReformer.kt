@@ -10,17 +10,14 @@ import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
- * Shared one-island reform pipeline extracted from [PureSqlStatementFormatter] so the dynamic
- * statement formatter (issue #17, ADR-0016) sends every SQL island through the exact same engine
- * call, placeholder guard, token-anchored backfill policy and failure semantics as the #14 Pure
- * SQL baseline.
+ * Shared one-island reform pipeline extracted from [PureSqlStatementFormatter] so every SQL
+ * segment — Pure statement body or nested structural text node — goes through the exact same
+ * engine call, placeholder guard, token-anchored backfill policy and failure semantics.
  *
- * [reformBatch] is the issue #30 chunk entry point: pure-island statements may be grouped by the
- * SQL Layer before their platform engine calls run together in one write command. Position and the
- * per-island failure contract stay intact: each island is still masked, backfilled and restored
- * independently, and a failed island returns `null` while its siblings keep their own outcomes.
- * Dynamic bodies do not use this batch path because [io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter]
- * carves one body into several islands.
+ * [reformBatch] is the issue #30 chunk entry point: segments may be grouped by the SQL Layer
+ * before their platform engine calls run together in one write command. Position and the
+ * per-segment failure contract stay intact: each segment is still masked, backfilled and restored
+ * independently, and a failed segment returns `null` while its siblings keep their own outcomes.
  *
  * Failure contract mirrors ADR-0006 and ADR-0015: an unavailable engine outcome, an engine
  * throwable, a token-anchor backfill failure or a placeholder round-trip failure all return `null`.
@@ -38,8 +35,9 @@ internal object SqlIslandReformer {
         sink: FailureSink,
         restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
     ): String? {
-        if (raw.isBlank()) return ""
-        val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(raw) }
+        val engineRaw = normalizeIslandForEngine(raw)
+        if (engineRaw.isBlank()) return ""
+        val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(engineRaw) }
         val outcome = try {
             engine.formatIsland(masked.masked)
         } catch (t: Throwable) {
@@ -65,7 +63,10 @@ internal object SqlIslandReformer {
         if (engine !is BatchedSqlIslandEngine) return raws.map { reform(engine, it, style, sink, restore) }
 
         val masked = FormatPerfTracer.measure("SQL_MASK") {
-            raws.map { raw -> if (raw.isBlank()) null else PlaceholderGuard.mask(raw) }
+            raws.map { raw ->
+                val engineRaw = normalizeIslandForEngine(raw)
+                if (engineRaw.isBlank()) null else PlaceholderGuard.mask(engineRaw)
+            }
         }
         val outcomes = try {
             engine.formatBatch(masked.map { it?.masked ?: "" })
@@ -119,12 +120,29 @@ internal object SqlIslandReformer {
     }
 
     /**
+     * Removes the island's own XML-derived common leading indentation and edge blank whitespace
+     * before it reaches the SQL engine. The engine must see SQL text that is independent of the
+     * mapper's Base Column; the SQL Layer re-applies the Base Column after the island is reformed.
+     */
+    internal fun normalizeIslandForEngine(raw: String): String {
+        val lines = raw.replace("\r\n", "\n").split("\n")
+        val nonBlank = lines.filter { it.isNotBlank() }
+        if (nonBlank.isEmpty()) return ""
+        val common = nonBlank.minOf { leadingIndent(it) }
+        return lines.joinToString("\n") { line ->
+            if (line.isBlank()) "" else line.drop(common.coerceAtMost(leadingIndent(line)))
+        }.trim()
+    }
+
+    private fun leadingIndent(line: String): Int =
+        line.takeWhile { it == ' ' || it == '\t' }.length
+
+    /**
      * Collapses the plain `SqlIslandOutcome.Unavailable.reason` string onto the closed failure
      * category set. Environment-level preconditions are [FailureCategory.SQL_UNAVAILABLE];
      * PSI creation, reformat and detached-command faults are [FailureCategory.SQL_PARSE_FAILED].
      * An unrecognized forward-compat reason defaults to the format-fault category; the reason
-     * itself still reaches the notice through the Unavailable detail. Shared with
-     * [SqlFragmentReformer] so the reason-to-category mapping stays in one place (issue #25).
+     * itself still reaches the notice through the Unavailable detail.
      */
     internal fun categoryFor(reason: String): FailureCategory = when (reason) {
         "SQL_LANGUAGE_MISSING", "PROJECT_REQUIRED" -> FailureCategory.SQL_UNAVAILABLE

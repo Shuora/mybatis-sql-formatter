@@ -124,10 +124,9 @@ class OgnlConservationTest {
             output.contains("""prefixOverrides="AND |OR " suffixOverrides=","""),
         )
 
-        // Any Pure SQL island that reaches the engine carries no tag, attribute, OGNL expression,
-        // placeholder substitution or entity form. On this ticket boundary-laden statements stay
-        // on the XML Layer and reach no engine island at all; segment carving through
-        // <where>/<if>/<foreach>/<include> resumes in #45.
+        // Any SQL segment that reaches the engine carries no tag, attribute, OGNL expression,
+        // placeholder substitution or entity form: the segment is carved at the XML structure
+        // boundary, masked before the engine seam, and tag/attribute bytes stay outside it.
         assertTrue(engine.islands.none { it.contains("<") })
         assertTrue(engine.islands.none { it.contains("test=") || it.contains("collection=") || it.contains("prefixOverrides") })
         assertTrue(engine.islands.none { it.contains(".length()") || it.contains("@com.example") || it.contains("?") })

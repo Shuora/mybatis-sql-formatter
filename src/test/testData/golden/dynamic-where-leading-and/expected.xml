@@ -2,7 +2,8 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.mapper.WhereAndMapper">
     <select id="whereLeadingAnd" resultType="com.example.User">
-        SELECT id FROM users
+        SELECT id
+        FROM users
         <where>AND a = #{a} AND b = #{b}</where>
     </select>
 </mapper>

@@ -1,7 +1,9 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.spike.SpikeMetrics
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 import io.github.shuora.mybatissqlformatter.test.PlaceholderConservation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,8 +12,9 @@ import org.junit.Test
 
 /**
  * Pure JUnit4 orchestration coverage for issue #20 ("`#{}` / `${}` 原样保留"): placeholder byte
- * conservation through the SQL Layer, external SQL still laid out, and the deferred `<foreach>`
- * path explicitly pinned.
+ * conservation through the SQL Layer, external SQL still laid out, and the `<foreach>` structural
+ * segment pinned (ticket #45: tags are XML structure; only the segment's SQL text reaches the
+ * engine, masked to an opaque sentinel).
  *
  * The fake SQL engine canonicalizes whitespace on its own (masked) input; it never sees a
  * placeholder. Assertions pin:
@@ -27,6 +30,10 @@ import org.junit.Test
 class PlaceholderPreservationTest {
 
     private val style = SqlCodeStyle()
+    private val xmlStyle = XmlCodeStyle()
+
+    private fun format(mapper: String, engine: SqlIslandEngine): String =
+        MapperXmlFormatter(PureSqlStatementFormatter(engine), { it }).format(mapper, xmlStyle, style)
 
     @Test
     fun `placeholder slices are conserved and external SQL is laid out while the engine sees only sentinels`() {
@@ -43,9 +50,8 @@ class PlaceholderPreservationTest {
             islands += sql
             SqlIslandOutcome.Available(canonicalize(sql), "Generic")
         }
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val output = formatter.formatMapper(mapper, style)
+        val output = format(mapper, engine)
 
         PlaceholderConservation.assertConserved("placeholder mapper", mapper, output)
         assertEquals("three eligible statements reach the SQL engine", 3, islands.size)
@@ -63,16 +69,16 @@ class PlaceholderPreservationTest {
         assertTrue(output.contains("#{id,javaType=long}"))
         assertTrue(output.contains("#{status,mode=IN}"))
 
-        val second = formatter.formatMapper(output, style)
+        val second = format(output, engine)
         assertEquals("second pass must be byte-for-byte stable", output, second)
     }
 
     @Test
-    fun `foreach placeholder survives the supported island path and tag source stays verbatim`() {
-        // #17 moved `<foreach>` off the whole-body deferred skip: the carved islands go through the
-        // shared reform pipeline with placeholders masked to opaque sentinels (#20). The dynamic
-        // assembler copies the tag source — collection, item, open, close, separator — verbatim,
-        // and the placeholder slice is restored on the formatter side.
+    fun `foreach placeholder survives the structural segment path and tag source stays verbatim`() {
+        // #45 moved `<foreach>` off any whole-body skip: its carved segment goes through the shared
+        // reform pipeline with placeholders masked to opaque sentinels (#20). The tag source —
+        // collection, item, open, close, separator — is copied byte-for-byte, and the placeholder
+        // slice is restored on the formatter side.
         val mapper = """
             <mapper namespace="com.example.OrderMapper">
                 <select id="selectIn" resultType="map">
@@ -87,22 +93,21 @@ class PlaceholderPreservationTest {
             islands += sql
             SqlIslandOutcome.Available(canonicalize(sql), "Generic")
         }
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val output = formatter.formatMapper(mapper, style)
+        val output = format(mapper, engine)
 
-        assertEquals("two carved islands reach the SQL engine", 2, islands.size)
+        assertEquals("two structural segments reach the SQL engine", 2, islands.size)
         assertTrue("every engine island is placeholder-free", islands.none { PlaceholderConservation.hasPlaceholderSyntax(it) })
-        assertTrue("the placeholder island reaches the engine as a sentinel", islands[1].contains("_MsfPh"))
+        assertTrue("the placeholder segment reaches the engine as a sentinel", islands[1].contains("_MsfPh"))
         assertTrue(
             "foreach open tag and every attribute survive byte-for-byte",
             output.contains("""<foreach collection="ids" item="item" open="(" close=")" separator=", ">"""),
         )
         assertTrue(output.contains("</foreach>"))
         assertTrue("placeholder slice survives verbatim", output.contains("#{item.id}"))
-        PlaceholderConservation.assertConserved("foreach island-path mapper", mapper, output)
+        PlaceholderConservation.assertConserved("foreach segment-path mapper", mapper, output)
 
-        val second = formatter.formatMapper(output, style)
+        val second = format(output, engine)
         assertEquals("second pass must be byte-for-byte stable", output, second)
     }
 
@@ -113,11 +118,10 @@ class PlaceholderPreservationTest {
                 <select id="selectById">select   id   from   users   where id = #{id} and name = #{ user.name }</select>
             </mapper>
         """.trimIndent()
-        // The formatted island drops every anchored token: backfill fails safe, whole body kept.
+        // The formatted island drops every anchored token: backfill fails safe, segment kept.
         val engine = SqlIslandEngine { SqlIslandOutcome.Available("select 1", "Generic") }
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val output = formatter.formatMapper(mapper, style)
+        val output = format(mapper, engine)
 
         assertEquals("anchor failure must keep the original mapper", mapper, output)
         PlaceholderConservation.assertConserved("failure-safe mapper", mapper, output)

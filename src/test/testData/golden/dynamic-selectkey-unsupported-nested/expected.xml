@@ -5,6 +5,7 @@
         <selectKey keyProperty="id" order="AFTER" resultType="long">
             <futureTag>SELECT nextval('deferred_seq')</futureTag>
         </selectKey>
-        INSERT INTO deferred_table (id) VALUES (#{id})
+        INSERT INTO deferred_table (id)
+        VALUES (#{id})
     </insert>
 </mapper>

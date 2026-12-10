@@ -2,7 +2,8 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.mapper.CdataNestedMapper">
     <select id="searchUsers" resultType="com.example.User">
-        SELECT id, name FROM users
+        SELECT id, name
+        FROM users
         <where>
             <if test="name != null"><![CDATA[AND user_name < #{name} AND status = 1]]></if>
             <if test="status != null">AND status = #{status}</if>

@@ -1,11 +1,14 @@
 package io.github.shuora.mybatissqlformatter.progress
 
 import com.intellij.openapi.progress.ProcessCanceledException
+import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.sql.BatchedSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
-import io.github.shuora.mybatissqlformatter.sql.BatchedSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 import io.github.shuora.mybatissqlformatter.xml.XmlFragmentHost
 import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
 import org.junit.Assert.assertEquals
@@ -16,49 +19,54 @@ import org.junit.Test
  * Pure-JUnit coverage for issue #30 progress seam: phase and fraction reporting, position-aligned
  * batch outcomes, cooperative-cancellation propagation, and the XML Layer checkpoint/phase. No
  * Project, PSI or indicator is involved; the [FormatProgress] recording stands in for the platform
- * [com.intellij.openapi.progress.ProgressIndicator].
+ * [com.intellij.openapi.progress.ProgressIndicator]. Ticket #45 drives the assembly through the
+ * [MapperXmlFormatter] seam; dynamic tags no longer skip the engine, their structural segments join
+ * the same batch in document order.
  */
 class FormatProgressPureTest {
 
     private val style = SqlCodeStyle()
+    private val xmlStyle = XmlCodeStyle()
 
     @Test
     fun `progress reports sql phase, island fraction and one batch per chunk`() {
         val progress = RecordingProgress()
         val engine = RecordingBatchedEngine()
-        val formatter = PureSqlStatementFormatter(engine)
 
-        formatter.formatMapper(MAPPER, style, progress)
+        MapperXmlFormatter(PureSqlStatementFormatter(engine), RecordingHost(), FailureSink.NONE, progress)
+            .format(MAPPER, xmlStyle, style)
 
-        assertEquals(listOf("Formatting SQL islands"), progress.phases)
-        assertEquals("one batch call for the two eligible islands", 1, engine.batches.size)
+        assertEquals(listOf("Formatting XML layout", "Formatting SQL islands"), progress.phases)
+        assertEquals("one batch call for the four structural segments", 1, engine.batches.size)
         assertEquals(
-            "batch carries eligible island bodies in document order",
+            "batch carries segment bodies in document order",
             listOf(
                 "select  id  from  users",
                 "insert  into  t (id) values (_MsfPh0000_)",
+                "and name = _MsfPh0000_",
+                "select 1",
             ),
             engine.batches.single(),
         )
-        assertEquals("fraction reaches the eligible island count", 2, progress.updates.last().first)
-        assertEquals(2, progress.updates.last().second)
-        assertTrue("deferred statement body must not reach the engine", engine.batches.single().none { it.contains("<if") })
+        assertEquals("fraction reaches the segment count", 4, progress.updates.last().first)
+        assertEquals(4, progress.updates.last().second)
+        assertTrue("tag markup must not reach the engine", engine.batches.single().none { it.contains("<if") })
     }
 
     @Test
     fun `cancellation checkpoint throws process canceled exception and abandons partial output`() {
-        val progress = RecordingProgress(cancelAfter = 2)
+        val progress = RecordingProgress(cancelAfter = 1)
         val engine = RecordingBatchedEngine()
-        val formatter = PureSqlStatementFormatter(engine)
 
         var thrown: ProcessCanceledException? = null
         try {
-            formatter.formatMapper(MAPPER, style, progress)
+            MapperXmlFormatter(PureSqlStatementFormatter(engine), RecordingHost(), FailureSink.NONE, progress)
+                .format(MAPPER, xmlStyle, style)
         } catch (e: ProcessCanceledException) {
             thrown = e
         }
 
-        assertTrue("second checkpoint must surface cooperative cancellation", thrown != null)
+        assertTrue("the checkpoint must surface cooperative cancellation", thrown != null)
         assertTrue("batch call stopped at the cancelled chunk", engine.batches.size <= 1)
     }
 
@@ -97,8 +105,6 @@ class FormatProgressPureTest {
     private class RecordingBatchedEngine : BatchedSqlIslandEngine {
         val batches = mutableListOf<List<String>>()
 
-        // Dynamic islands go through the single-island seam even on a batch-capable fake; only
-        // pure-island chunks are recorded as batch calls by this test.
         override fun formatIsland(sql: String): SqlIslandOutcome =
             SqlIslandOutcome.Available(sql, "Generic")
 

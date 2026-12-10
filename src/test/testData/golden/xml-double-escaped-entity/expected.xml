@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <mapper namespace="com.example.mapper.DoubleEscapeGoldenMapper">
-    <select id="doubleEscape">
-        SELECT id
-        FROM t
-        WHERE esc = &amp;
-        lt;
-        AND again = &amp;amp;
-        AND flag = 1
-    </select>
+    <select id="doubleEscape">SELECT id
+                              FROM t
+                              WHERE esc = &amp;
+                              lt;
+                              AND again = &amp;amp;
+                              AND flag = 1</select>
 </mapper>

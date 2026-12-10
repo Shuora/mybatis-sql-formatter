@@ -36,7 +36,7 @@ class DetachedPlatformCostProbeTest : MybatisPlatformTestBase() {
 
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project), FailureSink.NONE)
         val afterSql = runInCommand(project) {
-            sqlFormatter.formatMapper(original, sqlStyle, xmlStyle.indentSize, FormatProgress.NONE)
+            sqlFormatter.formatAfterXml(original, original, sqlStyle, xmlStyle, FormatProgress.NONE)
         }
         val afterDoc = MapperDocument.parse(afterSql) ?: error("after-SQL mapper did not parse")
         val origDoc = MapperDocument.parse(original) ?: error("original mapper did not parse")

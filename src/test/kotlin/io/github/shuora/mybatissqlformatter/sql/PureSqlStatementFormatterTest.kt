@@ -1,9 +1,12 @@
 package io.github.shuora.mybatissqlformatter.sql
 
-import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
+import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
+import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
+import io.github.shuora.mybatissqlformatter.sql.PlaceholderGuard
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 import io.github.shuora.mybatissqlformatter.test.PlaceholderConservation
 import org.junit.Assert
 import org.junit.Test
@@ -11,7 +14,9 @@ import org.junit.Test
 /**
  * Pure JUnit4 orchestration tests for issue #14 (SQL Layer: Pure SQL Statement baseline), extended
  * for issue #20 (placeholder preservation): the engine receives a placeholder-masked island, and
- * the captured placeholder slices are restored verbatim after backfill.
+ * the captured placeholder slices are restored verbatim after backfill. Ticket #45 moved the mapper
+ * assembly off the retired direct orchestrator onto the [MapperXmlFormatter] public seam; the
+ * shared one-island [PureSqlStatementFormatter.formatBody] delegation is still pinned directly.
  *
  * The platform SQL formatter is hidden behind [SqlIslandEngine]; a recording / canned fake stands in
  * for [TempSqlSqlIslandEngine], so the extraction, degradation and backfill-delegation rules run
@@ -20,11 +25,12 @@ import org.junit.Test
  * [PureSqlStatementFormatterPlatformTest] on the Ultimate platform.
  *
  * Failure contract under test: an unavailable SQL island, an engine that throws, or a token-anchor
- * backfill failure all leave the original statement body untouched, with no partial write.
+ * backfill failure all leave the failing segment's XML-layer slice untouched, with no partial write.
  */
 class PureSqlStatementFormatterTest {
 
     private val style = SqlCodeStyle()
+    private val xmlStyle = XmlCodeStyle()
 
     private class RecordingEngine(var outcome: SqlIslandOutcome) : SqlIslandEngine {
         val calls = mutableListOf<String>()
@@ -34,14 +40,16 @@ class PureSqlStatementFormatterTest {
         }
     }
 
+    private fun format(mapper: String, engine: SqlIslandEngine): String =
+        MapperXmlFormatter(PureSqlStatementFormatter(engine), { it }).format(mapper, xmlStyle, style)
+
     @Test
     fun `unavailable engine leaves every statement body untouched and does not throw`() {
         val engine = RecordingEngine(
             SqlIslandOutcome.Unavailable("SQL_LANGUAGE_MISSING", "test-only: SQL support absent"),
         )
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val output = formatter.formatMapper(MAPPER_WITH_SELECT, style)
+        val output = format(MAPPER_WITH_SELECT, engine)
 
         Assert.assertEquals("unavailable SQL support must degrade to the original mapper text", MAPPER_WITH_SELECT, output)
         Assert.assertEquals("each statement island is offered to the engine once", 1, engine.calls.size)
@@ -50,9 +58,8 @@ class PureSqlStatementFormatterTest {
     @Test
     fun `engine throwing is degraded to the original body`() {
         val engine = SqlIslandEngine { throw RuntimeException("boom from fake engine") }
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val output = formatter.formatMapper(MAPPER_WITH_SELECT, style)
+        val output = format(MAPPER_WITH_SELECT, engine)
 
         Assert.assertEquals(MAPPER_WITH_SELECT, output)
     }
@@ -61,9 +68,8 @@ class PureSqlStatementFormatterTest {
     fun `backfill anchor failure keeps the original body and its protected spans`() {
         // The formatted island drops every anchored token: token count mismatch -> Failure.
         val engine = RecordingEngine(SqlIslandOutcome.Available("select", "Generic"))
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val output = formatter.formatMapper(MAPPER_WITH_SELECT, style)
+        val output = format(MAPPER_WITH_SELECT, engine)
 
         Assert.assertEquals("anchor failure must not apply any slice of the formatted fragment", MAPPER_WITH_SELECT, output)
         Assert.assertTrue("placeholder must survive untouched", output.contains("#{id}"))
@@ -79,9 +85,8 @@ class PureSqlStatementFormatterTest {
                 as BackfillResult.Success
         val expected = PlaceholderGuard.restore(backfill.text, masked.placeholders)!!
         val engine = SqlIslandEngine { SqlIslandOutcome.Available(formattedMasked, "Generic") }
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val result = formatter.formatBody(body, style)
+        val result = PureSqlStatementFormatter(engine).formatBody(body, style)
 
         Assert.assertEquals(expected, result)
         PlaceholderConservation.assertConserved("delegated body", body, result)
@@ -106,9 +111,8 @@ class PureSqlStatementFormatterTest {
             calls += sql
             SqlIslandOutcome.Available(canonicalize(sql), "Generic")
         }
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val output = formatter.formatMapper(mapper, style)
+        val output = format(mapper, engine)
 
         Assert.assertEquals("one island per statement element", 5, calls.size)
         Assert.assertTrue(output.contains("<select id=\"selectAll\" resultType=\"com.example.User\">"))
@@ -124,49 +128,26 @@ class PureSqlStatementFormatterTest {
     }
 
     @Test
-    fun `deferred tag families and XML comments are left untouched and reach no engine call`() {
-        val mapper = """
-            <mapper namespace="com.example.UserMapper">
-                <select id="withBind"><bind name="orderColumn" value="name"/></select>
-                <update id="withComment"><!-- audit comment -->update t set a = 1</update>
-            </mapper>
-        """.trimIndent()
-
-        val engine = RecordingEngine(SqlIslandOutcome.Available("select 1", "Generic"))
-        val formatter = PureSqlStatementFormatter(engine)
-
-        val output = formatter.formatMapper(mapper, style)
-
-        Assert.assertEquals(
-            "deferred <bind> follow-up and XML comments stay untouched; no island reaches the engine",
-            mapper,
-            output,
-        )
-        Assert.assertTrue("deferred statements must not reach the SQL engine", engine.calls.isEmpty())
-    }
-
-    @Test
     fun `self-closing statement element is ignored`() {
         val mapper = "<mapper namespace=\"com.example.UserMapper\"><select id=\"noBody\"/></mapper>"
         val engine = RecordingEngine(SqlIslandOutcome.Available("select 1", "Generic"))
-        val formatter = PureSqlStatementFormatter(engine)
 
-        val output = formatter.formatMapper(mapper, style)
+        val output = format(mapper, engine)
+        // The XML Layer owns tag/blank-line layout; this test pins only that the SQL layer never
+        // touches a self-closing statement element.
+        val expectedXmlOnly = MapperXmlFormatter(null, { it }).format(mapper, xmlStyle, style)
 
-        Assert.assertEquals(mapper, output)
+        Assert.assertEquals(expectedXmlOnly, output)
         Assert.assertTrue(engine.calls.isEmpty())
     }
 
     @Test
     fun `second format run on the result is stable`() {
         val mapper = "<mapper namespace=\"com.example.UserMapper\"><select id=\"a\">select  id,  name from  users where id = #{id}</select></mapper>"
-        val engine = SqlIslandEngine { sql ->
-            SqlIslandOutcome.Available(canonicalize(sql), "Generic")
-        }
-        val formatter = PureSqlStatementFormatter(engine)
+        val engine = SqlIslandEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
 
-        val first = formatter.formatMapper(mapper, style)
-        val second = formatter.formatMapper(first, style)
+        val first = format(mapper, engine)
+        val second = format(first, engine)
 
         Assert.assertEquals(first, second)
         PlaceholderConservation.assertConserved("idempotent mapper", mapper, second)
