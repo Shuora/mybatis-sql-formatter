@@ -1,29 +1,32 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
-import io.github.shuora.mybatissqlformatter.failure.DedupingFailureReporter
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
-import io.github.shuora.mybatissqlformatter.failure.RecordingFailureReporter
+import io.github.shuora.mybatissqlformatter.sql.PlaceholderGuard
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Pure JUnit tests binding the SQL Layer degradation paths to the failure seam (issue #29,
- * ADR-0014). The failure default is still "return the original body unchanged, no partial
+ * ADR-0014; ticket #45 moved these off the retired direct orchestrator onto the [MapperXmlFormatter]
+ * public seam). The failure default is still "keep the failing segment's XML-layer slice, no partial
  * write": the sink record accompanies a degradation that already kept the source bytes, and must
  * not change what the formatter returns.
  *
- * Dedup is asserted on the reporter side ([DedupingFailureReporterTest]); here the sink is raw:
- * one recorded event per degradation the layer observed.
+ * Dedup is asserted on the reporter side ([io.github.shuora.mybatissqlformatter.failure.DedupingFailureReporterTest]);
+ * here the sink is raw: one recorded event per degradation the layer observed.
  */
 class SqlLayerFailureSinkTest {
 
     private val style = SqlCodeStyle()
+    private val xmlStyle = XmlCodeStyle()
 
     private class RecordingSink {
         val events = mutableListOf<Event>()
@@ -45,15 +48,18 @@ class SqlLayerFailureSinkTest {
         }
     }
 
+    private fun format(mapper: String, engine: SqlIslandEngine, sink: FailureSink): String =
+        MapperXmlFormatter(PureSqlStatementFormatter(engine, sink), { it }, sink)
+            .format(mapper, xmlStyle, style)
+
     @Test
     fun `unavailable SQL support degrades to original and records SQL_UNAVAILABLE`() {
         val sink = RecordingSink()
         val engine = FixedEngine(
             SqlIslandOutcome.Unavailable("SQL_LANGUAGE_MISSING", "Database Tools and SQL plugin is absent."),
         )
-        val formatter = PureSqlStatementFormatter(engine, sink.sink())
 
-        val output = formatter.formatMapper(MAPPER_WITH_SELECT, style)
+        val output = format(MAPPER_WITH_SELECT, engine, sink.sink())
 
         assertEquals("environment-level degradation keeps every source byte", MAPPER_WITH_SELECT, output)
         val event = sink.single()
@@ -67,9 +73,8 @@ class SqlLayerFailureSinkTest {
         val engine = FixedEngine(
             SqlIslandOutcome.Unavailable("FORMAT_FAILED", "CodeStyleManager.reformat failed: boom"),
         )
-        val formatter = PureSqlStatementFormatter(engine, sink.sink())
 
-        val output = formatter.formatMapper(MAPPER_WITH_SELECT, style)
+        val output = format(MAPPER_WITH_SELECT, engine, sink.sink())
 
         assertEquals(MAPPER_WITH_SELECT, output)
         assertEquals(FailureCategory.SQL_PARSE_FAILED, sink.single().category)
@@ -80,14 +85,16 @@ class SqlLayerFailureSinkTest {
         val sink = RecordingSink()
         val boom = RuntimeException("boom from fake engine")
         val engine = SqlIslandEngine { throw boom }
-        val formatter = PureSqlStatementFormatter(engine, sink.sink())
 
-        val output = formatter.formatMapper(MAPPER_WITH_SELECT, style)
+        val output = format(MAPPER_WITH_SELECT, engine, sink.sink())
 
         assertEquals(MAPPER_WITH_SELECT, output)
         val event = sink.single()
         assertEquals(FailureCategory.SQL_PARSE_FAILED, event.category)
-        assertTrue("detail carries throwable class and message, no stack", event.detail!!.startsWith("java.lang.RuntimeException: boom from fake engine"))
+        assertTrue(
+            "detail carries throwable class and message, no stack",
+            event.detail!!.startsWith("java.lang.RuntimeException: boom from fake engine"),
+        )
     }
 
     @Test
@@ -95,9 +102,8 @@ class SqlLayerFailureSinkTest {
         val sink = RecordingSink()
         // Formatted island drops every anchored token: token count mismatch -> Failure.
         val engine = FixedEngine(SqlIslandOutcome.Available("select", "Generic"))
-        val formatter = PureSqlStatementFormatter(engine, sink.sink())
 
-        val output = formatter.formatMapper(MAPPER_WITH_SELECT, style)
+        val output = format(MAPPER_WITH_SELECT, engine, sink.sink())
 
         assertEquals("anchor failure must not apply any slice of the formatted fragment", MAPPER_WITH_SELECT, output)
         assertTrue("placeholder survives untouched", output.contains("#{id}"))
@@ -121,61 +127,15 @@ class SqlLayerFailureSinkTest {
             as BackfillResult.Success
         val expected = PlaceholderGuard.restore(backfill.text, masked.placeholders)!!
         val engine = FixedEngine(SqlIslandOutcome.Available(formattedMasked, "Generic"))
-        val formatter = PureSqlStatementFormatter(engine, sink.sink())
 
-        val result = formatter.formatBody(body, style)
+        val result = PureSqlStatementFormatter(engine, sink.sink()).formatBody(body, style)
 
         assertEquals(expected, result)
         assertTrue("a successful layer records no sink event", sink.events.isEmpty())
     }
 
     @Test
-    fun `deferred bind statement keeps body verbatim and reports DEFERRED_CONTENT with tag name and line`() {
-        val sink = RecordingSink()
-        val engine = FixedEngine(SqlIslandOutcome.Available("select 1", "Generic"))
-        val formatter = PureSqlStatementFormatter(engine, sink.sink())
-
-        val output = formatter.formatMapper(MAPPER_WITH_BIND, style)
-
-        assertEquals("deferred statement keeps every source byte", MAPPER_WITH_BIND, output)
-        val event = sink.single()
-        assertEquals(FailureCategory.DEFERRED_CONTENT, event.category)
-        assertTrue("detail names the deferred tag", event.detail.orEmpty().contains("<bind>"))
-        assertTrue("detail locates the statement by a 1-based line number", event.detail.orEmpty().matches(Regex(""".*line \d+.*""")))
-    }
-
-    @Test
-    fun `two deferred statements on the same file reach the deduping reporter once`() {
-        val recording = RecordingFailureReporter()
-        val reporter = DedupingFailureReporter(recording)
-        val sink = FailureSink { category, detail -> reporter.report("file:///UserMapper.xml", category, detail) }
-        val engine = FixedEngine(SqlIslandOutcome.Available("select 1", "Generic"))
-        val formatter = PureSqlStatementFormatter(engine, sink)
-
-        val output = formatter.formatMapper(MAPPER_WITH_TWO_BINDS, style)
-
-        assertEquals(MAPPER_WITH_TWO_BINDS, output)
-        assertEquals("same file + deferred category is reported once", 1, recording.reportCount)
-        assertEquals(FailureCategory.DEFERRED_CONTENT, recording.reports.single().category)
-        assertEquals("file:///UserMapper.xml", recording.reports.single().fileKey)
-    }
-
-    @Test
-    fun `nested selectKey body carrying bind aborts the parent and reports DEFERRED_CONTENT`() {
-        val sink = RecordingSink()
-        val engine = FixedEngine(SqlIslandOutcome.Available("select last_insert_id()", "Generic"))
-        val formatter = PureSqlStatementFormatter(engine, sink.sink())
-
-        val output = formatter.formatMapper(MAPPER_WITH_BIND_IN_SELECT_KEY, style)
-
-        assertEquals("nested deferred abort keeps the whole parent statement", MAPPER_WITH_BIND_IN_SELECT_KEY, output)
-        val event = sink.single()
-        assertEquals(FailureCategory.DEFERRED_CONTENT, event.category)
-        assertTrue("detail names the deferred tag", event.detail!!.contains("<bind>"))
-    }
-
-    @Test
-    fun `placeholder restore round-trip failure keeps the island and reports BACKFILL_MISMATCH once`() {
+    fun `placeholder restore round-trip failure keeps the island and records BACKFILL_MISMATCH once`() {
         val sink = RecordingSink()
         val body = "select id, name from users where id = #{id}"
         val masked = PlaceholderGuard.mask(body)
@@ -207,40 +167,6 @@ class SqlLayerFailureSinkTest {
                 <select id="selectById" resultType="com.example.User">
                     select id, name from users where id = #{id} and status = 'ACTIVE'
                 </select>
-            </mapper>
-        """.trimIndent()
-
-        val MAPPER_WITH_BIND = """
-            <mapper namespace="com.example.UserMapper">
-                <select id="selectWithBind" resultType="com.example.User">
-                    <bind name="pattern" value="'%' || name || '%'"/>
-                    select id, name from users where name like #{pattern}
-                </select>
-            </mapper>
-        """.trimIndent()
-
-        val MAPPER_WITH_TWO_BINDS = """
-            <mapper namespace="com.example.UserMapper">
-                <select id="selectFirst" resultType="com.example.User">
-                    <bind name="first" value="1"/>
-                    select id from users where id = #{first}
-                </select>
-                <select id="selectSecond" resultType="com.example.User">
-                    <bind name="second" value="2"/>
-                    select name from users where id = #{second}
-                </select>
-            </mapper>
-        """.trimIndent()
-
-        val MAPPER_WITH_BIND_IN_SELECT_KEY = """
-            <mapper namespace="com.example.UserMapper">
-                <insert id="insertUser" parameterType="com.example.User">
-                    <selectKey keyProperty="id" order="BEFORE" resultType="long">
-                        <bind name="prefix" value="1"/>
-                        select last_insert_id()
-                    </selectKey>
-                    insert into users (name) values (#{name})
-                </insert>
             </mapper>
         """.trimIndent()
     }

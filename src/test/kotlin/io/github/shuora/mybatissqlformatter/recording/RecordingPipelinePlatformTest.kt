@@ -92,7 +92,9 @@ class RecordingPipelinePlatformTest : MybatisPlatformTestBase() {
         if (!TempSqlDocumentFormatter.isSqlSupportPresent()) return
         val input = """
             <mapper namespace="com.example.Mapper">
-            <select id="a" resultType="map">select 1 from users where id = 1</select>
+                <select id="a" resultType="map">
+                    select 1 from users where id = 1
+                </select>
             </mapper>
         """.trimIndent()
 

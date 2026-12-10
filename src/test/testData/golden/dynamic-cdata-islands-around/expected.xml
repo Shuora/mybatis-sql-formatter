@@ -2,8 +2,9 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.mapper.CdataAroundMapper">
     <select id="searchArchived" resultType="com.example.Note">
-        SELECT id, title FROM notes
-        <![CDATA[WHERE archived = true AND title LIKE 'draft%' AND published < #{publishedBefore} AND score & 1]]>
+        SELECT id, title
+        FROM notes
+    <![CDATA[WHERE archived = true AND title LIKE 'draft%' AND published < #{publishedBefore} AND score & 1]]>
 ORDER BY id DESC
     </select>
 </mapper>

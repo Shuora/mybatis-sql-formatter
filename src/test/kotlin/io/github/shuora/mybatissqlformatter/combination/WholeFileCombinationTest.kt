@@ -60,8 +60,8 @@ class WholeFileCombinationTest {
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
         // Eligible Pure SQL statements reach the engine as one masked island each, in source order;
-        // placeholders are masked to opaque sentinels (#20). Boundary-laden statements keep the XML
-        // Layer body and reach no engine island on the XML-first path (#45 resumes segment carving).
+        // placeholders are masked to opaque sentinels (#20). Every other statement contributes its
+        // own structural text-node segments behind the eligible ones.
         eligible.forEachIndexed { index, statement ->
             assertEquals(
                 "engine island ${index + 1}",
@@ -105,20 +105,21 @@ class WholeFileCombinationTest {
     }
 
     @Test
-    fun `deferred statements and non-sql regions keep their source body`() {
+    fun `deferred statements conserve their inventory and non-sql regions keep their source bytes`() {
         val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
         val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), RecordingHost())
 
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
-        // Deferred statements (inline XML comment) keep their source body interior verbatim: the
-        // SQL Layer must not split, reformat or swallow their islands. The dynamic statement's
-        // body inventory is conserved per statement in the previous test. The CDATA section carved
-        // as an opaque part (#23) keeps its whole source slice verbatim as well.
+        // Comments, `<bind>` and `<selectKey>` no longer abort the whole statement: their sibling
+        // SQL text nodes are carved as structural segments, while the per-statement token inventory
+        // stays conserved (previous test already covers per-statement conservation). The CDATA
+        // section carved as an opaque part (#23) keeps its whole source slice verbatim as well.
         for (statement in deferred) {
-            assertTrue(
-                "deferred statement '${statement.id}' body must reach the output verbatim",
-                output.contains(statement.body.trim()),
+            assertConserved(
+                "deferred statement '${statement.id}' inventory",
+                collect(statement.body),
+                collect(bodyOf(output, statement.id)),
             )
         }
         for (cdata in collect(input).cdata) {
@@ -167,6 +168,9 @@ class WholeFileCombinationTest {
         )
         assertConserved("degraded whole file", collect(input), collect(chained))
     }
+
+    private fun bodyOf(mapper: String, id: String): String =
+        MapperFixtureSupport.statements(mapper).first { it.id == id }.body
 
     private fun canonicalize(sql: String): String =
         Regex("\\s+").replace(sql.trim(), " ")

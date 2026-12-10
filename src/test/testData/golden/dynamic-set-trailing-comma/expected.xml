@@ -4,7 +4,8 @@
     <update id="setTrailingComma">
         UPDATE users
         <set>
-            name = #{name},
+            name
+            = #{name},
             age = #{age},
         </set>
         WHERE id = #{id}

@@ -10,17 +10,14 @@ import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 
 /**
- * Shared one-island reform pipeline extracted from [PureSqlStatementFormatter] so the dynamic
- * statement formatter (issue #17, ADR-0016) sends every SQL island through the exact same engine
- * call, placeholder guard, token-anchored backfill policy and failure semantics as the #14 Pure
- * SQL baseline.
+ * Shared one-island reform pipeline extracted from [PureSqlStatementFormatter] so every SQL
+ * segment — Pure statement body or nested structural text node — goes through the exact same
+ * engine call, placeholder guard, token-anchored backfill policy and failure semantics.
  *
- * [reformBatch] is the issue #30 chunk entry point: pure-island statements may be grouped by the
- * SQL Layer before their platform engine calls run together in one write command. Position and the
- * per-island failure contract stay intact: each island is still masked, backfilled and restored
- * independently, and a failed island returns `null` while its siblings keep their own outcomes.
- * Dynamic bodies do not use this batch path because [io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter]
- * carves one body into several islands.
+ * [reformBatch] is the issue #30 chunk entry point: segments may be grouped by the SQL Layer
+ * before their platform engine calls run together in one write command. Position and the
+ * per-segment failure contract stay intact: each segment is still masked, backfilled and restored
+ * independently, and a failed segment returns `null` while its siblings keep their own outcomes.
  *
  * Failure contract mirrors ADR-0006 and ADR-0015: an unavailable engine outcome, an engine
  * throwable, a token-anchor backfill failure or a placeholder round-trip failure all return `null`.
@@ -123,8 +120,7 @@ internal object SqlIslandReformer {
      * category set. Environment-level preconditions are [FailureCategory.SQL_UNAVAILABLE];
      * PSI creation, reformat and detached-command faults are [FailureCategory.SQL_PARSE_FAILED].
      * An unrecognized forward-compat reason defaults to the format-fault category; the reason
-     * itself still reaches the notice through the Unavailable detail. Shared with
-     * [SqlFragmentReformer] so the reason-to-category mapping stays in one place (issue #25).
+     * itself still reaches the notice through the Unavailable detail.
      */
     internal fun categoryFor(reason: String): FailureCategory = when (reason) {
         "SQL_LANGUAGE_MISSING", "PROJECT_REQUIRED" -> FailureCategory.SQL_UNAVAILABLE
