@@ -1,5 +1,7 @@
 package io.github.shuora.mybatissqlformatter
 
+import io.github.shuora.mybatissqlformatter.xml.MapperEnvelope
+
 /**
  * Pure, IDE-free classifier deciding whether plain file text is a MyBatis Mapper XML
  * (issue #9, `docs/adr/0005-mapper-xml-detection.md`).
@@ -12,7 +14,9 @@ package io.github.shuora.mybatissqlformatter
  * The result is `true` only when **both** hold:
  *
  *  1. The root element is `<mapper>` (the first element after the XML prolog, comments,
- *     processing instructions and the DOCTYPE declaration).
+ *     processing instructions and the DOCTYPE declaration). The root/prolog scan itself lives in
+ *     the shared [MapperEnvelope] parse point (issue #35, ADR-0021), together with the XML anchor
+ *     and the selection body region.
  *  2. At least one strong MyBatis evidence is present:
  *      - **Mapper DOCTYPE**: the DOCTYPE public identifier `-//mybatis.org//DTD Mapper 3.0//EN`
  *        or the mapper DTD name `mybatis-3-mapper.dtd` (case-insensitive). The MyBatis
@@ -37,7 +41,6 @@ object MapperXmlDetector {
         RegexOption.IGNORE_CASE,
     )
     private val mapperDtdNameRegex = Regex("mybatis-3-mapper\\.dtd", RegexOption.IGNORE_CASE)
-    private val rootTagRegex = Regex("""<\s*([A-Za-z_][A-Za-z0-9_.-]*)""")
 
     /**
      * Returns `true` if [text] is recognized as a MyBatis Mapper XML.
@@ -54,68 +57,13 @@ object MapperXmlDetector {
                     mapperDtdNameRegex.containsMatchIn(doctypeMatch.value)
                 )
 
-            val root = parseRootTag(text) ?: return false
-            if (root.name != "mapper") return false
+            val envelope = MapperEnvelope.parse(text) as? MapperEnvelope.Present ?: return false
+            if (envelope.rootName != "mapper") return false
 
-            val namespace = root.namespace?.trim().orEmpty()
+            val namespace = envelope.attribute("namespace")?.trim().orEmpty()
             return hasMapperDoctype || namespace.isNotEmpty()
         } catch (_: Exception) {
             return false
-        }
-    }
-
-    private data class RootTag(val name: String, val namespace: String?)
-
-    private fun parseRootTag(text: String): RootTag? {
-        val i = skipPrologAndMarkup(text, 0)
-        if (i >= text.length || text[i] != '<') return null
-        if (i + 1 < text.length && text[i + 1] == '/') return null
-
-        val match = rootTagRegex.matchAt(text, i) ?: return null
-        val name = match.groupValues[1]
-        val bodyStart = match.range.last + 1
-        val close = text.indexOf('>', bodyStart)
-        if (close < 0) return null
-        if (text.substring(bodyStart, close).indexOf('<') >= 0) return null
-
-        val body = text.substring(bodyStart, close)
-        return RootTag(name, attributeValue(body, "namespace"))
-    }
-
-    private fun skipPrologAndMarkup(text: String, from: Int): Int {
-        var i = from
-        while (i < text.length) {
-            when {
-                text[i].isWhitespace() -> i++
-                text.startsWith("<?", i) -> {
-                    val end = text.indexOf("?>", i)
-                    if (end < 0) return text.length
-                    i = end + 2
-                }
-                text.startsWith("<!--", i) -> {
-                    val end = text.indexOf("-->", i)
-                    if (end < 0) return text.length
-                    i = end + 3
-                }
-                text.startsWith("<!DOCTYPE", i, ignoreCase = true) -> {
-                    val match = doctypeRegex.matchAt(text, i) ?: return text.length
-                    i = match.range.last + 1
-                }
-                else -> return i
-            }
-        }
-        return i
-    }
-
-    private fun attributeValue(tagBody: String, attributeName: String): String? {
-        val regex = Regex(
-            """\b""" + Regex.escape(attributeName) + """\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""",
-        )
-        val match = regex.find(tagBody) ?: return null
-        val raw = match.groupValues[1]
-        return when {
-            raw.length >= 2 && (raw[0] == '"' || raw[0] == '\'') -> raw.substring(1, raw.length - 1)
-            else -> raw
         }
     }
 }
