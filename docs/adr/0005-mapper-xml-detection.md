@@ -49,6 +49,7 @@ Issue #9（parent #1）：ReformatCode 入口只应接管 MyBatis Mapper XML；�
 ## 后果与未决
 
 - 后续 #10（ReformatCode 入口）、#13（选区 / 元素扩展）、#16（失败与提示）直接调用 `MapperXmlDetector`；入口适配器负责 `PsiFile` / `VirtualFile` → 文本的解析，并可先用扩展名 / 文件类型快速跳过。
+- 根标签 / prolog 的区间切分自 issue #35 起由共享解析点 `MapperEnvelope` 唯一承担（见 ADR-0021）；本 ADR 只约束识别证据规则，不再描述区间扫描实现。
 - 纯 JUnit 覆盖识别正反例与 no-op；平台 `BasePlatformTestCase` 集成宿主里的非 Mapper no-op 断言随入口 ticket 落地（ADR-0004 Seam 2）。
 - 本机未验证：真实仓库中历史 Mapper（MyBatis 2 风格、DOCTYPE 缺失且 namespace 写法变体）的识别覆盖率；带命名空间前缀的根标签；`PsiFile` 适配器重载本身——本票不实现 PSI 重载，保持核心 IDE-free。
 

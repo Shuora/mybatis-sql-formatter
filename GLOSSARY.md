@@ -55,3 +55,7 @@ _Avoid_: 兼容方案
 **Mapper XML Detection**:
 纯文本识别：根标签 `<mapper>` 且具备 mapper DOCTYPE 或非空 namespace；其余 XML、malformed XML、非 XML 一律不进入格式化，`MapperXmlFormatter.format` 对判定为负的输入原样返回。强 / 弱判据分层见 `docs/adr/0005-mapper-xml-detection.md`。
 _Avoid_: mapper 识别、文件类型判断
+
+**Mapper Envelope**:
+共享的根标签 / prolog 纯文本解析点（`xml/MapperEnvelope`，issue #35 / ADR-0021）：一次性给出 prolog 区间、根开标签区间与属性（含自闭合判定）、body 区间、闭标签区间与尾部区间；检测闸门、XML 锚定、选区元素扫描三处都从它派生，不再各自扫描根标签。
+_Avoid_: 信封、根节点对象
