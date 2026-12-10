@@ -1,0 +1,13 @@
+issue=41 gui-severe-fixes
+date=2026-12-10T10:08:03+08:00
+host=LAPTOP-ZHUANG
+display=:99 1600x1000x24 Xvfb no-WM
+ide=IU-262.13037.15 (/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6)
+jbr=openjdk version "25.0.5.1" 2026-11-17
+plugin=
+mbc=MyBatisCodeHelperPro (3.7.3+2321)
+mbc-profile-seeded=useformatter=No formatter (config/options/MyBatisCodeHelper.xml)
+pro-verification=SKIPPED by scope adjustment 2026-12-10: completion/go-to/code-generation and activation are left for a licensed environment
+whole-file-format-match-golden=0
+evidence-dir=/home/shuora/.cache/msf-agent/wt/t41/docs/research/evidence/gui-severe-fixes
+runtime=/home/shuora/.cache/msf-agent/gui-e2e-41/run (full idea.log kept there; this commit stores the excerpt)

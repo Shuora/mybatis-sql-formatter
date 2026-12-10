@@ -1,0 +1,51 @@
+# IC full `gw cleanTest build --no-build-cache` — 2026-12-10
+IC tests=366 failures=0 errors=0 skipped=0
+cases: 54 (golden 49, fixture 3, synthetic 2); pure-seam cases: 23; selection case is platform-only.
+
+--- previous console excerpt ---
+gw: t41 :: ./gradlew cleanTest build --no-build-cache
+Calculating task graph as no cached configuration is available for tasks: cleanTest build
+> Task :checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :initializeIntellijPlatformPlugin
+> Task :cleanTest
+> Task :generateManifest UP-TO-DATE
+> Task :patchPluginXml UP-TO-DATE
+> Task :processTestResources UP-TO-DATE
+> Task :processResources UP-TO-DATE
+> Task :compileKotlin UP-TO-DATE
+> Task :compileJava NO-SOURCE
+> Task :classes UP-TO-DATE
+> Task :instrumentCode UP-TO-DATE
+> Task :jar UP-TO-DATE
+> Task :instrumentedJar UP-TO-DATE
+> Task :composedJar UP-TO-DATE
+> Task :assemble UP-TO-DATE
+> Task :prepareTestSandbox UP-TO-DATE
+> Task :prepareTest
+> Task :compileTestKotlin UP-TO-DATE
+> Task :compileTestJava NO-SOURCE
+> Task :testClasses UP-TO-DATE
+> Task :instrumentTestCode UP-TO-DATE
+Dec 10, 2026 9:46:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Index dispose started
+Dec 10, 2026 9:46:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: StubIndexExtension-s were unloaded
+Dec 10, 2026 9:46:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Start shutting down /home/shuora/.cache/msf-agent/wt/t41/.intellijPlatform/sandbox/mybatis-sql-formatter/IC-2026.2.6/system-test/index/rep.names
+Dec 10, 2026 9:46:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Finished shutting down /home/shuora/.cache/msf-agent/wt/t41/.intellijPlatform/sandbox/mybatis-sql-formatter/IC-2026.2.6/system-test/index/rep.names
+Dec 10, 2026 9:46:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: Index dispose completed in 25ms.
+Dec 10, 2026 9:46:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS disconnect started
+Dec 10, 2026 9:46:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS closing
+Dec 10, 2026 9:46:29 AM com.intellij.openapi.diagnostic.AsyncLogKt logNow
+INFO: VFS disconnect completed in 1 ms.
+> Task :test
+> Task :check
+> Task :build
+
+BUILD SUCCESSFUL in 19s
+15 actionable tasks: 3 executed, 12 up-to-date
+Configuration cache entry stored.

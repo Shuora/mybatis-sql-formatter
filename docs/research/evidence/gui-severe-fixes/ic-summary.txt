@@ -1,0 +1,2 @@
+IC tests=366 failures=0 errors=0 skipped=0
+cases: 54 (golden 49, fixture 3, synthetic 2); pure-seam cases: 23; selection case is platform-only.

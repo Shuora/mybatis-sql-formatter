@@ -20,6 +20,7 @@ Status: accepted
 
 - 取消检查同时走 `ProgressManager.checkCanceled()` 与任务 `ProgressIndicator.checkCanceled()`，与 `FormatSession` 既有检查点口径一致；
 - 阶段名写到 `indicator.text`，完成比例写到 `indicator.fraction`，`done / total` 写到 `indicator.text2`。
+- 首次比例上报时后台任务指示器仍是 indeterminate：进入 determinate 之后才允许写 `indicator.fraction`（issue #41，`IndicatorFormatProgress.update`）；检查点、取消与阶段上报语义不变，进度条可见行为与平台旧路径（平台自行转换）等价。
 
 这样 ADR-0004 的纯 seam 测试 seam 不被平台类型污染；纯 JUnit 测试可用 recording fake 观察阶段、比例和取消传播。
 
