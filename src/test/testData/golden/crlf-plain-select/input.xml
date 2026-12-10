@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="com.example.UserMapper">
+    <select id="selectById" resultType="com.example.User">
+        select id, name from users where id = #{id} and status = 'ACTIVE'
+    </select>
+</mapper>

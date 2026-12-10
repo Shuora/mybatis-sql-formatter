@@ -3,8 +3,10 @@ package io.github.shuora.mybatissqlformatter.sql
 import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
+import io.github.shuora.mybatissqlformatter.failure.DedupingFailureReporter
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.failure.RecordingFailureReporter
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -127,6 +129,75 @@ class SqlLayerFailureSinkTest {
         assertTrue("a successful layer records no sink event", sink.events.isEmpty())
     }
 
+    @Test
+    fun `deferred bind statement keeps body verbatim and reports DEFERRED_CONTENT with tag name and line`() {
+        val sink = RecordingSink()
+        val engine = FixedEngine(SqlIslandOutcome.Available("select 1", "Generic"))
+        val formatter = PureSqlStatementFormatter(engine, sink.sink())
+
+        val output = formatter.formatMapper(MAPPER_WITH_BIND, style)
+
+        assertEquals("deferred statement keeps every source byte", MAPPER_WITH_BIND, output)
+        val event = sink.single()
+        assertEquals(FailureCategory.DEFERRED_CONTENT, event.category)
+        assertTrue("detail names the deferred tag", event.detail.orEmpty().contains("<bind>"))
+        assertTrue("detail locates the statement by a 1-based line number", event.detail.orEmpty().matches(Regex(""".*line \d+.*""")))
+    }
+
+    @Test
+    fun `two deferred statements on the same file reach the deduping reporter once`() {
+        val recording = RecordingFailureReporter()
+        val reporter = DedupingFailureReporter(recording)
+        val sink = FailureSink { category, detail -> reporter.report("file:///UserMapper.xml", category, detail) }
+        val engine = FixedEngine(SqlIslandOutcome.Available("select 1", "Generic"))
+        val formatter = PureSqlStatementFormatter(engine, sink)
+
+        val output = formatter.formatMapper(MAPPER_WITH_TWO_BINDS, style)
+
+        assertEquals(MAPPER_WITH_TWO_BINDS, output)
+        assertEquals("same file + deferred category is reported once", 1, recording.reportCount)
+        assertEquals(FailureCategory.DEFERRED_CONTENT, recording.reports.single().category)
+        assertEquals("file:///UserMapper.xml", recording.reports.single().fileKey)
+    }
+
+    @Test
+    fun `nested selectKey body carrying bind aborts the parent and reports DEFERRED_CONTENT`() {
+        val sink = RecordingSink()
+        val engine = FixedEngine(SqlIslandOutcome.Available("select last_insert_id()", "Generic"))
+        val formatter = PureSqlStatementFormatter(engine, sink.sink())
+
+        val output = formatter.formatMapper(MAPPER_WITH_BIND_IN_SELECT_KEY, style)
+
+        assertEquals("nested deferred abort keeps the whole parent statement", MAPPER_WITH_BIND_IN_SELECT_KEY, output)
+        val event = sink.single()
+        assertEquals(FailureCategory.DEFERRED_CONTENT, event.category)
+        assertTrue("detail names the deferred tag", event.detail!!.contains("<bind>"))
+    }
+
+    @Test
+    fun `placeholder restore round-trip failure keeps the island and reports BACKFILL_MISMATCH once`() {
+        val sink = RecordingSink()
+        val body = "select id, name from users where id = #{id}"
+        val masked = PlaceholderGuard.mask(body)
+        // Whitespace-only difference: the island is not byte-identical to the masked original, so
+        // the pipeline reaches backfill and restore; the token anchor still matches one-to-one.
+        val formattedMasked = canonicalize(masked.masked).replace(" ", "  ")
+        val engine = FixedEngine(SqlIslandOutcome.Available(formattedMasked, "Generic"))
+
+        val reformed = SqlIslandReformer.reform(
+            engine = engine,
+            raw = body,
+            style = style,
+            sink = sink.sink(),
+            restore = { _, _ -> null },
+        )
+
+        assertEquals("restore failure fails safe to the original island", null, reformed)
+        val event = sink.single()
+        assertEquals(FailureCategory.BACKFILL_MISMATCH, event.category)
+        assertTrue("detail locates the placeholder restore stage", event.detail!!.contains("placeholder", ignoreCase = true))
+    }
+
     private fun canonicalize(sql: String): String =
         Regex("\\s+").replace(sql.trim(), " ")
 
@@ -136,6 +207,40 @@ class SqlLayerFailureSinkTest {
                 <select id="selectById" resultType="com.example.User">
                     select id, name from users where id = #{id} and status = 'ACTIVE'
                 </select>
+            </mapper>
+        """.trimIndent()
+
+        val MAPPER_WITH_BIND = """
+            <mapper namespace="com.example.UserMapper">
+                <select id="selectWithBind" resultType="com.example.User">
+                    <bind name="pattern" value="'%' || name || '%'"/>
+                    select id, name from users where name like #{pattern}
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val MAPPER_WITH_TWO_BINDS = """
+            <mapper namespace="com.example.UserMapper">
+                <select id="selectFirst" resultType="com.example.User">
+                    <bind name="first" value="1"/>
+                    select id from users where id = #{first}
+                </select>
+                <select id="selectSecond" resultType="com.example.User">
+                    <bind name="second" value="2"/>
+                    select name from users where id = #{second}
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val MAPPER_WITH_BIND_IN_SELECT_KEY = """
+            <mapper namespace="com.example.UserMapper">
+                <insert id="insertUser" parameterType="com.example.User">
+                    <selectKey keyProperty="id" order="BEFORE" resultType="long">
+                        <bind name="prefix" value="1"/>
+                        select last_insert_id()
+                    </selectKey>
+                    insert into users (name) values (#{name})
+                </insert>
             </mapper>
         """.trimIndent()
     }

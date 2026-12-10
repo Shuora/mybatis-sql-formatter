@@ -190,6 +190,11 @@ object IdempotencyCases {
 
     private fun classifyGolden(name: String): Set<IdempotencyCategory> = buildSet {
         when {
+            name.startsWith("crlf-") -> {
+                add(IdempotencyCategory.CRLF)
+                add(IdempotencyCategory.PURE_SQL_ISLAND)
+            }
+            name.startsWith("dialect-") -> add(IdempotencyCategory.OTHER)
             name == "sql-fragment-column-list" -> add(IdempotencyCategory.SQL_FRAGMENT_SUCCESS)
             name == "sql-fragment-where-fallback" -> add(IdempotencyCategory.SQL_FRAGMENT_FALLBACK)
             name.startsWith("dynamic-cdata") -> add(IdempotencyCategory.CDATA)

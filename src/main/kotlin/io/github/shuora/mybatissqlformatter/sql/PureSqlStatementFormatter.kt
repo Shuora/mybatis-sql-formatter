@@ -5,7 +5,9 @@ import io.github.shuora.mybatissqlformatter.dynamic.OpaquePart
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementFormatter
 import io.github.shuora.mybatissqlformatter.dynamic.DynamicStatementSplitter
 import io.github.shuora.mybatissqlformatter.dynamic.NestedStatementPart
+import io.github.shuora.mybatissqlformatter.dynamic.RejectReason
 import io.github.shuora.mybatissqlformatter.dynamic.SplitResult
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
@@ -103,9 +105,10 @@ class PureSqlStatementFormatter(
         indentSize: Int,
         progress: FormatProgress,
     ): String {
-        val (regions, kinds) = FormatPerfTracer.measure("SQL_SCAN") {
+        val (regions, splits, kinds) = FormatPerfTracer.measure("SQL_SCAN") {
             val collected = collectRegions(text)
-            collected to collected.map { classify(it.body) }
+            val split = collected.map { DynamicStatementSplitter.split(it.body) }
+            Triple(collected, split, split.map { classify(it) })
         }
         val pure = regions.indices.filter { !regions[it].selfClosing && kinds[it] == BodyKind.Pure }
         val islandRegions = pure.filter { regions[it].tagName != "sql" }
@@ -132,7 +135,16 @@ class PureSqlStatementFormatter(
 
                 val bodyOut = when {
                     region.selfClosing -> ""
-                    kinds[index] == BodyKind.Rejected -> region.body
+                    kinds[index] == BodyKind.Rejected -> {
+                        val rejected = splits[index] as SplitResult.Rejected
+                        if (rejected.reason == RejectReason.DEFERRED_TAG) {
+                            failureSink.onFailure(
+                                FailureCategory.DEFERRED_CONTENT,
+                                deferredDetail(text, regions[index].bodyStart, rejected),
+                            )
+                        }
+                        region.body
+                    }
                     kinds[index] == BodyKind.Dynamic -> {
                         progress.checkCancelled()
                         FormatPerfTracer.measure("DYNAMIC_BODY") {
@@ -171,7 +183,15 @@ class PureSqlStatementFormatter(
      */
     private fun formatStatementBodyStrict(body: String, style: SqlCodeStyle, indentSize: Int): String? {
         val split = DynamicStatementSplitter.split(body)
-        if (split is SplitResult.Rejected) return null
+        if (split is SplitResult.Rejected) {
+            if (split.reason == RejectReason.DEFERRED_TAG) {
+                failureSink.onFailure(
+                    FailureCategory.DEFERRED_CONTENT,
+                    nestedDeferredDetail(split),
+                )
+            }
+            return null
+        }
         val parts = (split as SplitResult.Parts).parts
         val hasClaimedMarkup = parts.any {
             it is BoundaryTagPart || it is OpaquePart || it is NestedStatementPart
@@ -218,7 +238,7 @@ class PureSqlStatementFormatter(
         }
     }
 
-    private fun classify(body: String): BodyKind = when (val split = DynamicStatementSplitter.split(body)) {
+    private fun classify(split: SplitResult): BodyKind = when (split) {
         is SplitResult.Rejected -> BodyKind.Rejected
         is SplitResult.Parts ->
             if (split.parts.any {
@@ -226,6 +246,29 @@ class PureSqlStatementFormatter(
                 }
             ) BodyKind.Dynamic
             else BodyKind.Pure
+    }
+
+    /**
+     * Detail for a top-level deferred statement: tag name + 1-based mapper line derived from the
+     * region body start and the splitter's body-relative tag offset.
+     */
+    private fun deferredDetail(text: String, bodyStart: Int, rejected: SplitResult.Rejected): String {
+        val tag = rejected.tagName?.let { "<$it>" } ?: "deferred markup"
+        val loc = if (rejected.offset >= 0) {
+            val offset = (bodyStart + rejected.offset).coerceIn(0, text.length)
+            val line = text.substring(0, offset).count { it == '\n' } + 1
+            " at mapper line $line"
+        } else {
+            ""
+        }
+        return "unsupported deferred dynamic content $tag$loc; the statement was left unchanged."
+    }
+
+    /** Detail for a deferred nested statement: the nested body has no mapper-level line, so the offset locates it. */
+    private fun nestedDeferredDetail(rejected: SplitResult.Rejected): String {
+        val tag = rejected.tagName?.let { "<$it>" } ?: "deferred markup"
+        val loc = if (rejected.offset >= 0) " at nested statement offset ${rejected.offset}" else ""
+        return "unsupported deferred dynamic content $tag$loc; the nested statement was left unchanged."
     }
 
     private fun collectRegions(text: String): List<Region> {

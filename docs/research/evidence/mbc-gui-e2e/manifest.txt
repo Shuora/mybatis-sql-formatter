@@ -1,0 +1,16 @@
+issue=37 mbc-gui-e2e
+date=2026-12-10
+host=LAPTOP-ZHUANG, WSL2 Ubuntu (Linux x86_64), 16 cores, 9.7 GB RAM
+display=Xvfb :99 1600x1000x24, no window manager; keyboard injection via JBR AWT Robot (scripts/gui/RobotShot.java); mouse clicks not relied on
+ide=IU-262.13037.15 (IDEA Ultimate 2026.2.6, /home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6; install carries no bundled JBR)
+jbr=25.0.5.1, JBR jbr_jcef 25.0.5.1+1-b508.47-jcef unpacked from the Gradle jbr_jcef cache tarball to /home/shuora/.cache/msf-agent/jbr-jcef
+plugin=io.github.shuora.mybatissqlformatter 0.1.0
+mbc=com.ccnode.codegenerator.MyBatisCodeHelperPro 3.7.3+2321 (prepared attachment: bundled Kotlin 1.9 stdlib/reflect/annotations pruned, same rule as scripts/prepare-mbc-test-plugin.sh; MBC production code and descriptor untouched)
+mbc-profile-in-captured-run=out-of-box default: persisted config/options/MyBatisCodeHelper.xml carried only lastNotActivatedNotifyDate, no useformatter option
+mbc-profile-seeded-by-reproduce-script=useformatter=No formatter, written into config/options/MyBatisCodeHelper.xml <Profile>; the Settings dialog combo itself was not screenshotted in this unattended Xvfb run
+pro-verification=SKIPPED by scope adjustment 2026-12-10: MBC Pro completion items, mapper-method go-to resolution, CRUD/code generation and activation are not verified in this ticket; left for a licensed environment to self-test
+whole-file-format-match-golden=1: after-mapper.xml is byte-identical to src/test/testData/golden/mbc-coexistence-basic/expected.xml and to docs/research/evidence/mbc-coexistence-basic.chain.xml; after-vs-golden.diff and after-vs-chain.diff are empty
+plain-xml=plain-beans.xml left untouched by Reformat Code; before-plain-beans.xml and after-plain-beans.xml are identical
+gui-severe-defects=2, recorded in docs/research/mbc-coexistence-e2e.md section 9.5; this ticket changes no production code, so IC/IU suites were not rerun as part of #37
+reproduce=bash scripts/gui/run-mbc-gui-e2e.sh (idempotent; fixed runtime dir, prior IDE stopped by pid, files overwritten, no deletion of committed evidence)
+full-runtime-log=/home/shuora/.cache/msf-agent/gui-e2e-37/b/log/idea.log (not committed; this directory stores idea-log-excerpt.txt only)

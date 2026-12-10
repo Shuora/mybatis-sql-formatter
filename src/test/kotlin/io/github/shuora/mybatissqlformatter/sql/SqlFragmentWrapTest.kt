@@ -137,6 +137,25 @@ class SqlFragmentWrapTest {
     }
 
     @Test
+    fun `fragment placeholder restore failure keeps the original and reports BACKFILL_MISMATCH once`() {
+        val sink = RecordingSink()
+        val engine = RecordingEngine()
+        val raw = "id, #{name}, email"
+
+        val reformed = SqlFragmentReformer.reform(
+            engine = engine,
+            raw = raw,
+            sink = sink.sink(),
+            restore = { _, _ -> null },
+        )
+
+        assertEquals("restore failure fails safe to the original fragment", null, reformed)
+        val event = sink.single()
+        assertEquals(FailureCategory.BACKFILL_MISMATCH, event.category)
+        assertTrue("detail locates the placeholder restore stage", event.detail!!.contains("placeholder", ignoreCase = true))
+    }
+
+    @Test
     fun `unavailable engine on a fragment degrades to SQL_UNAVAILABLE and keeps the body`() {
         val sink = RecordingSink()
         val engine = RecordingEngine(

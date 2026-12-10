@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter.selection
 
+import io.github.shuora.mybatissqlformatter.xml.MapperEnvelope
 import java.util.Locale
 
 /**
@@ -7,6 +8,11 @@ import java.util.Locale
  * the IDE-free seam rules of the rest of the formatter: no PSI, no Project, no XML parser. The
  * scan only needs enough structure to (a) decide whether an offset range intersects an element and
  * (b) match the same element between the original and the formatted whole-file text.
+ *
+ * The mapper root / prolog region is delegated to the shared [MapperEnvelope] parse point
+ * (issue #35, ADR-0021); this type keeps only the selection policy: the anchorable root is a
+ * paired `<mapper>` tag (name matched case-insensitively, as the previous scanner did), and the
+ * element scan lives inside the envelope body region.
  *
  * Recognized top-level elements are the Statement Elements (`select`, `insert`, `update`,
  * `delete`, `sql`) and the non-SQL top-level MyBatis elements (`resultMap`, `cache`, `cache-ref`,
@@ -27,8 +33,6 @@ internal data class MapperElement(
 
 internal object MapperTopLevelElements {
 
-    private val MAPPER_OPEN = Regex("<mapper\\b[^>]*>", RegexOption.IGNORE_CASE)
-    private val MAPPER_CLOSE = Regex("</mapper\\s*>", RegexOption.IGNORE_CASE)
     // The `/` is excluded from the attribute group so it is reserved for the self-closing group:
     // otherwise a greedy attribute group swallows `/>` and the tag is mistaken for a paired tag.
     private val OPEN_TAG = Regex(
@@ -50,10 +54,16 @@ internal object MapperTopLevelElements {
      * Offsets are offsets inside [text].
      */
     fun parse(text: String): List<MapperElement>? {
-        val open = MAPPER_OPEN.find(text) ?: return null
-        val close = MAPPER_CLOSE.find(text, open.range.last + 1) ?: return null
-        val bodyStart = open.range.last + 1
-        val bodyEnd = close.range.first
+        val envelope = MapperEnvelope.parse(text) as? MapperEnvelope.Present ?: return null
+        if (!envelope.rootName.equals("mapper", ignoreCase = true) ||
+            envelope.selfClosing ||
+            envelope.closeStart == null
+        ) {
+            return null
+        }
+
+        val bodyStart = envelope.bodyStart
+        val bodyEnd = envelope.bodyEnd
 
         val elements = mutableListOf<MapperElement>()
         val unnamedCount = mutableMapOf<String, Int>()

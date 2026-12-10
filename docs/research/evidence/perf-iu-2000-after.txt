@@ -47,6 +47,20 @@ XML_HOST=8704ms/6calls/max1523ms XML_PSI_CREATE=41ms/6calls/max9ms XML_REFORMAT=
 
 One further warm run recorded median 3264 / worst 3643 ms; treated as machine/daemon noise (see §4).
 
+### Final post-merge run (integration 888fc944 merged in; IU target suite, 0 failures)
+```
+MSF-PERF-GATE label=2000 statements=430 topLevelStatements=356 lines=1986
+coldMs=4764 warmPlanMs=3840/3366/3357/3503/3528 min=3357 median=3503 worst=3840 softTargetMs=1000 ceilingMs=4000
+idempotent=true sqlSupport=true
+segments=[DETECT=4ms/6calls/max1ms DYNAMIC_BODY=1098ms/366calls/max13ms SQL_BACKFILL=28ms/2136calls/max2ms
+SQL_DIALECT=1ms/3312calls/max0ms SQL_MASK=5ms/1764calls/max0ms SQL_REASSEMBLY=1101ms/6calls/max222ms
+SQL_REFORMAT=4293ms/3312calls/max12ms SQL_SCAN=6ms/6calls/max1ms XML_BACKFILL=17ms/6calls/max9ms
+XML_HOST=9453ms/6calls/max1804ms XML_PSI_CREATE=25ms/6calls/max4ms XML_REFORMAT=9421ms/6calls/max1799ms]
+```
+The post-merge wall time sits higher than the pre-merge clean warm runs (median 2839 / worst 3105) without any
+pipeline change attributed in the tracer; the same machine/daemon noise caveat as §4 applies. The gate still
+stayed under the 4000 ms regression ceiling; the 5000 ms hard ceiling is unchanged.
+
 ## 3. Canonical benchmark record (FormatPerformanceBenchmarkTest; 3 warmup + 7 reps)
 
 Post-change, clean warm run:
