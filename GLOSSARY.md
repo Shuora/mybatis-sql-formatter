@@ -33,12 +33,16 @@ _Avoid_: 静态 SQL
 _Avoid_: 动态 SQL
 
 **XML Layer**:
-排版的一层：标签缩进、属性换行、标签间空行，规则来自 `Settings | Editor | Code Style | XML`。
+排版的一层：标签缩进、属性换行、标签间空行，规则来自 `Settings | Editor | Code Style | XML`。SQL 文本在这一层是不透明文本：不解析、不重排、不在标签之外产生任何自有行。
 _Avoid_: 结构层
 
 **SQL Layer**:
-排版的一层：SQL token 的大小写、换行、对齐、逗号位置，规则来自 `Settings | Editor | Code Style | SQL`。
+排版的一层：SQL Island 内部的 token 大小写、换行、对齐、逗号位置，规则来自 `Settings | Editor | Code Style | SQL`。岛文本就地替换，缩进跟随 XML 层给出的上下文。
 _Avoid_: 内容层
+
+**Base Column**:
+一个 SQL Island 首行应有的起始列：其父元素所在行的缩进 + 一个 XML 缩进单位（tab 还是空格、多宽，读 `Code Style | XML` 的 Indent 页）。SQL 层把 SQL formatter 的整段输出等量平移到这一列，不逐行重算，也不改变「哪个标签与哪段 SQL 共享一行」。嵌套沿用 XML 嵌套：`<if>` / `<when>` / `<otherwise>` 的内容同样比其标签深一级，不做特例。
+_Avoid_: 缩进深度、depth、层级、缩进量
 
 **Minimal Complete Element**:
 与用户选区相交的最小完整顶层元素（一个 Statement Element 或一个 `resultMap` 等）；有选区时，格式化以它为最小单位扩展。
