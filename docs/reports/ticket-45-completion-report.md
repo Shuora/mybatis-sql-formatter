@@ -6,10 +6,11 @@
 - Worktree：`/home/shuora/.cache/msf-agent/wt/45`
 - 基线：`integration/mybatis-sql-formatter` tip `1fdff33`；开工核对基线一致，收工未合并集成分支、未 push。
 - 状态：生产与录制管线都改为同一套 XML 结构口径。Fresh `cleanTest test --rerun-tasks` 结果：
-  - IC 全量：**360 tests / 0 failures / 0 errors**，JUnit XML 66 份。
-  - IU 三类平台测试：**10 tests / 0 failures / 0 errors**，覆盖 `MbcCoexistencePlatformTest`、`RecordingPipelinePlatformTest`、`RecordingBaselinePlatformTest`。
+  - IC 全量：**363 tests / 0 failures / 0 errors**，JUnit XML 66 份。
+  - IU 五类平台测试：**14 tests / 0 failures / 0 errors**，覆盖 `DynamicStatementPlatformTest`、`MbcCoexistencePlatformTest`、`RecordingPipelinePlatformTest`、`RecordingBaselinePlatformTest`、`IdempotencyPlatformTest`。
   - 录制基线：`Golden cases: 49`、`Consistent: 49`、`Inconsistent: 0`；三个 Pure SQL identity case 仍为 `truth == plugin output` 且 `truth == checked-in expected`：`crlf-plain-select`、`dialect-mysql-limit-backticks`、`dialect-postgresql-cast-ilike`。
-  - 回归修正：SQL 段重建不再把后续兄弟动态标签的行首缩进压回父标签列；兄弟标签保持父缩进 + 一个 XML 缩进单位，闭合标签保持父缩进。生产与独立录制管线使用同一尾随空白契约。
+  - 幂等门：基线既有不稳定 case 为 `sql-fragment-column-list` 1 例；本次 fresh IU 分支不稳定计数为 **0**，此前 #45 引入的 16 例新增不稳定全部消失，没有新增回归。基线既有 1 例在本次 fresh run 中也未复现。
+  - 对齐修正：源/目标配对先过滤纯空白文本节点，只比较非空白文本、元素名与 markup 序列；纯空白属于 XML 层并直接复制 target 切片。尾随口径区分兄弟标签与闭合标签：兄弟标签保留 XML Layer 缩进，岛尾与闭合标签共享源行时不把闭合标签挤到下一行。生产与独立录制管线使用同一对齐和尾随空白契约。
 - 本报告所在提交只存在于 `ticket/45-structural-islands` worktree；集成分支保持未合并。
 
 ## 2. TDD 切片
@@ -45,15 +46,15 @@ PureSqlStatementFormatter.formatAfterXml(
    - `Text`：非空白文本节点是一个 SQL Island；纯空白节点作为 Markup 保留。
    - `Elem`：元素递归为子节点树；标签名不参与 family 分类。
    - `Markup`：XML 注释、CDATA、自闭合标签、开闭标签本身保留 XML Layer 字节；注释与 CDATA 内部不进入 SQL engine。
-3. 源/目标节点数量、节点种类、元素标签名不一致时，整个 Region 回退保留 XML Layer target body，不写半段。
+3. 源/目标配对前先过滤两侧纯空白文本节点；这些节点属于 XML 层，重建时直接复制 target 切片。语义序列只比较非空白文本、元素名和 markup（注释、CDATA、自闭合标签），元素递归时同样过滤纯空白节点。语义序列数量、节点种类或元素标签名不一致时，整个 Region 回退保留 XML Layer target body，不写半段。
 4. Segment 保存目标偏移、源原始文本、父元素 open tag 偏移；嵌套 Elem 内的 Segment Ref 在 Region 内重映射到全局 Segment 序号。
 
 ### 3.3 Base Column 与平移
 
 - 默认 Base Column：父元素所在行的缩进 + 一个 XML 缩进单位；缩进单位取自 `XmlCodeStyle.indentUnit()`（tab 或 `indentSize` 个空格）。
 - 段首若在源片段中未跨过分隔换行（即与前置标签共享一行），首行不额外加 Base Column 前缀，保留在共享标签之后；续行对齐到目标文本上段首字符的当前视觉列。视觉列按 `xmlStyle.tabSize` 展开 tab。
-- 段尾若与后续节点共享一行，尾随空白保留 XML Layer target 切片中的原始空白；若段尾另起一行，后续兄弟动态标签得到父元素缩进 + 一个 XML 缩进单位，闭合标签得到父元素缩进。
-- SQL 段只丢弃自身公共前导空白后整体等量平移；不逐行重算 SQL 缩进。空白行保持空白。
+- 段尾后的兄弟标签保留 XML Layer target 切片中的尾随空白；段尾后的闭合标签若与源岛尾共享一行，只保留源岛尾行内空白，不把标签布局换行复制进 SQL 替换文本。若段尾另起一行，后续兄弟动态标签得到父元素缩进 + 一个 XML 缩进单位，闭合标签得到父元素缩进。
+- SQL 段进入 engine 前剥离自身公共前导缩进并去掉边界空白，回到回填后再由 SQL Layer 整体等量平移；不逐行重算 SQL 缩进。空白行保持空白。生产 `SqlIslandReformer` 与录制管线使用同一归一化口径。
 - 失败隔离：engine 不可用、engine 抛错、token-anchor backfill 失败、placeholder round-trip 失败，只保留该 Segment 的 XML Layer 切片；同一 Region 的兄弟 Segment 仍照常 reform。
 
 ### 3.4 录制真值契约
@@ -65,13 +66,13 @@ RecordingPipeline 用自己的纯文本解析和 Base Column 推导重录 golden
 - XML 标签与空行布局交给 detached XML fragment formatter；SQL Island 交给 detached `.sql` formatter。
 - Segment carving、Base Column、placeholder mask/restore 均在测试源内独立实现；真值不是从生产 formatter 输出反算出来的。
 
-### 3.5 回归修正：SQL 段尾随空白与兄弟标签层级
+### 3.5 回归修正：SQL 段尾随空白、兄弟标签与闭合标签行位
 
 `shiftSegment` / `RecordingPipeline.recordSegment` 现在通过 `followedBySibling` 区分段尾后的节点：
 
-- 段尾后仍是兄弟标签（Elem、comment、CDATA、include 等同一层级后续节点）：尾随缩进为父元素缩进 + 一个缩进单位。
-- 段尾后是当前容器的闭合标签：尾随缩进为父元素缩进。
-- 段尾与后续节点共享一行：尾随空白直接复制 target 切片，不主动插入换行或缩进。
+- 段尾后仍是兄弟标签（Elem、comment、CDATA、include 等同一层级后续节点）：保留 XML Layer target 切片中的尾随空白；下一个兄弟标签保持父缩进 + 一个 XML 缩进单位。
+- 段尾后是当前容器的闭合标签：若源片段中岛尾与闭合标签共享一行，只保留源岛尾的行内空白，不把 target 中属于标签布局的换行/缩进复制进 SQL 替换文本，因此闭合标签不会被 SQL 层挤到下一行。
+- 段尾本身另起一行：后续兄弟动态标签得到父元素缩进 + 一个缩进单位，闭合标签得到父元素缩进。
 
 该契约在生产 `PureSqlStatementFormatter` 与录制 `RecordingPipeline` 中对称实现；录制真值仍不调用生产 formatter，避免“生产和真值同错一致”。
 
@@ -122,33 +123,25 @@ grep -RInE \
 
 ## 5. 重录 golden 清单与数量
 
-本次 checked-in `expected.xml` 实际变更 **17 个**：
+本次对齐与尾随口径修正后，checked-in `expected.xml` 实际变更 **8 个**：
 
-1. `dynamic-cdata-islands-around`
-2. `dynamic-foreach-open-close`
-3. `dynamic-foreach-separator-comma`
-4. `dynamic-include-middle`
-5. `dynamic-include-prefix-refid`
-6. `dynamic-include-self-close`
-7. `dynamic-ognl-preserved`
-8. `dynamic-selectkey-after`
-9. `dynamic-trim-basic`
-10. `dynamic-trim-prefix-overrides`
-11. `dynamic-where-leading-and`
-12. `dynamic-where-leading-or`
-13. `mbc-coexistence-basic`
-14. `placeholders-preserved`
-15. `sql-fragment-column-list`
-16. `xml-double-escaped-entity`
-17. `xml-entities-preserved`
+1. `dynamic-cdata-inside-if`
+2. `dynamic-choose-empty-otherwise`
+3. `dynamic-choose-surrounding-islands`
+4. `dynamic-choose-when-nested-if`
+5. `dynamic-choose-when-otherwise`
+6. `dynamic-nested-if-where-foreach`
+7. `placeholders-preserved`
+8. `xml-entities-preserved`
 
-后 4 个不是 dynamic 容器用例；它们的 checked-in expected 停留在 #44 的 XML-only 中间态，本票把内部 SQL 也交给 SQL formatter 后，IU 录制真值要求同步重录。`dynamic-selectkey-before`、`dynamic-selectkey-unsupported-nested`、`dynamic-set-trailing-comma` 与 fresh IU truth 已经一致，因此 expected 未再改动。
+这些用例在第一遍对齐成功后进入真实 SQL engine，checked-in 真值随之从“对齐失败保留 XML body”的旧形态刷新为 fresh IU RecordingPipeline 输出；未改动生产 SQL 换行策略，也未用录制真值回写生产口径。
 
-以下 4 个 XML seam reference case 仍保留参考真值，未用 RecordingPipeline truth 覆盖：
+以下 XML seam reference case 保留 XML Layer 参考真值，未用 RecordingPipeline SQL-aware truth 覆盖：
 
 - `xml-attributes-wrap`
 - `xml-blank-lines`
 - `xml-comment-placement`
+- `xml-nested-dynamic-tags`
 - `xml-sql-island-preserved`
 
 其余 truth-aligned golden 与 fresh IU RecordingPipeline truth 已一致；`RecordingBaselinePlatformTest` 断言当前生产输出与录制真值逐字符一致，49 例全部 Consistent。
@@ -171,7 +164,8 @@ grep -RInE \
 未发现 dynamic golden 靠“结构解析失败 → 回退保留 XML body”混过：
 
 - 新增纯缝 `text islands on both sides of an opaque include reach the engine in document order`：`<include>` 前 `SELECT   a,   b   FROM t` 与后 `WHERE c = #{c}` 分别成为第 1、第 2 个 SQL island；`<include>` 标记本身不进入 SQL engine；多空格被 engine 规范化为单空格。
-- 输入 SQL 含连续多空格、fresh IU truth 已折叠为单空格的 dynamic 用例包括：`dynamic-choose-empty-otherwise`、`dynamic-choose-surrounding-islands`、`dynamic-choose-when-nested-if`、`dynamic-choose-when-otherwise`、`dynamic-cdata-inside-if`（非 CDATA 条件片段）、`dynamic-nested-if-where-foreach`、`dynamic-where-leading-and`、`dynamic-where-leading-or`、`dynamic-foreach-open-close`、`dynamic-foreach-separator-comma`。结构对齐失败时 production / RecordingPipeline 都保留 XML target 切片，平台 XML formatter 不会规范化 SQL 内部空格；因此这些折叠结果可以作为 Segment 已进入 SQL formatter 的证据。
+- 纯空白文本节点不再参与全有或全无的节点数配对：压缩源与 XML 展开目标先按语义节点序列配对，空白切片作为 XML Layer Markup 照抄。纯缝 `blank text nodes do not prevent source target alignment on the first pass` 断言第一遍两个岛都进入 RecordingEngine；`nested if and foreach islands are stable across three formatting passes` 断言三遍逐字符稳定。
+- 输入 SQL 含连续多空格、fresh IU truth 已折叠为单空格的 dynamic 用例包括：`dynamic-choose-empty-otherwise`、`dynamic-choose-surrounding-islands`、`dynamic-choose-when-nested-if`、`dynamic-choose-when-otherwise`、`dynamic-cdata-inside-if`（非 CDATA 条件片段）、`dynamic-nested-if-where-foreach`、`dynamic-where-leading-and`、`dynamic-where-leading-or`、`dynamic-foreach-open-close`、`dynamic-foreach-separator-comma`。对齐修复后这些 Segment 在第一遍即进入 SQL formatter；折叠结果与三遍稳定输出是 Segment 已进入引擎、且引擎结果被对称回填的证据。
 - `dynamic-cdata-only` 的 SQL 保留在 CDATA 中，属于边界不进入 SQL engine 的设计行为；`dynamic-set-empty` 没有可格式化 SQL 文本。这两类不是解析失败回退。
 - `<include>` 相关 golden 的输入 SQL 本身已是单空格，未变输出不能单独证明 engine 到达；其前后文本节点的到达由上面的 include 两侧纯缝测试按同一 Island 边界口径覆盖。
 
@@ -185,7 +179,7 @@ grep -RInE \
 | `<selectKey>` 作为嵌套 Statement Element 走同一规则，无单独 SQL-Bearing 通路 | 满足 | 结构递归测试断言 `nextval` 进入普通 Segment；生产源码无 `SQL-Bearing`/`SqlBearing` 符号 |
 | 切分只依据文本节点与子元素边界；注册表、标签族、语句级重组代码与引用清零 | 满足 | 生产旧符号 grep 无匹配；旧 `dynamic/` 生产包与 `SqlFragmentReformer.kt` 已删除 |
 | `#{}` / `${}` / OGNL 属性值逐字符保留 | 满足 | `PlaceholderPreservationTest`、`OgnlConservationTest`、平台 `AttributeConservation`；`dynamic-ognl-preserved` golden 重录并通过基线 |
-| 幂等：第二遍不变 | 本票缝内满足 | 新增 sibling 缩进与 `<include>` 两侧岛纯缝用例断言第二遍 byte-for-byte stable；MBC 平台测试断言第二遍入口输出等于同一运行时直接链条输出 |
+| 幂等：第二遍不变，动态嵌套 if/where/foreach 三遍稳定 | 满足 | 纯缝新增空白对齐第一遍调引擎、内联闭合标签保留与三遍稳定用例；`DynamicStatementPlatformTest` 扩展为第一遍、第二遍、第三遍逐字符一致；IU `IdempotencyPlatformTest` fresh run 0 个不稳定 case，未新增基线外回归 |
 | 一次撤销单位、可取消、非 Mapper 零副作用不回退 | 满足（沿用既有覆盖） | `FormatSessionTransactionTest` 撤销/未改动无 undo；`FormatProgressPureTest` 与 cancel platform 覆盖协作取消；`MapperXmlFormatterNoopTest` / `NonMapperScopeGuardPlatformTest` 覆盖非 Mapper 原文返回 |
 
 ## 7. Fresh 验证命令与结果
@@ -197,24 +191,30 @@ cd /home/shuora/.cache/msf-agent/wt/45
 /home/shuora/.cache/msf-agent/bin/gw cleanTest test --rerun-tasks
 ```
 
-结果：`BUILD SUCCESSFUL`；JUnit 汇总 **360 tests / 0 failures / 0 errors**，JUnit XML 66 份。
+结果：`BUILD SUCCESSFUL`；JUnit 汇总 **363 tests / 0 failures / 0 errors**，JUnit XML 66 份。
 
-### 7.2 IU 三类平台测试
+### 7.2 IU 五类平台测试
 
 ```bash
 cd /home/shuora/.cache/msf-agent/wt/45
 /home/shuora/.cache/msf-agent/bin/gw cleanTest test --rerun-tasks \
   -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 \
-  --tests "*MbcCoexistencePlatformTest" \
-  --tests "*RecordingPipelinePlatformTest" \
-  --tests "*RecordingBaselinePlatformTest"
+  --tests "*DynamicStatementPlatformTest*" \
+  --tests "*MbcCoexistencePlatformTest*" \
+  --tests "*RecordingPipelinePlatformTest*" \
+  --tests "*RecordingBaselinePlatformTest*" \
+  --tests "*IdempotencyPlatformTest*"
 ```
 
-结果：`BUILD SUCCESSFUL`；JUnit 汇总 **10 tests / 0 failures / 0 errors**：
+结果：`BUILD SUCCESSFUL`；JUnit 汇总 **14 tests / 0 failures / 0 errors**：
 
-- `entry.MbcCoexistencePlatformTest`
-- `recording.RecordingPipelinePlatformTest`
-- `recording.RecordingBaselinePlatformTest`
+- `dynamic.DynamicStatementPlatformTest`：1 test
+- `entry.MbcCoexistencePlatformTest`：3 tests
+- `idempotency.IdempotencyPlatformTest`：3 tests
+- `recording.RecordingBaselinePlatformTest`：1 test
+- `recording.RecordingPipelinePlatformTest`：6 tests
+
+幂等提取结果：基线 `1fdff33` 既有不稳定 1 例（`sql-fragment-column-list`）；分支 fresh IU 不稳定 **0 例**，#45 新增的 16 例全部消失。
 
 录制基线报告：
 
@@ -237,4 +237,4 @@ Identity evidence：
 2. **未新增标签名特例**：`<include>`、`<bind>`、`<property>` 因不含文本节点自然不产生 Segment；CDATA 与注释内部仍不进入 SQL engine，符合本票 Out of Scope。
 3. **录制管线独立解析，但复用平台 detached 边界**：它不调用生产布局/重组代码；`TempXmlFragmentFormatter` 与 `TempSqlDocumentFormatter` 是进入平台 XML/SQL formatter 的允许边界。
 4. 未发现 ticket checkbox 内尚未做到的行为项；若后续要求把旧 `Dynamic` / `SqlFragmentWrap` 测试命名和 `DEFERRED_CONTENT` 死枚举也清零，应作为 #48 的命名/死代码清理，不应回退本票的结构口径。
-5. **未纳入本次 IU 三类选择的独立观察**：单独运行 IU `DynamicStatementPlatformTest` 时，`dynamic-nested-if-where-foreach` 第二遍会把 `SELECT id, user_name, email FROM users` 折成两行，与第一遍不一致；该现象是平台 SQL formatter 对已规范化 SELECT 列表的折行/空白稳定性问题，不属于本次兄弟标签缩进回归，也不是 XML 结构解析失败回退。本次 required IC 全量与 IU `MbcCoexistencePlatformTest`、`RecordingPipelinePlatformTest`、`RecordingBaselinePlatformTest` 均通过；该第二遍折行建议另开 SQL formatter idempotency ticket 跟踪。
+5. 原观察到的“第一遍单行、第二遍折行”已定位为纯空白节点导致 `alignNodes` 整段失败，并非 SQL formatter 不确定；对齐改为空白不敏感后，第一遍与第二遍同构，`dynamic-nested-if-where-foreach` 等用例在纯缝和 IU 平台腿均三遍逐字符稳定。

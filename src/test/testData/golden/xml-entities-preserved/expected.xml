@@ -12,8 +12,7 @@
                                                     &apos;
                                                     AND nl = &#10;
                                                     AND hex = &#x41;
-                                                    AND name = #{name}
-    </select>
+                                                    AND name = #{name}</select>
     <select id="findByOgnlEntity">
         <where>
             <if test="a &lt; b and c &amp;&amp; d">AND x = #{x}</if>

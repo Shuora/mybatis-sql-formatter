@@ -6,9 +6,10 @@
                                                                   WHERE id = #{id}
                                                                   AND name = #{ user.name }
                                                                   AND tenant = #{tenant,jdbcType=BIGINT,mode=IN}
-                                                                  ORDER BY ${orderByColumn}
-    </select>
-    <select id="selectWithForeach" resultType="map">SELECT id FROM users WHERE id IN
+                                                                  ORDER BY ${orderByColumn}</select>
+    <select id="selectWithForeach" resultType="map">SELECT id
+                                                    FROM users
+                                                    WHERE id IN
         <foreach collection="ids" item="item" open="(" close=")" separator=",">#{item.id}</foreach>
     </select>
 </mapper>

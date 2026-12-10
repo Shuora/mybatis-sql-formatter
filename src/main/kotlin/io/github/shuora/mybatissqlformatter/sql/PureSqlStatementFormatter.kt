@@ -157,18 +157,22 @@ class PureSqlStatementFormatter(
         parentOpenT: Int,
         ownerOpenT: Int,
     ): Aligned? {
-        if (sourceNodes.size != targetNodes.size) return null
+        val sourceSemantic = sourceNodes.filterNot { it is SideNode.Text && !it.nonblank }
+        val targetSemantic = targetNodes.filterNot { it is SideNode.Text && !it.nonblank }
+        if (sourceSemantic.size != targetSemantic.size) return null
         val nodes = mutableListOf<PlanNode>()
         val segments = mutableListOf<Segment>()
-        for ((nodeIndex, paired) in sourceNodes.zip(targetNodes).withIndex()) {
-            val (s, t) = paired
+        var semanticIndex = 0
+        for (targetNode in targetNodes) {
+            if (targetNode is SideNode.Text && !targetNode.nonblank) {
+                nodes += PlanNode.Markup(targetNode.range.first, targetNode.range.last + 1)
+                continue
+            }
+            val s = sourceSemantic[semanticIndex]
+            val t = targetSemantic[semanticIndex]
             when {
                 s is SideNode.Text && t is SideNode.Text -> {
-                    if (s.nonblank != t.nonblank) return null
-                    if (!t.nonblank) {
-                        nodes += PlanNode.Markup(t.range.first, t.range.last + 1)
-                        continue
-                    }
+                    if (!t.nonblank) return null
                     val raw = sourceText.substring(s.range.first, s.range.last + 1)
                     val segment = Segment(
                         tStart = t.range.first,
@@ -176,7 +180,7 @@ class PureSqlStatementFormatter(
                         sourceRaw = raw,
                         parentOpenT = parentOpenT,
                         ownerOpenT = ownerOpenT,
-                        followedBySibling = nodeIndex + 1 < sourceNodes.size,
+                        followedBySibling = semanticIndex + 1 < sourceSemantic.size,
                     )
                     segments += segment
                     nodes += PlanNode.Ref(segments.size - 1)
@@ -207,6 +211,7 @@ class PureSqlStatementFormatter(
 
                 else -> return null
             }
+            semanticIndex++
         }
         return Aligned(nodes, segments)
     }
@@ -301,7 +306,11 @@ class PureSqlStatementFormatter(
         }.joinToString("\n")
         val targetSlice = xmlText.substring(segment.tStart, segment.tEnd)
         val trailingIndent = if (segment.followedBySibling) parentIndent + xmlStyle.indentUnit() else parentIndent
-        val trailingGap = if (tailInline) trailingWhitespace(targetSlice) else "\n$trailingIndent"
+        val trailingGap = when {
+            !tailInline -> "\n$trailingIndent"
+            segment.followedBySibling -> trailingWhitespace(targetSlice)
+            else -> trailingWhitespace(segment.sourceRaw).filterNot { it == '\n' || it == '\r' }
+        }
         return buildString {
             if (!headInline) append("\n")
             append(sql)

@@ -36,7 +36,8 @@ import java.nio.file.Path
  *    attributes survive byte-for-byte. `<include>` and its `<property>` children and a CDATA section
  *    stay verbatim opaque units (the referenced `<sql>` fragment is never inlined, and CDATA
  *    interior never reaches the engine), `<selectKey>` is a nested statement element on the same
- *    structural rule, the token inventory is conserved, and a second pass is byte-for-byte stable.
+ *    structural rule, the token inventory is conserved, and three consecutive passes are
+    byte-for-byte stable.
  *  * **IC (no SQL support).** SQL degrades to pass-through; the chained output equals the XML-only
  *    composition, the inventory stays conserved, and no exception escapes.
  */
@@ -66,7 +67,9 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
                     )
                 }
                 val second = runInWriteCommand { chainedFormatter().format(output, xmlStyle, sqlStyle) }
+                val third = runInWriteCommand { chainedFormatter().format(second, xmlStyle, sqlStyle) }
                 assertEquals("second format pass must be byte-for-byte stable ('$case')", output, second)
+                assertEquals("third format pass must be byte-for-byte stable ('$case')", second, third)
 
                 assertBoundaryTagBytesConserved(input, output, case)
                 assertDynamicOpenTagVerbatim(case, output)

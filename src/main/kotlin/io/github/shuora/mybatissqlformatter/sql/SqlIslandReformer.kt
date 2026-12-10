@@ -35,8 +35,9 @@ internal object SqlIslandReformer {
         sink: FailureSink,
         restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
     ): String? {
-        if (raw.isBlank()) return ""
-        val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(raw) }
+        val engineRaw = normalizeIslandForEngine(raw)
+        if (engineRaw.isBlank()) return ""
+        val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(engineRaw) }
         val outcome = try {
             engine.formatIsland(masked.masked)
         } catch (t: Throwable) {
@@ -62,7 +63,10 @@ internal object SqlIslandReformer {
         if (engine !is BatchedSqlIslandEngine) return raws.map { reform(engine, it, style, sink, restore) }
 
         val masked = FormatPerfTracer.measure("SQL_MASK") {
-            raws.map { raw -> if (raw.isBlank()) null else PlaceholderGuard.mask(raw) }
+            raws.map { raw ->
+                val engineRaw = normalizeIslandForEngine(raw)
+                if (engineRaw.isBlank()) null else PlaceholderGuard.mask(engineRaw)
+            }
         }
         val outcomes = try {
             engine.formatBatch(masked.map { it?.masked ?: "" })
@@ -114,6 +118,24 @@ internal object SqlIslandReformer {
             restored
         }
     }
+
+    /**
+     * Removes the island's own XML-derived common leading indentation and edge blank whitespace
+     * before it reaches the SQL engine. The engine must see SQL text that is independent of the
+     * mapper's Base Column; the SQL Layer re-applies the Base Column after the island is reformed.
+     */
+    internal fun normalizeIslandForEngine(raw: String): String {
+        val lines = raw.replace("\r\n", "\n").split("\n")
+        val nonBlank = lines.filter { it.isNotBlank() }
+        if (nonBlank.isEmpty()) return ""
+        val common = nonBlank.minOf { leadingIndent(it) }
+        return lines.joinToString("\n") { line ->
+            if (line.isBlank()) "" else line.drop(common.coerceAtMost(leadingIndent(line)))
+        }.trim()
+    }
+
+    private fun leadingIndent(line: String): Int =
+        line.takeWhile { it == ' ' || it == '\t' }.length
 
     /**
      * Collapses the plain `SqlIslandOutcome.Unavailable.reason` string onto the closed failure

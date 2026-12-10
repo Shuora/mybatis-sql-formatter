@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.combination
 
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
+import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.sql.PlaceholderGuard
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
@@ -148,6 +149,80 @@ class XmlFirstSegmentFormattingTest {
 
         val second = formatter.format(output, xmlStyle, sqlStyle)
         assertEquals("second pass must be byte-for-byte stable", output, second)
+    }
+
+    @Test
+    fun `nested if and foreach islands are stable across three formatting passes`() {
+        val host = RecordingHost()
+        val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
+        val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), host)
+
+        val first = formatter.format(INPUT_MIXED_NESTED, xmlStyle, sqlStyle)
+        val second = formatter.format(first, xmlStyle, sqlStyle)
+        val third = formatter.format(second, xmlStyle, sqlStyle)
+
+        assertEquals("second pass must be byte-for-byte stable", first, second)
+        assertEquals("third pass must be byte-for-byte stable", second, third)
+        assertTrue(
+            "every engine island must be independent of its XML Base Column",
+            engine.islands.all { it.isNotBlank() && it == it.trim() },
+        )
+        PlaceholderConservation.assertConserved("three-pass nested if/foreach", INPUT_MIXED_NESTED, third)
+    }
+
+    @Test
+    fun `blank text nodes do not prevent source target alignment on the first pass`() {
+        val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val source = """
+            <mapper namespace="com.example.Mapper"><select id="compact">SELECT id, name FROM users<where><if test="x != null">AND x = #{x}</if></where></select></mapper>
+        """.trimIndent()
+        val target = """
+            <mapper namespace="com.example.Mapper">
+                <select id="compact">
+                    SELECT id, name FROM users
+                    <where>
+                        <if test="x != null">AND x = #{x}</if>
+                    </where>
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val output = formatter.formatAfterXml(target, source, sqlStyle, xmlStyle, FormatProgress.NONE)
+
+        assertEquals(2, engine.islands.size)
+        assertTrue("top SQL island reaches the engine on the first pass", engine.islands[0].contains("SELECT"))
+        assertTrue("nested if island reaches the engine on the first pass", engine.islands[1].contains("AND"))
+        assertTrue(output.contains("SELECT id, name FROM users"))
+        assertTrue(output.contains("AND x = #{x}"))
+        PlaceholderConservation.assertConserved("blank-node alignment", source, output)
+    }
+
+    @Test
+    fun `rebuilt inline-tail island keeps its closing tag on the shared source line`() {
+        val engine = RecordingEngine { SqlIslandOutcome.Available("SELECT id, name\nFROM users u", "Generic") }
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val source = """
+            <mapper namespace="com.example.Mapper"><select id="closeInline">SELECT id, name FROM users u</select></mapper>
+        """.trimIndent()
+        val target = """
+            <mapper namespace="com.example.Mapper">
+                <select id="closeInline">
+                    SELECT id, name FROM users u
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val first = formatter.formatAfterXml(target, source, sqlStyle, xmlStyle, FormatProgress.NONE)
+        assertEquals(1, engine.islands.size)
+        assertTrue("the closing tag must stay on the island's last shared line. Actual:\n$first", first.contains("FROM users u</select>"))
+        assertTrue("the SQL layer must not move the closing tag to its own line", !first.contains("\n                </select>"))
+
+        val second = formatter.formatAfterXml(first, first, sqlStyle, xmlStyle, FormatProgress.NONE)
+        assertEquals("second pass must preserve the inline closing tag", first, second)
+        PlaceholderConservation.assertConserved("inline closing tag", source, second)
     }
 
     @Test
