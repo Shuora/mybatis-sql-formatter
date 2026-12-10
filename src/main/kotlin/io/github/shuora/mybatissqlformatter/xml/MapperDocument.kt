@@ -9,6 +9,10 @@ package io.github.shuora.mybatissqlformatter.xml
  * anchored fragment region. The prefix is preserved as one opaque string; the XML Layer never
  * parses, re-indents or rewrites it. No PSI, no XML parser and no regular-entity decoding appears
  * here: the split only carves the regions the platform fragment formatter is allowed to touch.
+ *
+ * The root/prolog carving itself is delegated to the shared [MapperEnvelope] parse point
+ * (issue #35, ADR-0021); this type keeps only the XML Layer's anchor policy: the root must be a
+ * paired, case-sensitive `<mapper>` open tag with a matching close tag.
  */
 internal data class MapperDocument(
     /** Everything before the root `<mapper>` open tag, verbatim (XML declaration, DOCTYPE, subset, leading EOLs). */
@@ -27,7 +31,9 @@ internal data class MapperDocument(
     val trailing: String,
 ) {
     companion object {
-        private val OPEN_TAG = Regex("<mapper\\b[^>]*>")
+        // Historical anchor policy: the XML Layer recognizes the lowercase `<mapper>` open tag and
+        // a case-sensitive close tag. The shared envelope reports the root name verbatim; this
+        // regex only re-checks the close tag spelling the way the previous scanner did.
         private val CLOSE_TAG = Regex("</mapper\\s*>")
 
         /**
@@ -36,22 +42,18 @@ internal data class MapperDocument(
          * then keeps the original text unchanged (fail-safe, no partial write).
          */
         fun parse(text: String): MapperDocument? {
-            val open = OPEN_TAG.find(text) ?: return null
-            // The open tag body must not hide a second '<' (e.g. a malformed tag the detector
-            // tolerated): such a document is left untouched rather than anchored on a slice.
-            if (open.value.indexOf('<', 1) >= 0) return null
+            val envelope = MapperEnvelope.parse(text) as? MapperEnvelope.Present ?: return null
+            if (envelope.rootName != "mapper" || envelope.selfClosing || envelope.closeStart == null) return null
 
-            val close = CLOSE_TAG.find(text, open.range.last + 1) ?: return null
+            val closeTag = text.substring(envelope.closeStart, envelope.closeEnd!!)
+            if (CLOSE_TAG.matchAt(closeTag, 0) == null) return null
 
-            val prolog = text.substring(0, open.range.first)
-            val body = text.substring(open.range.last + 1, close.range.first)
-            val trailing = text.substring(close.range.last + 1)
             return MapperDocument(
-                prolog = prolog,
-                openTag = open.value,
-                body = body,
-                closeTag = close.value,
-                trailing = trailing,
+                prolog = envelope.prolog(text),
+                openTag = envelope.openTag(text),
+                body = envelope.body(text),
+                closeTag = closeTag,
+                trailing = envelope.trailing(text),
             )
         }
     }
