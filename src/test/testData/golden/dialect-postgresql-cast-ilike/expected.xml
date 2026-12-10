@@ -1,0 +1,7 @@
+<mapper namespace="com.example.PgMapper">
+    <select id="search" resultType="com.example.User">
+        select id, name, created_at::varchar as created
+        from users
+        where name ilike #{pattern} and status = 'ACTIVE'
+    </select>
+</mapper>

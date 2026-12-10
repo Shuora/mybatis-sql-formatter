@@ -106,10 +106,17 @@ sealed interface SplitResult {
     /** Body split into [parts]; every boundary tag in it is [DynamicSupport.SUPPORTED]. */
     data class Parts(val parts: List<DynamicPart>) : SplitResult
 
-    /** Body must stay completely untouched; [reason] and [detail] are diagnostic only. */
+    /**
+     * Body must stay completely untouched; [reason] and [detail] are diagnostic only. [tagName]
+     * names the deferred / unregistered markup when the rejection is a [RejectReason.DEFERRED_TAG],
+     * and [offset] is the tag's body-relative offset (used to report a 1-based mapper line); both
+     * are null / `-1` for other rejection reasons.
+     */
     data class Rejected(
         val reason: RejectReason,
         val detail: String,
+        val tagName: String? = null,
+        val offset: Int = -1,
     ) : SplitResult
 }
 

@@ -64,6 +64,8 @@ internal object PlatformNotificationFailureReporter : FormatFailureReporter {
             "The mapper XML fragment could not be formatted; the original was kept."
         FailureCategory.MALFORMED_DOCUMENT ->
             "The mapper XML did not expose a valid formatting region; the original was kept."
+        FailureCategory.DEFERRED_CONTENT ->
+            "The statement contains unsupported deferred dynamic content (e.g. <bind>); it was left unchanged."
         FailureCategory.INTERNAL_ERROR ->
             "The formatter hit an unexpected internal error; the document was left untouched."
     }

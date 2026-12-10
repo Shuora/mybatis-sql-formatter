@@ -35,6 +35,7 @@ internal object SqlIslandReformer {
         raw: String,
         style: SqlCodeStyle,
         sink: FailureSink,
+        restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
     ): String? {
         if (raw.isBlank()) return ""
         val masked = PlaceholderGuard.mask(raw)
@@ -44,7 +45,7 @@ internal object SqlIslandReformer {
             sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
             return null
         }
-        return reformOutcome(outcome, raw, masked, style, sink)
+        return reformOutcome(outcome, raw, masked, style, sink, restore)
     }
 
     /**
@@ -58,8 +59,9 @@ internal object SqlIslandReformer {
         raws: List<String>,
         style: SqlCodeStyle,
         sink: FailureSink,
+        restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
     ): List<String?> {
-        if (engine !is BatchedSqlIslandEngine) return raws.map { reform(engine, it, style, sink) }
+        if (engine !is BatchedSqlIslandEngine) return raws.map { reform(engine, it, style, sink, restore) }
 
         val masked = raws.map { raw ->
             if (raw.isBlank()) null else PlaceholderGuard.mask(raw)
@@ -75,7 +77,7 @@ internal object SqlIslandReformer {
         }
         return raws.zip(masked.zip(outcomes)) { raw, (mask, outcome) ->
             if (raw.isBlank()) return@zip ""
-            reformOutcome(outcome, raw, mask!!, style, sink)
+            reformOutcome(outcome, raw, mask!!, style, sink, restore)
         }
     }
 
@@ -85,6 +87,7 @@ internal object SqlIslandReformer {
         masked: PlaceholderGuard.MaskedIsland,
         style: SqlCodeStyle,
         sink: FailureSink,
+        restore: (maskedText: String, placeholders: List<String>) -> String?,
     ): String? {
         if (outcome is SqlIslandOutcome.Unavailable) {
             sink.onFailure(categoryFor(outcome.reason), outcome.detail)
@@ -102,7 +105,18 @@ internal object SqlIslandReformer {
             }
         }
 
-        return PlaceholderGuard.restore(backfilledMasked, masked.placeholders)
+        val restored = restore(backfilledMasked, masked.placeholders)
+        if (restored == null) {
+            // The placeholder sentinel inventory did not round-trip after the anchor succeeded:
+            // a protected-span (placeholder) mismatch one layer later. The island stays original;
+            // reuse BACKFILL_MISMATCH because the user-visible situation is the same — the
+            // formatted fragment could not be anchored back onto the original (ADR-0021).
+            sink.onFailure(
+                FailureCategory.BACKFILL_MISMATCH,
+                "placeholder sentinel inventory did not round-trip after backfill; the island was kept unchanged.",
+            )
+        }
+        return restored
     }
 
     /**

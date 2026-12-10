@@ -1,0 +1,8 @@
+<mapper namespace="com.example.MySqlMapper">
+    <select id="page" resultType="com.example.User">
+        select `id`, `user_name`, email
+        from `users`
+        where status = 'ACTIVE'
+        order by `id` desc limit #{offset}, #{count}
+    </select>
+</mapper>
