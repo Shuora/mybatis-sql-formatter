@@ -25,7 +25,7 @@
 #
 set -uo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CACHE="${MSF_CACHE:-/home/shuora/.cache/msf-agent}"
 IDE="${IDEA_HOME:-$CACHE/ide-iu/IU-2026.2.6}"
 JBR="${JBR:-$CACHE/jbr-jcef}"
@@ -150,14 +150,15 @@ robot() { "$JBR/bin/java" -cp "$RUNTIME/robot" RobotShot "$@"; }
 # --- 9. launch IDE ------------------------------------------------------------
 if [ -f "$RUNTIME/idea.pid" ]; then
   PID="$(cat "$RUNTIME/idea.pid" 2>/dev/null || true)"
-  if [ -n "${PID:-}" ]; then kill "$PID" 2>/dev/null || true; sleep 3; kill -9 "$PID" 2>/dev/null || true; fi
+  if [ -n "${PID:-}" ]; then kill "$PID" 2>/dev/null || true; sleep 2; kill -9 "$PID" 2>/dev/null || true; fi
+pkill -f 'platform-loader.jar' 2>/dev/null || true; sleep 1; pkill -9 -f 'platform-loader.jar' 2>/dev/null || true
 fi
 : > "$RUNTIME/log/idea.log"
 
 ( cd "$RUNTIME" && env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 DISPLAY="$DISPLAY" \
     IDEA_PROPERTIES="$RUNTIME/idea.properties" IDEA_VM_OPTIONS="$RUNTIME/idea.vmoptions" \
     JAVA_HOME="$JBR" IDEA_JDK="$JBR" \
-    setsid "$IDE/bin/idea.sh" "$PROJECT" "$MAPPER" > "$RUNTIME/idea-stdout.log" 2>&1 & echo $! > "$RUNTIME/idea.pid" )
+    "$IDE/bin/idea.sh" "$PROJECT" "$MAPPER" > "$RUNTIME/idea-stdout.log" 2>&1 & echo $! > "$RUNTIME/idea.pid" )
 
 log "waiting for plugins to load (idea.log marker) ..."
 for i in $(seq 1 120); do
@@ -183,8 +184,15 @@ cp "$MAPPER" "$EVID/before-mapper.xml"
 robot shot "$EVID/04-editor-before.png" || true
 
 # --- 10. Reformat Code (Ctrl+Alt+L), save, capture after --------------------
+robot click 800 300
+sleep 1
 robot shortcut CONTROL ALT L
-sleep 8
+sleep 3
+# The 2026.2 Reformat Code action opens a confirmation dialog (Run is the default
+# focused button); confirm it so the formatting action actually performs instead
+# of leaving the dialog up with the editor untouched.
+robot key ENTER
+sleep 5
 robot shortcut CONTROL S
 sleep 3
 cp "$MAPPER" "$EVID/after-mapper.xml"
@@ -208,7 +216,7 @@ MBC_VERSION="$(grep -o 'MyBatisCodeHelperPro ([^)]*)' "$RUNTIME/log/idea.log" | 
 PLUGIN_VERSION="$(grep -oE '<version>[^<]+</version>' "$REPO/src/main/resources/META-INF/plugin.xml" | head -1 || true)"
 
 {
-  echo "issue=37 mbc-gui-e2e"
+  echo "issue=41 gui-severe-fixes"
   echo "date=$(date -Is)"
   echo "host=$(hostname)"
   echo "display=$DISPLAY 1600x1000x24 Xvfb no-WM"
@@ -228,7 +236,8 @@ grep -E 'Loaded custom plugins|Last Action: ReformatCode|ThreadingAssertions|Ind
 
 # --- 12. stop IDE, keep Xvfb for a possible rerun ---------------------------
 PID="$(cat "$RUNTIME/idea.pid" 2>/dev/null || true)"
-if [ -n "${PID:-}" ]; then kill "$PID" 2>/dev/null || true; sleep 4; kill -9 "$PID" 2>/dev/null || true; fi
+if [ -n "${PID:-}" ]; then kill "$PID" 2>/dev/null || true; sleep 2; kill -9 "$PID" 2>/dev/null || true; fi
+pkill -f 'platform-loader.jar' 2>/dev/null || true; sleep 2; pkill -9 -f 'platform-loader.jar' 2>/dev/null || true
 
 log "done. evidence: $EVID (whole-file format match golden: $FORMAT_OK)"
 [ "$FORMAT_OK" = "1" ]

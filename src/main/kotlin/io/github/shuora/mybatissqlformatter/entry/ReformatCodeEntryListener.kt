@@ -8,9 +8,12 @@ import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.ex.AnActionListener
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.VirtualFile
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
@@ -93,10 +96,22 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         if (!result.isPerformed) return
 
         // 2. Editor context: no Project / editor / VirtualFile means a non-editor invocation,
-        //    which is a pure-JUnit/headless case MVP does not handle.
-        val project = event.getData(CommonDataKeys.PROJECT) ?: return
-        val editor = event.getData(CommonDataKeys.EDITOR) ?: return
-        val file = event.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
+        //    which is a pure-JUnit/headless case MVP does not handle. Issue #41: the VirtualFile
+        //    data rule resolves the PSI file through PsiManager, which on the EDT requires read
+        //    access; resolve the whole context under one read action. The read action runs
+        //    synchronously on the calling thread and closes before the backgroundable plan is
+        //    queued: it adds no thread switch, and the deferred single write command plus the
+        //    one-undo-unit invariant stay untouched. Gate checks and their order are unchanged.
+        val context = ApplicationManager.getApplication().runReadAction(Computable {
+            EntryContext(
+                project = event.getData(CommonDataKeys.PROJECT),
+                editor = event.getData(CommonDataKeys.EDITOR),
+                file = event.getData(CommonDataKeys.VIRTUAL_FILE),
+            )
+        })
+        val project = context.project ?: return
+        val editor = context.editor ?: return
+        val file = context.file ?: return
 
         // 3. XML fast pre-filter; content detection below remains authoritative.
         if (!isXmlFile(file)) return
@@ -181,6 +196,12 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         if (file.fileType === XmlFileType.INSTANCE) return true
         return file.name.lowercase().endsWith(XML_SUFFIX)
     }
+
+    private data class EntryContext(
+        val project: Project?,
+        val editor: Editor?,
+        val file: VirtualFile?,
+    )
 
     private companion object {
         const val XML_SUFFIX = ".xml"
