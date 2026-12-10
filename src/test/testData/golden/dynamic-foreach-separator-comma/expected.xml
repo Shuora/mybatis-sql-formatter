@@ -2,12 +2,7 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.UserMapper">
     <select id="foreachSeparatorComma" resultType="com.example.User">
-        SELECT id
-        FROM users
-        WHERE 1 = 1
-        <foreach collection="ids" item="id" separator=",">
-            id
-            = #{id}
-        </foreach>
+        SELECT id FROM users WHERE 1 = 1
+        <foreach collection="ids" item="id" separator=",">id = #{id}</foreach>
     </select>
 </mapper>

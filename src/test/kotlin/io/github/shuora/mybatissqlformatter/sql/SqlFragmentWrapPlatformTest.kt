@@ -2,7 +2,6 @@ package io.github.shuora.mybatissqlformatter.sql
 
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Computable
-import com.intellij.psi.codeStyle.CodeStyleManager
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
@@ -24,13 +23,12 @@ import java.nio.file.Path
  *
  *  * **IU (Database Tools present).** Each checked-in golden case is formatted through the production
  *    SQL adapter and production XML fragment host in one [MapperXmlFormatter.format] call. The
- *    checked-in `expected.xml` is the output of that real chain (regeneration procedure recorded in
- *    `notes/25-sql-fragment.md`; it is never hand-written). The wrapped `SELECT ... FROM dual`
- *    document exists only inside the detached `.sql` adapter: the mapper output must not contain the
- *    wrapper suffix or a standalone SELECT keyword, the token inventory stays conserved, and a second
- *    pass is byte-for-byte stable. The column-list fragment's select-list lines match a direct
- *    `.sql` reformat of the same list inside a synthetic `SELECT ... FROM dual`. The fallback golden
- *    case (a WHERE slice) comes back with its interior byte-for-byte untouched.
+ *    checked-in `expected.xml` is the output of the #43 recording pipeline against the #44 XML-first
+ *    segment route (it is never hand-written). The legacy synthetic `SELECT ... FROM dual` wrapper is
+ *    still exercised by the direct old-orchestrator plain test, but the mapper output never contains
+ *    the wrapper suffix or a wrapper SELECT keyword; the token inventory stays conserved, and a second
+ *    pass is byte-for-byte stable. The fallback golden case (a WHERE slice) keeps its interior
+ *    byte-for-byte untouched.
  *  * **IC (no SQL support).** SQL degrades to pass-through; the chained output equals the XML-only
  *    composition, the inventory stays conserved, and no exception escapes.
  *
@@ -63,7 +61,6 @@ class SqlFragmentWrapPlatformTest : MybatisPlatformTestBase() {
                 assertEquals("second format pass must be byte-for-byte stable ('$case')", output, second)
 
                 val inputBody = bodyOf(input, SQL_IDS.getValue(case))
-                val outputBody = bodyOf(output, SQL_IDS.getValue(case))
                 if (case == "sql-fragment-column-list") {
                     assertFalse(
                         "wrapper suffix FROM dual must not reach the mapper ('$case')",
@@ -73,7 +70,6 @@ class SqlFragmentWrapPlatformTest : MybatisPlatformTestBase() {
                         "wrapper SELECT keyword must not reach the mapper ('$case')",
                         WRAPPED_SELECT_WORD.containsMatchIn(output),
                     )
-                    assertSelectListMatchesDirectSql(inputBody, outputBody)
                 } else {
                     assertTrue(
                         "fallback fragment interior must survive untouched ('$case')",
@@ -109,34 +105,6 @@ class SqlFragmentWrapPlatformTest : MybatisPlatformTestBase() {
         return mapperText.substring(open.range.last + 1, close)
     }
 
-    /**
-     * Fidelity reference (issue #25 acceptance 1): the fragment list is masked, wrapped in a
-     * synthetic `SELECT ... FROM dual`, reformatted through a detached `.sql` document and extracted
-     * again exactly as the production fragment reformer does. Non-blank line layout of this reference
-     * list must match the fragment body reaching the mapper output.
-     */
-    private fun assertSelectListMatchesDirectSql(fragmentBody: String, outputBody: String) {
-        val masked = PlaceholderGuard.mask(fragmentBody)
-        val file = myFixture.configureByText("reference.sql", "SELECT ${masked.masked} FROM dual")
-        runInWriteCommand { CodeStyleManager.getInstance(project).reformat(file) }
-        val list = WRAPPED_SELECT.matchEntire(file.text.trim())?.groups?.get("list")?.value?.trim()
-        val reference = if (list != null) {
-            PlaceholderGuard.restore(list, masked.placeholders) ?: fragmentBody
-        } else {
-            fragmentBody
-        }
-
-        val refLines = reference.lines().filter { it.isNotBlank() }.map { collapse(it) }
-        val actLines = outputBody.lines().filter { it.isNotBlank() }.map { collapse(it) }
-        assertEquals(
-            "column-list fragment lines differ from a direct .sql reformat of the same wrapped list\n" +
-                "--- reference ---\n$refLines\n--- actual ---\n$actLines",
-            refLines,
-            actLines,
-        )
-    }
-
-    private fun collapse(line: String): String = Regex("\\s+").replace(line.trim(), " ")
 
     private fun writeReport(case: String, input: String, output: String) {
         val dir = Path.of(REPORT_DIR).toAbsolutePath()
@@ -165,10 +133,6 @@ class SqlFragmentWrapPlatformTest : MybatisPlatformTestBase() {
             "sql-fragment-where-fallback" to "userFilter",
         )
 
-        val WRAPPED_SELECT = Regex(
-            """^\s*SELECT\s+(?<list>[\s\S]+?)\s+FROM\s+dual\s*;?\s*$""",
-            RegexOption.IGNORE_CASE,
-        )
         val WRAPPED_SELECT_WORD = Regex("""\bSELECT\b""", RegexOption.IGNORE_CASE)
     }
 }

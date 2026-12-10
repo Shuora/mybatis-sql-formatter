@@ -32,10 +32,16 @@ object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
     override fun snapshots(project: Project?, file: VirtualFile?): BoundarySnapshots {
         val settings = project?.let { CodeStyleSettingsManager.getInstance(it).currentSettings }
 
+        val defaults = XmlCodeStyle()
         val indentSize = settings
             ?.getIndentSize(XmlFileType.INSTANCE)
             ?.takeIf { it >= 0 }
-            ?: XmlCodeStyle().indentSize
+            ?: defaults.indentSize
+        val tabSize = settings
+            ?.getTabSize(XmlFileType.INSTANCE)
+            ?.takeIf { it >= 0 }
+            ?: defaults.tabSize
+        val useTab = settings?.useTabCharacter(XmlFileType.INSTANCE) ?: defaults.useTab
 
         // SQL settings and dialect are read live on this run. On a platform without SQL support both
         // degrade to snapshot defaults; the SQL Layer then passes the mapper through untouched
@@ -44,7 +50,7 @@ object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
         val dialect = SqlDialectResolver.resolve(ProjectSqlDialectMappingSource(project, file))
 
         return BoundarySnapshots(
-            xml = XmlCodeStyle(indentSize = indentSize),
+            xml = XmlCodeStyle(indentSize = indentSize, useTab = useTab, tabSize = tabSize),
             sql = SqlSettingsSnapshotMapper.map(rawSql.keywordCase, rawSql.commaPosition, dialect),
         )
     }

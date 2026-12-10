@@ -13,19 +13,12 @@
     </select>
 
     <select id="selectByCondition" resultType="com.example.User">
-        SELECT id, name
-        FROM users
+        SELECT id, name FROM users
         <where>
-            <if test="name != null">
-                AND name = #{name}
-            </if>
-            <if test="status != null">
-                AND status = #{status}
-            </if>
+            <if test="name != null">AND name = #{name}</if>
+            <if test="status != null">AND status = #{status}</if>
         </where>
-        <foreach collection="ids" item="id" open="AND id IN (" separator="," close=")">
-            #{id}
-        </foreach>
+        <foreach collection="ids" item="id" open="AND id IN (" separator="," close=")">#{id}</foreach>
     </select>
 
     <insert id="insertUser" parameterType="com.example.User">

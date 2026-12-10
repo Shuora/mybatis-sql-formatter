@@ -12,6 +12,7 @@ import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 
 /**
  * SQL Layer for issue #14 ("Pure SQL Statement" SQL islands, `docs/adr/0010-sql-layer.md`),
@@ -161,6 +162,186 @@ class PureSqlStatementFormatter(
             builder.append(text, cursor, text.length)
             builder.toString()
         }
+    }
+
+    /**
+     * XML-first SQL segment step (#44, ADR-0023 §2): runs on the XML Layer's final tag layout
+     * ([xmlText]) and replaces only the opaque SQL text segment of eligible Pure statements.
+     *
+     * Tag nodes, attributes and inter-element blank lines stay the XML Layer's bytes; this step
+     * never opens, closes or moves a tag. A Pure segment is reformatted through the shared island
+     * pipeline and then equal-shifted to its Base Column: the parent element's line indentation in
+     * the XML-layer result plus one XML indent unit from [xmlStyle]. Every non-blank line of the
+     * reformatted segment receives the same Base Column prefix; the step does not recompute
+     * per-line indentation.
+     *
+     * Statements carrying a boundary tag, an opaque part or a nested statement keep the XML Layer
+     * body verbatim: the old statement-level Boundary Layout is not reapplied on this path. The
+     * dynamic assembly itself stays in place for #45 to delete; it is simply no longer reached by
+     * the XML-first seam.
+     *
+     * @param xmlText mapper text after the XML Layer laid out the tags.
+     * @param sourceText original mapper text the XML Layer ran on; the SQL segment reform reads
+     *   the source island so a failed shift never rewrites a token.
+     */
+    fun formatAfterXml(
+        xmlText: String,
+        sourceText: String,
+        style: SqlCodeStyle,
+        xmlStyle: XmlCodeStyle,
+        progress: FormatProgress,
+    ): String {
+        val sourceRegions = FormatPerfTracer.measure("SQL_SCAN") { collectRegions(sourceText) }
+        val targetRegions = collectRegions(xmlText)
+
+        data class Aligned(val target: Region, val source: Region?, val split: SplitResult)
+        val aligned = targetRegions.indices.map { index ->
+            val target = targetRegions[index]
+            val source = sourceRegions.getOrNull(index)
+            Aligned(target, source, DynamicStatementSplitter.split(source?.body ?: target.body))
+        }
+        val kinds = aligned.map { classify(it.split) }
+
+        aligned.forEachIndexed { index, entry ->
+            if (entry.split is SplitResult.Rejected &&
+                entry.split.reason == RejectReason.DEFERRED_TAG && entry.source != null
+            ) {
+                failureSink.onFailure(
+                    FailureCategory.DEFERRED_CONTENT,
+                    deferredDetail(sourceText, entry.source.bodyStart, entry.split),
+                )
+            }
+        }
+
+        val eligible = aligned.indices.filter {
+            !aligned[it].target.selfClosing && kinds[it] == BodyKind.Pure
+        }
+        val raws = eligible.associateWith { index -> aligned[index].source?.body ?: aligned[index].target.body }
+        val reformed = arrayOfNulls<String?>(targetRegions.size)
+
+        progress.setPhase(PHASE_SQL_ISLANDS)
+        progress.checkCancelled()
+        reformSegments(eligible, raws, reformed, style, progress)
+
+        return FormatPerfTracer.measure("SQL_REASSEMBLY") {
+            val builder = StringBuilder(xmlText.length)
+            var cursor = 0
+            aligned.forEachIndexed { index, entry ->
+                builder.append(xmlText, cursor, entry.target.openStart)
+                builder.append(xmlText, entry.target.openStart, entry.target.bodyStart)
+
+                val raw = raws[index] ?: entry.target.body
+                val newBody = when {
+                    entry.target.selfClosing -> ""
+                    kinds[index] != BodyKind.Pure -> entry.target.body
+                    raw.isBlank() -> entry.target.body
+                    else -> {
+                        val reformedIsland = reformed[index]
+                        when {
+                            reformedIsland == null -> entry.target.body
+                            sqlUnchanged(raw, reformedIsland) -> entry.target.body
+                            else -> shiftToBase(reformedIsland, entry.target, xmlText, xmlStyle)
+                        }
+                    }
+                }
+
+                builder.append(newBody)
+                builder.append(xmlText, entry.target.bodyEnd, entry.target.closeEnd)
+                cursor = entry.target.closeEnd
+            }
+            builder.append(xmlText, cursor, xmlText.length)
+            // The reformed segment is rebuilt on LF; the mapper keeps the document's own dominant
+            // EOL (ADR-0012 §"EOL preservation"), so normalize the assembled text back to it.
+            val eol = if (sourceText.contains("\r\n")) "\r\n" else "\n"
+            builder.toString().replace("\r\n", "\n").replace("\n", eol)
+        }
+    }
+
+    /**
+     * Reform the eligible Pure segments, aligned to their source island raw text in [raws]. The
+     * #44 XML-first segment route sends every eligible tag through the shared island reform; the
+     * legacy synthetic `SELECT ... FROM dual` fragment wrapper survives only on the old direct
+     * orchestrator and is not reached by this reversal path.
+     */
+    private fun reformSegments(
+        eligible: List<Int>,
+        raws: Map<Int, String>,
+        reformed: Array<String?>,
+        style: SqlCodeStyle,
+        progress: FormatProgress,
+    ) {
+        if (eligible.isEmpty()) return
+        when (engine) {
+            is BatchedSqlIslandEngine -> {
+                eligible.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                    progress.checkCancelled()
+                    val chunkRaws = chunk.map { raws.getValue(it) }
+                    val chunkReformed = SqlIslandReformer.reformBatch(engine, chunkRaws, style, failureSink)
+                    check(chunkReformed.size == chunk.size) {
+                        "batch returned ${chunkReformed.size} reforms for ${chunk.size} islands"
+                    }
+                    chunk.forEachIndexed { k, index -> reformed[index] = chunkReformed[k] }
+                    progress.update(eligible.size, eligible.size)
+                }
+            }
+
+            else -> eligible.forEachIndexed { k, index ->
+                progress.checkCancelled()
+                reformed[index] = SqlIslandReformer.reform(engine, raws.getValue(index), style, failureSink)
+                progress.update(eligible.size, eligible.size)
+            }
+        }
+    }
+
+    /**
+     * Equal-shift one reformatted segment to its Base Column: parent element indentation in
+     * [xmlText] plus one XML indent unit. Blank lines stay blank; every non-blank line keeps the
+     * segment's own text after its source leading gap is dropped, then receives the Base Column.
+     */
+    private fun shiftToBase(reformed: String, target: Region, xmlText: String, xmlStyle: XmlCodeStyle): String {
+        val parentIndent = lineIndentBefore(xmlText, target.openStart)
+        val base = parentIndent + xmlStyle.indentUnit()
+        val lines = reformed.replace("\r\n", "\n").split("\n")
+            .dropWhile { it.isBlank() }
+            .dropLastWhile { it.isBlank() }
+        val sql = lines.joinToString("\n") { line ->
+            if (line.isBlank()) "" else base + line.trimStart()
+        }
+        return "\n" + sql + "\n" + parentIndent
+    }
+
+    /**
+     * True when the island differs only in its shared leading indentation (and edge blank lines):
+     * the SQL formatter left the statement itself unchanged, so the segment keeps the source body
+     * rather than being re-indented onto the Base Column. This mirrors the recording truth's
+     * unchanged-island decision (ADR-0023 §3, recording pipeline `formatPureBody`).
+     */
+    private fun sqlUnchanged(raw: String, reformed: String): Boolean {
+        val normalize: (String) -> String = { text ->
+            stripCommonIndent(text.replace("\r\n", "\n")).trim()
+        }
+        return normalize(raw) == normalize(reformed)
+    }
+
+    private fun stripCommonIndent(text: String): String {
+        val lines = text.split("\n")
+        val nonBlank = lines.filter { it.isNotBlank() }
+        if (nonBlank.isEmpty()) return text
+        val common = nonBlank.minOf { leadingSpaces(it) }
+        return lines.joinToString("\n") { line ->
+            if (line.isBlank()) "" else line.drop(common.coerceAtMost(leadingSpaces(line)))
+        }
+    }
+
+    private fun leadingSpaces(s: String): Int = s.takeWhile { it == ' ' }.length
+
+    private fun lineIndentBefore(text: String, offset: Int): String {
+        val safeOffset = offset.coerceIn(0, text.length)
+        val lineStart = text.lastIndexOf('\n', (safeOffset - 1).coerceAtLeast(0)).let {
+            if (it < 0) 0 else it + 1
+        }
+        val lineEnd = text.indexOf('\n', safeOffset).let { if (it < 0) text.length else it }
+        return text.substring(lineStart, lineEnd).takeWhile { it == ' ' || it == '\t' }
     }
 
     /**
