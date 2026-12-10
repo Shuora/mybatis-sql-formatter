@@ -5,7 +5,6 @@
         <selectKey keyProperty="id" order="BEFORE" resultType="long" keyColumn="id">
             SELECT nextval('users_seq')
         </selectKey>
-        INSERT INTO users (user_name, email)
-        VALUES (#{userName}, #{email})
+        INSERT INTO users (user_name, email) VALUES (#{userName}, #{email})
     </insert>
 </mapper>

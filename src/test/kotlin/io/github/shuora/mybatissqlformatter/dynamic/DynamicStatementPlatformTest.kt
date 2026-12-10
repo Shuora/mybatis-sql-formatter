@@ -30,12 +30,13 @@ import java.nio.file.Path
  *  * **IU (Database Tools present).** Each checked-in golden case is formatted through the
  *    production SQL adapter and production XML fragment host in one `MapperXmlFormatter.format`
  *    call. The checked-in `expected.xml` is the output of that real chain (regeneration procedure
- *    is recorded in `notes/17-dynamic-core.md`; it is never hand-written). Boundary tags sit on
- *    their own lines, open tags with every attribute survive byte-for-byte, `<include>` and its
- *    `<property>` children and a CDATA section stay verbatim opaque units (the referenced `<sql>`
- *    fragment is never inlined, and CDATA interior never reaches the engine), `<selectKey>` keeps
- *    its nested statement as an independent island, the token inventory is conserved, and a
- *    second pass is byte-for-byte stable.
+ *    is recorded in `notes/17-dynamic-core.md`; it is never hand-written). Under the #44 layer
+ *    reversal, boundary statements keep the XML Layer body as-is: boundary tag open/close bytes
+ *    and attributes survive byte-for-byte, but the old own-line Boundary Layout is deferred to
+ *    #45. `<include>` and its `<property>` children and a CDATA section stay verbatim opaque
+ *    units (the referenced `<sql>` fragment is never inlined, and CDATA interior never reaches the
+ *    engine), `<selectKey>` keeps its nested statement as an independent island, the token
+ *    inventory is conserved, and a second pass is byte-for-byte stable.
  *  * **IC (no SQL support).** SQL degrades to pass-through; the chained output equals the XML-only
  *    composition, the inventory stays conserved, and no exception escapes.
  */
@@ -67,7 +68,7 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
                 val second = runInWriteCommand { chainedFormatter().format(output, xmlStyle, sqlStyle) }
                 assertEquals("second format pass must be byte-for-byte stable ('$case')", output, second)
 
-                assertBoundaryTagsOnOwnLines(case, output)
+                assertBoundaryTagBytesConserved(input, output, case)
                 assertDynamicOpenTagVerbatim(case, output)
                 assertIncludeVerbatim(case, output)
                 writeReport(case, input, output)
@@ -98,17 +99,15 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
         return match.groupValues[2]
     }
 
-    private fun assertBoundaryTagsOnOwnLines(case: String, mapper: String) {
-        val tagLine = Regex("""</?(if|where|foreach|set|trim|include|property|choose|when|otherwise|selectKey)\b""")
-        for (line in statementBody(mapper).lines()) {
-            val matches = tagLine.findAll(line).count()
-            if (matches > 0) {
-                assertTrue(
-                    "[$case] boundary tag must own its own line, got: '$line'",
-                    matches == 1,
-                )
-            }
-        }
+    private fun assertBoundaryTagBytesConserved(source: String, output: String, case: String) {
+        val boundaryTag = Regex("""</?(?:if|where|foreach|set|trim|include|property|choose|when|otherwise|selectKey)\b[^>]*>|</(?:if|where|foreach|set|trim|include|property|choose|when|otherwise|selectKey)>""")
+        val sourceTags = boundaryTag.findAll(source).map { it.value }.toList()
+        val outputTags = boundaryTag.findAll(output).map { it.value }.toList()
+        assertEquals(
+            "[$case] boundary open/close tag bytes must be conserved under the #44 reversal",
+            sourceTags,
+            outputTags,
+        )
     }
 
     private fun assertDynamicOpenTagVerbatim(case: String, mapper: String) {

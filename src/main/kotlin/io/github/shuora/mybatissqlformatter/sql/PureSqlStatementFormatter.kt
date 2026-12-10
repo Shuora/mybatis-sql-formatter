@@ -217,11 +217,11 @@ class PureSqlStatementFormatter(
             !aligned[it].target.selfClosing && kinds[it] == BodyKind.Pure
         }
         val raws = eligible.associateWith { index -> aligned[index].source?.body ?: aligned[index].target.body }
-        val reformed = arrayOfNulls<String>(targetRegions.size)
+        val reformed = arrayOfNulls<String?>(targetRegions.size)
 
         progress.setPhase(PHASE_SQL_ISLANDS)
         progress.checkCancelled()
-        reformPureSegments(eligible, raws, reformed, style, progress)
+        reformSegments(eligible, raws, reformed, style, progress)
 
         return FormatPerfTracer.measure("SQL_REASSEMBLY") {
             val builder = StringBuilder(xmlText.length)
@@ -239,7 +239,7 @@ class PureSqlStatementFormatter(
                         val reformedIsland = reformed[index]
                         when {
                             reformedIsland == null -> entry.target.body
-                            reformedIsland == raw -> raw
+                            sqlUnchanged(raw, reformedIsland) -> raw
                             else -> shiftToBase(reformedIsland, entry.target, xmlText, xmlStyle)
                         }
                     }
@@ -250,15 +250,20 @@ class PureSqlStatementFormatter(
                 cursor = entry.target.closeEnd
             }
             builder.append(xmlText, cursor, xmlText.length)
-            builder.toString()
+            // The reformed segment is rebuilt on LF; the mapper keeps the document's own dominant
+            // EOL (ADR-0012 §"EOL preservation"), so normalize the assembled text back to it.
+            val eol = if (sourceText.contains("\r\n")) "\r\n" else "\n"
+            builder.toString().replace("\r\n", "\n").replace("\n", eol)
         }
     }
 
     /**
-     * Reform the eligible Pure segments in [eligible], aligned to their source island raw text in
-     * [raws]; batch eligibility and chunk checkpoints mirror the legacy SQL-first path.
+     * Reform the eligible Pure segments, aligned to their source island raw text in [raws]. The
+     * #44 XML-first segment route sends every eligible tag through the shared island reform; the
+     * legacy synthetic `SELECT ... FROM dual` fragment wrapper survives only on the old direct
+     * orchestrator and is not reached by this reversal path.
      */
-    private fun reformPureSegments(
+    private fun reformSegments(
         eligible: List<Int>,
         raws: Map<Int, String>,
         reformed: Array<String?>,
@@ -266,7 +271,6 @@ class PureSqlStatementFormatter(
         progress: FormatProgress,
     ) {
         if (eligible.isEmpty()) return
-
         when (engine) {
             is BatchedSqlIslandEngine -> {
                 eligible.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
@@ -284,7 +288,7 @@ class PureSqlStatementFormatter(
             else -> eligible.forEachIndexed { k, index ->
                 progress.checkCancelled()
                 reformed[index] = SqlIslandReformer.reform(engine, raws.getValue(index), style, failureSink)
-                progress.update(k + 1, eligible.size)
+                progress.update(eligible.size, eligible.size)
             }
         }
     }
@@ -305,6 +309,31 @@ class PureSqlStatementFormatter(
         }
         return "\n" + sql + "\n" + parentIndent
     }
+
+    /**
+     * True when the island differs only in its shared leading indentation (and edge blank lines):
+     * the SQL formatter left the statement itself unchanged, so the segment keeps the source body
+     * rather than being re-indented onto the Base Column. This mirrors the recording truth's
+     * unchanged-island decision (ADR-0023 §3, recording pipeline `formatPureBody`).
+     */
+    private fun sqlUnchanged(raw: String, reformed: String): Boolean {
+        val normalize: (String) -> String = { text ->
+            stripCommonIndent(text.replace("\r\n", "\n")).trim()
+        }
+        return normalize(raw) == normalize(reformed)
+    }
+
+    private fun stripCommonIndent(text: String): String {
+        val lines = text.split("\n")
+        val nonBlank = lines.filter { it.isNotBlank() }
+        if (nonBlank.isEmpty()) return text
+        val common = nonBlank.minOf { leadingSpaces(it) }
+        return lines.joinToString("\n") { line ->
+            if (line.isBlank()) "" else line.drop(common.coerceAtMost(leadingSpaces(line)))
+        }
+    }
+
+    private fun leadingSpaces(s: String): Int = s.takeWhile { it == ' ' }.length
 
     private fun lineIndentBefore(text: String, offset: Int): String {
         val safeOffset = offset.coerceIn(0, text.length)
