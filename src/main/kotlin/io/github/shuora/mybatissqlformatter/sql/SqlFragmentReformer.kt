@@ -119,7 +119,7 @@ internal object SqlFragmentReformer {
 
         // A restore round-trip failure keeps the original fragment, the same fail-safe contract as
         // the shared island pipeline; the degradation is recorded once on the sink under
-        // BACKFILL_MISMATCH (protected-span / anchor mismatch, ADR-0021).
+        // BACKFILL_MISMATCH (protected-span / anchor mismatch, ADR-0022).
         val restored = restore(backfilledMasked, masked.placeholders)
         if (restored == null) {
             sink.onFailure(

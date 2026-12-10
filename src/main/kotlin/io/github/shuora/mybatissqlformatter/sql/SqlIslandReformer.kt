@@ -110,7 +110,7 @@ internal object SqlIslandReformer {
             // The placeholder sentinel inventory did not round-trip after the anchor succeeded:
             // a protected-span (placeholder) mismatch one layer later. The island stays original;
             // reuse BACKFILL_MISMATCH because the user-visible situation is the same — the
-            // formatted fragment could not be anchored back onto the original (ADR-0021).
+            // formatted fragment could not be anchored back onto the original (ADR-0022).
             sink.onFailure(
                 FailureCategory.BACKFILL_MISMATCH,
                 "placeholder sentinel inventory did not round-trip after backfill; the island was kept unchanged.",
