@@ -89,7 +89,7 @@
 | 注解里的 SQL（`@Select` 等 Java Mapper 接口注解） | 不处理 | 插件目标是 Mapper XML；注解 SQL 属于 MybatisX 等其它插件的扩展面（[existing-formatters.md](research/existing-formatters.md) §MybatisX） |
 | CDATA 内部的 SQL | 内部字节原样，不排版 | spec Out of Scope；CDATA 作为 OpaquePart 处理（[ADR-0016](adr/0016-dynamic-statement-islands.md)） |
 | `<include>` 展开 | 不解析 `refid`、不内联被引用片段 | 引用解析超出本版本排版边界；保持 OpaquePart 才能保证字节守恒与回填锚定 |
-| `<bind>` | **deferred**：携带 `<bind>` 的整条语句原样保留 | 注册表标记 `DEFERRED`；认领时复用 `<include>` 的 OPAQUE_TAG part 模型，其 OGNL 值绝不能被改写为 SQL（`DynamicTagRegistry` follow-up 注释） |
+| `<bind>` | **deferred**：携带 `<bind>` 的整条语句原样保留；同一文件该类降级只提示一次（类别 `DEFERRED_CONTENT`，detail 带标签名与 mapper 行号） | 注册表标记 `DEFERRED`；认领时复用 `<include>` 的 OPAQUE_TAG part 模型，其 OGNL 值绝不能被改写为 SQL（`DynamicTagRegistry` follow-up 注释）；可见性决策见 [ADR-0022](adr/0022-deferred-and-restore-visibility.md) |
 | 语句体内 XML 注释 | 整条语句 Rejected，原样保留 | 注释保留是后续票范围（RejectReason `XML_COMMENT`，[ADR-0016](adr/0016-dynamic-statement-islands.md)） |
 | 未注册标签 / 嵌套不平衡 / 未闭合 CDATA / 无法保守解析的标记 | 整条语句 Rejected，原样保留 | RejectReason `DEFERRED_TAG` / `MALFORMED`；splitter 永不返回可能被部分应用的切分结果 |
 | 批量 / 多文件格式化 | 一次显式 Reformat Code 只处理当前编辑器文件或选区；无目录批量、保存时触发、提交前触发 | 入口只响应显式 Reformat Code 动作（GLOSSARY "Explicit Reformat"；[ADR-0007](adr/0007-reformat-entry-wiring.md)） |
@@ -155,7 +155,7 @@
 | --- | --- | --- | --- |
 | 1 | SQL 语言 / Database Tools 缺失，或需要打开的 Project 但缺失 | SQL 岛 Unavailable、原样保留；环境降级，不是解析错误；通知类别 `SQL_UNAVAILABLE` | [ADR-0010](adr/0010-sql-layer.md)、`FailureCategory.SQL_UNAVAILABLE` |
 | 2 | 方言未配置 | 解析链落空后回退 `Generic`；不报错、不中断 | `SqlDialectResolver`、[ADR-0011](adr/0011-sql-settings-dialect.md) |
-| 3 | 语句携带 deferred / rejected 形态（`<bind>`、XML 注释、未注册标签、嵌套不平衡、未闭合 CDATA） | 整条语句原样保留；splitter 不产生部分切分 | §6 表、`RejectReason` |
+| 3 | 语句携带 deferred 形态（`<bind>`、未注册标签） | 整条语句原样保留；通知类别 `DEFERRED_CONTENT`，detail 带标签名与 1-based mapper 行号；同文件同类只提示一次。XML 注释、嵌套不平衡等其它 Rejected 形态本票仍静默，见 §6 | §6 表、`RejectReason`、[ADR-0022](adr/0022-deferred-and-restore-visibility.md) |
 | 4 | 岛解析或回填失败 | 原始区域乃至整个 Document 保持原样，绝不半写入；通知条给类别 + 一行 `throwable class: message`（无堆栈）；同文件同类别只提示一次 | [ADR-0014](adr/0014-failure-reporting.md)、[ADR-0006](adr/0006-token-anchored-backfill.md) |
 
 ### 9.3 失败类别全表
@@ -169,6 +169,7 @@
 | `BACKFILL_MISMATCH` | The formatted fragment could not be anchored back onto the original; the original was kept. | SQL 层或 XML 层 token 数量 / 种类 / 文本 / 保护区不匹配；原始区域与整个 Document 保留，不应用格式化片段的任何切片 |
 | `XML_FRAGMENT_FAILED` | The mapper XML fragment could not be formatted; the original was kept. | detached XML 片段宿主抛异常或未返回片段；原始 mapper 区域保留 |
 | `MALFORMED_DOCUMENT` | The mapper XML did not expose a valid formatting region; the original was kept. | 识别为 Mapper 的文档暴露不出可锚定的 `<mapper> ... </mapper>` 区域（开标签 malformed、缺闭标签等）；原始文档保留 |
+| `DEFERRED_CONTENT` | The statement contains unsupported deferred dynamic content (e.g. `<bind>`); it was left unchanged. | 语句携带 deferred / 未注册动态标签（当前为 `<bind>`），整条跳过 SQL 排版、逐字节保留；detail 带标签名与 1-based mapper 行号；不是解析或锚定故障 |
 | `INTERNAL_ERROR` | The formatter hit an unexpected internal error; the document was left untouched. | `FormatSession` 安全网捕获的 typed 层失败之外的意外 throwable；Document 原样；已知层降级不使用该类别 |
 
 ### 9.4 格式与期望不同

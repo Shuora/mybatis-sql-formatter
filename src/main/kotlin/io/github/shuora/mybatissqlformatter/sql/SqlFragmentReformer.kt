@@ -74,6 +74,7 @@ internal object SqlFragmentReformer {
         engine: SqlIslandEngine,
         raw: String,
         sink: FailureSink,
+        restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
     ): String? {
         if (raw.isBlank()) return ""
 
@@ -116,10 +117,17 @@ internal object SqlFragmentReformer {
             }
         }
 
-        // A restore round-trip failure returns null silently, mirroring SqlIslandReformer: the
-        // original fragment is kept; the #29 record for that narrow path stays with the shared
-        // island pipeline's existing semantics.
-        return PlaceholderGuard.restore(backfilledMasked, masked.placeholders)
+        // A restore round-trip failure keeps the original fragment, the same fail-safe contract as
+        // the shared island pipeline; the degradation is recorded once on the sink under
+        // BACKFILL_MISMATCH (protected-span / anchor mismatch, ADR-0022).
+        val restored = restore(backfilledMasked, masked.placeholders)
+        if (restored == null) {
+            sink.onFailure(
+                FailureCategory.BACKFILL_MISMATCH,
+                "placeholder sentinel inventory did not round-trip after backfill; the fragment was kept unchanged.",
+            )
+        }
+        return restored
     }
 
     /**

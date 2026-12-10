@@ -49,6 +49,14 @@ enum class FailureCategory {
     MALFORMED_DOCUMENT,
 
     /**
+     * The statement carries a deferred or unregistered dynamic tag (currently `<bind>`), so the
+     * whole statement is skipped by the SQL Layer and kept byte-for-byte instead of being partially
+     * carved or reformatted. This is a conservative scope degradation, not a parse or anchor fault:
+     * the detail names the tag and its 1-based mapper line.
+     */
+    DEFERRED_CONTENT,
+
+    /**
      * Safety-net failure caught by `FormatSession` outside the typed layer failures above: an
      * unexpected throwable escaped the plan or the deferred write. The Document is left
      * untouched; this category must never be used for a known layer degradation.

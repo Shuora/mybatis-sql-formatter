@@ -99,8 +99,10 @@ internal object DynamicStatementSplitter {
                         ?: return deferredTag(tag.name, i)
                     if (!descriptor.supported) {
                         return SplitResult.Rejected(
-                            RejectReason.DEFERRED_TAG,
-                            "tag <${tag.name}> at offset $i is deferred: ${descriptor.followUp}",
+                            reason = RejectReason.DEFERRED_TAG,
+                            detail = "tag <${tag.name}> at offset $i is deferred: ${descriptor.followUp}",
+                            tagName = tag.name,
+                            offset = i,
                         )
                     }
                     flushIsland(i)
@@ -292,7 +294,12 @@ internal object DynamicStatementSplitter {
         } else {
             "unregistered markup <$name> at offset $offset; add it to DynamicTagRegistry before claiming it."
         }
-        return SplitResult.Rejected(RejectReason.DEFERRED_TAG, detail)
+        return SplitResult.Rejected(
+            reason = RejectReason.DEFERRED_TAG,
+            detail = detail,
+            tagName = name,
+            offset = offset,
+        )
     }
 
     private const val CDATA_CLOSE = "]]>"
