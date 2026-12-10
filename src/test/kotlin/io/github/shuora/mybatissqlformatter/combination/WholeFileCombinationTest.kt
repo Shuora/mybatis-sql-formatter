@@ -14,7 +14,6 @@ import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector.collect
 import io.github.shuora.mybatissqlformatter.test.TestDataPaths
 import io.github.shuora.mybatissqlformatter.xml.XmlFragmentHost
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.StandardCharsets
@@ -24,8 +23,8 @@ import java.nio.charset.StandardCharsets
  * `docs/adr/0012-whole-file-combination.md`). The platform SQL and XML formatters are replaced by
  * recording fakes, so the orchestration contract is exercised without the IDE lifecycle:
  *
- *  * the SQL step runs first on the source text, and the XML step receives the SQL-step output
- *    (the two layers are one whole-file chain, not two passes that overwrite each other);
+ *  * the XML step runs first and owns the tag layout on the source fragment; the SQL step then
+ *    replaces only the opaque SQL text segment on that XML-layer result (ADR-0023 §2);
  *  * statements do not pollute each other: every statement keeps its own tag, and no placeholder,
  *    literal, attribute value, tag name, CDATA section, comment or entity migrates or disappears;
  *  * deferred statements (deferred dynamic tags and the inline XML comment) and non-SQL regions
@@ -53,7 +52,7 @@ class WholeFileCombinationTest {
     private val deferred: List<FixtureStatement> = statements.filter { it.id in DEFERRED_IDS }
 
     @Test
-    fun `sql step runs before xml step, xml host sees the sql-step output once`() {
+    fun `xml step runs first and eligible pure islands reach the engine on their source body`() {
         val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
         val host = RecordingHost()
         val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), host)
@@ -61,8 +60,8 @@ class WholeFileCombinationTest {
         val output = formatter.format(input, xmlStyle, sqlStyle)
 
         // Eligible Pure SQL statements reach the engine as one masked island each, in source order;
-        // the supported dynamic statement contributes its carved masked sub-islands afterwards, and
-        // boundary tags never reach the engine. Placeholders are masked to opaque sentinels (#20).
+        // placeholders are masked to opaque sentinels (#20). Boundary-laden statements keep the XML
+        // Layer body and reach no engine island on the XML-first path (#45 resumes segment carving).
         eligible.forEachIndexed { index, statement ->
             assertEquals(
                 "engine island ${index + 1}",
@@ -70,20 +69,14 @@ class WholeFileCombinationTest {
                 engine.islands[index].trim(),
             )
         }
-        assertTrue("dynamic statement sub-islands reach the engine", engine.islands.size > eligible.size)
-        assertTrue(engine.islands.drop(eligible.size).all { !it.contains("<") })
+        assertTrue(engine.islands.all { !it.contains("<") })
 
-        // The XML host is called once, on the whole SQL-step body — not once per layer over the
-        // raw source. Its fragment carries the SQL-step canonicalization, proving the XML step
-        // received the SQL-step output rather than the original text.
+        // The XML host is called once, on the raw source fragment: the XML Layer owns tag layout
+        // before the SQL Layer touches any SQL text segment.
         assertEquals(1, host.fragments.size)
         val ragged = eligible.first { it.id == "selectById" }.body
         assertTrue(
-            "XML host must receive the SQL-step output",
-            host.fragments[0].contains(canonicalize(ragged)),
-        )
-        assertFalse(
-            "XML step must not have received the raw source island",
+            "XML host must receive the raw source fragment before SQL reform",
             host.fragments[0].contains("SELECT   id"),
         )
 

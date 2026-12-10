@@ -23,9 +23,10 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
  * line endings, no exception, no normalization. The plugin stays a zero-side-effect pass-through
  * for ordinary XML, configuration XML and non-XML files (spec #1 stories 24-25).
  *
- * Layer composition (ADR-0010 §5, ADR-0009 §1.5): after the detector gate the optional SQL
- * collaborator reformats baseline-eligible Pure SQL Statement islands first; the XML Layer then
- * lays out the whole mapper skeleton on the SQL-step output through the injected [xmlHost]. Each
+ * Layer composition (ADR-0023 §2, superseding ADR-0010 §5): after the detector gate the XML Layer
+ * runs first and owns the final tag, attribute and blank-line layout through the injected
+ * [xmlHost]; the SQL Layer then runs on that XML-layer result and replaces only the opaque SQL
+ * text segment of eligible Pure statements, equal-shifting it to the Base Column. Each
  * collaborator being `null` keeps that layer out; both `null` reproduces the original pass-through
  * seam, which is what the default constructor and the pure-JUnit golden host use.
  *
@@ -81,15 +82,16 @@ open class MapperXmlFormatter(
         progress: FormatProgress,
     ): String {
         if (!FormatPerfTracer.measure("DETECT") { MapperXmlDetector.isMapperXml(text) }) return text
-        // SQL step first (ADR-0010 §5), XML step second; the XML layer preserves SQL island token
-        // text and owns only tag/attribute/blank-line/comment layout. The XML indent size is
-        // passed to the SQL Layer only for dynamic boundary-tag indentation (ADR-0016 boundary
-        // layout); island interior whitespace stays owned by the SQL style.
-        val afterSql = if (sqlStatementFormatter == null) {
-            text
+        // XML step first (ADR-0023 §2, superseding ADR-0010 §5): the XML Layer produces the final
+        // tag, attribute and blank-line layout, keeping SQL token text opaque. The SQL step then
+        // runs on that XML-layer result and replaces only the SQL text segment of eligible Pure
+        // statements; it never touches a tag node. The XML indent settings travel in [xmlStyle]
+        // so the SQL segment can derive its Base Column from the XML nesting.
+        val afterXml = XmlLayerFormatter(xmlHost, failureSink, progress).format(text)
+        return if (sqlStatementFormatter == null) {
+            afterXml
         } else {
-            sqlStatementFormatter.formatMapper(text, sqlStyle, xmlStyle.indentSize, progress)
+            sqlStatementFormatter.formatAfterXml(afterXml, text, sqlStyle, xmlStyle, progress)
         }
-        return XmlLayerFormatter(xmlHost, failureSink, progress).format(afterSql)
     }
 }
