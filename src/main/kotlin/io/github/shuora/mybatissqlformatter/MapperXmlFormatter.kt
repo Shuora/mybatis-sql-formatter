@@ -56,12 +56,18 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
  * @param failureSink boundary-supplied degradation observer (issue #29); defaults to a no-op sink.
  * @param progress per-run plan-phase progress; defaults to [FormatProgress.NONE] for seams without
  *   a background task indicator (pure-JUnit fakes, golden hosts).
+ * @param maskSqlText issue #53 WholeFile SQL-island text mask (spec #49 §7); `true` by default so the
+ *   production entry masks eligible SQL island interiors before the XML host parses the body and
+ *   restores them before the backfill. The flag is a seam for legacy-contract tests that assert the
+ *   XML host receives the raw source fragment or compare XML-layer output byte-for-byte against a
+ *   pre-mask checked-in golden; it never affects the Regions subtree path.
  */
 open class MapperXmlFormatter(
     private val sqlStatementFormatter: PureSqlStatementFormatter? = null,
     private val xmlHost: XmlFragmentHost? = null,
     private val failureSink: FailureSink = FailureSink.NONE,
     private val progress: FormatProgress = FormatProgress.NONE,
+    private val maskSqlText: Boolean = true,
 ) {
     open fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String =
         format(text, xmlStyle, sqlStyle, sqlStatementFormatter)
@@ -111,7 +117,7 @@ open class MapperXmlFormatter(
         // statements; it never touches a tag node. The XML indent settings travel in [xmlStyle]
         // so the SQL segment can derive its Base Column from the XML nesting. Both layers receive
         // the same [scope]; an out-of-scope statement keeps its XML Layer body and its original island.
-        val afterXml = XmlLayerFormatter(xmlHost, failureSink, progress).format(text, scope)
+        val afterXml = XmlLayerFormatter(xmlHost, failureSink, progress, maskSqlText).format(text, scope)
         return if (sqlStatementFormatter == null) {
             afterXml
         } else {

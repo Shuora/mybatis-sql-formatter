@@ -98,7 +98,10 @@ class XmlLayerFormatterPlatformTest : MybatisPlatformTestBase() {
 
     private fun formatReal(text: String): String =
         WriteCommandAction.runWriteCommandAction(project, Computable {
-            MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project))
+            // Pre-#53 fidelity contract: XML Layer output must match the independent platform
+            // reformat of the source byte-for-byte; issue #53 masking is layout-neutral on tag,
+            // attribute and blank-line layout only, and is covered by SqlTextMaskLayoutNeutralityPlatformTest.
+            MapperXmlFormatter(xmlHost = PlatformXmlFragmentHost(project), maskSqlText = false)
                 .format(text, XmlCodeStyle(), SqlCodeStyle())
         })
 

@@ -1,0 +1,988 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.OrdQueryMapper">
+    <resultMap id="ordMap" type="com.example.domain.OrdQueryDto">
+        <id property="ordId" column="ORD_ID"/>
+        <result property="custRef" column="CUST_REF"/>
+        <result property="operRefId" column="OPER_REF_ID"/>
+        <result property="hasDispatch" column="HAS_DISPATCH"/>
+        <result property="amt" column="AMT"/>
+        <result property="currCode" column="CURR_CODE"/>
+    </resultMap>
+    <cache flushInterval="60000" size="512"/>
+    <sql id="commonColumns">
+        SELECT o.ORD_ID, o.CUST_REF, o.OPER_REF_ID, o.AMT, o.CURR_CODE, o.STATUS
+        FROM t_ord_query_q o
+    </sql>
+    <!-- de-sensitized rebuild of the issue #49 real Oracle Mapper; see README.md next to this fixture -->
+    <resultMap id="itemMap" type="com.example.domain.OrdItemDto">
+        <id property="itemId" column="ITEM_ID"/>
+        <result property="ordId" column="ORD_ID"/>
+    </resultMap>
+    <include refid="commonColumns"/>
+    <!-- audit trail is recorded by a separate suffix statement -->
+    <select id="selectOrdQueryDao" resultMap="ordMap" fetchSize="200">
+        SELECT /*+ INDEX(o IDX_ORD_QUERY_TS) */
+               o.ORD_ID,
+               o.CUST_REF,
+               o.OPER_REF_ID,
+               o.AMT,
+               o.CURR_CODE,
+               o.STATUS,
+               o.CREATED_TS,
+               i.ITEM_ID,
+               i.ITEM_AMT,
+               d.DISPATCH_TS,
+               d.DISPATCH_CHANNEL
+        FROM t_ord_query_q o
+        LEFT JOIN t_ord_item_d i ON i.ORD_ID = o.ORD_ID
+        LEFT JOIN t_dispatch_record_h d ON d.ORD_ID = o.ORD_ID
+        WHERE o.ORG_REF = #{orgRef}
+          AND o.ARCHIVE_FLAG = 'N'
+          AND o.CREATED_TS &gt;= #{fromTs}
+          AND o.CREATED_TS &lt;= #{toTs}
+          AND COL_PAD_A_00 = #{padValA_0}
+          AND COL_PAD_A_01 = #{padValA_1}
+          AND COL_PAD_A_02 = #{padValA_2}
+          AND COL_PAD_A_03 = #{padValA_3}
+          AND COL_PAD_A_04 = #{padValA_4}
+          AND COL_PAD_A_05 = #{padValA_5}
+          AND COL_PAD_A_06 = #{padValA_6}
+          AND COL_PAD_A_07 = #{padValA_7}
+          AND COL_PAD_A_08 = #{padValA_8}
+          AND COL_PAD_A_09 = #{padValA_9}
+          AND COL_PAD_A_10 = #{padValA_10}
+          AND COL_PAD_A_11 = #{padValA_11}
+          AND COL_PAD_A_12 = #{padValA_12}
+          AND COL_PAD_A_13 = #{padValA_13}
+          AND COL_PAD_A_14 = #{padValA_14}
+          AND COL_PAD_A_15 = #{padValA_15}
+          AND COL_PAD_A_16 = #{padValA_16}
+          AND COL_PAD_A_17 = #{padValA_17}
+          AND COL_PAD_A_18 = #{padValA_18}
+          AND COL_PAD_A_19 = #{padValA_19}
+          AND COL_PAD_A_20 = #{padValA_20}
+          AND COL_PAD_A_21 = #{padValA_21}
+          AND COL_PAD_A_22 = #{padValA_22}
+          AND COL_PAD_A_23 = #{padValA_23}
+          AND COL_PAD_A_24 = #{padValA_24}
+          AND COL_PAD_A_25 = #{padValA_25}
+          AND COL_PAD_A_26 = #{padValA_26}
+          AND COL_PAD_A_27 = #{padValA_27}
+        inner join (
+            SELECT r.ORD_ID,
+                   ROWNUM AS RN,
+                   NVL(r.PRIORITY, 0) AS PRIORITY
+            FROM t_routing_rule_r r
+            WHERE r.RULE_STATUS = 'ACTIVE'
+              AND r.ORG_REF = #{orgRef}
+            CONNECT BY PRIOR r.RULE_ID = r.PARENT_RULE_ID
+            START WITH r.PARENT_RULE_ID IS NULL
+        ) rl ON rl.ORD_ID = o.ORD_ID
+              AND COL_PAD_B_00 = #{padValB_0}
+              AND COL_PAD_B_01 = #{padValB_1}
+              AND COL_PAD_B_02 = #{padValB_2}
+              AND COL_PAD_B_03 = #{padValB_3}
+              AND COL_PAD_B_04 = #{padValB_4}
+              AND COL_PAD_B_05 = #{padValB_5}
+              AND COL_PAD_B_06 = #{padValB_6}
+              AND COL_PAD_B_07 = #{padValB_7}
+              AND COL_PAD_B_08 = #{padValB_8}
+              AND COL_PAD_B_09 = #{padValB_9}
+              AND COL_PAD_B_10 = #{padValB_10}
+              AND COL_PAD_B_11 = #{padValB_11}
+              AND COL_PAD_B_12 = #{padValB_12}
+              AND COL_PAD_B_13 = #{padValB_13}
+              AND COL_PAD_B_14 = #{padValB_14}
+              AND COL_PAD_B_15 = #{padValB_15}
+              AND COL_PAD_B_16 = #{padValB_16}
+              AND COL_PAD_B_17 = #{padValB_17}
+              AND COL_PAD_B_18 = #{padValB_18}
+              AND COL_PAD_B_19 = #{padValB_19}
+              AND COL_PAD_B_20 = #{padValB_20}
+              AND COL_PAD_B_21 = #{padValB_21}
+              AND COL_PAD_B_22 = #{padValB_22}
+        <if test="dispatchFlag != null">
+               , MAX(CASE
+                        WHEN NVL(h.OPER_REF_ID, 0) &lt;&gt; 0 THEN 1
+                        ELSE 0
+                    END) AS HAS_DISPATCH
+               , MAX(CASE WHEN d.DISPATCH_CHANNEL = 'CARRIER' THEN 1 ELSE 0 END) AS VIA_CARRIER
+               , COUNT(DISTINCT d.ORD_ID) DISPATCH_CNT
+               , MAX(CASE WHEN COL_C_00 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_00
+               , MAX(CASE WHEN COL_C_01 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_01
+               , MAX(CASE WHEN COL_C_02 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_02
+               , MAX(CASE WHEN COL_C_03 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_03
+               , MAX(CASE WHEN COL_C_04 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_04
+               , MAX(CASE WHEN COL_C_05 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_05
+               , MAX(CASE WHEN COL_C_06 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_06
+               , MAX(CASE WHEN COL_C_07 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_07
+               , MAX(CASE WHEN COL_C_08 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_08
+               , MAX(CASE WHEN COL_C_09 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_09
+               , MAX(CASE WHEN COL_C_10 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_10
+               , MAX(CASE WHEN COL_C_11 IS NOT NULL THEN 1 ELSE 0 END) AS FLAG_C_11
+        </if>
+        GROUP BY o.ORD_ID, o.CUST_REF
+        HAVING COUNT(i.ITEM_ID) &gt; 0
+        , COUNT(rl.RN) RULE_CNT
+        , SUM(o.AMT) TOTAL_AMT
+        <where>
+            <if test="ordId != null">AND o.ORD_ID = #{ordId}</if>
+            <if test="custRef != null">AND o.CUST_REF = #{custRef}</if>
+            <foreach collection="statusList" item="st" open="STATUS IN (" close=")" separator=",">
+                #{st}
+            </foreach>
+        </where>
+        <trim prefix="ORDER BY" suffixOverrides=",">
+            o.CREATED_TS DESC,
+            o.ORD_ID
+        </trim>
+            <if test="extra_0 != null">
+                AND EXTRA_COL_0 = #{extraVal_0}
+                AND EXTRA_TS_0 &gt;= #{extraTs_0}
+            </if>
+            <if test="extra_1 != null">
+                AND EXTRA_COL_1 = #{extraVal_1}
+                AND EXTRA_TS_1 &gt;= #{extraTs_1}
+            </if>
+            <if test="extra_2 != null">
+                AND EXTRA_COL_2 = #{extraVal_2}
+                AND EXTRA_TS_2 &gt;= #{extraTs_2}
+            </if>
+            <if test="extra_3 != null">
+                AND EXTRA_COL_3 = #{extraVal_3}
+                AND EXTRA_TS_3 &gt;= #{extraTs_3}
+            </if>
+            <if test="extra_4 != null">
+                AND EXTRA_COL_4 = #{extraVal_4}
+                AND EXTRA_TS_4 &gt;= #{extraTs_4}
+            </if>
+            <if test="extra_5 != null">
+                AND EXTRA_COL_5 = #{extraVal_5}
+                AND EXTRA_TS_5 &gt;= #{extraTs_5}
+            </if>
+            <if test="extra_6 != null">
+                AND EXTRA_COL_6 = #{extraVal_6}
+                AND EXTRA_TS_6 &gt;= #{extraTs_6}
+            </if>
+            <if test="extra_7 != null">
+                AND EXTRA_COL_7 = #{extraVal_7}
+                AND EXTRA_TS_7 &gt;= #{extraTs_7}
+            </if>
+            <if test="extra_8 != null">
+                AND EXTRA_COL_8 = #{extraVal_8}
+                AND EXTRA_TS_8 &gt;= #{extraTs_8}
+            </if>
+            <if test="extra_9 != null">
+                AND EXTRA_COL_9 = #{extraVal_9}
+                AND EXTRA_TS_9 &gt;= #{extraTs_9}
+            </if>
+            <if test="extra_10 != null">
+                AND EXTRA_COL_10 = #{extraVal_10}
+                AND EXTRA_TS_10 &gt;= #{extraTs_10}
+            </if>
+            <if test="extra_11 != null">
+                AND EXTRA_COL_11 = #{extraVal_11}
+                AND EXTRA_TS_11 &gt;= #{extraTs_11}
+            </if>
+            <if test="extra_12 != null">
+                AND EXTRA_COL_12 = #{extraVal_12}
+                AND EXTRA_TS_12 &gt;= #{extraTs_12}
+            </if>
+            <if test="extra_13 != null">
+                AND EXTRA_COL_13 = #{extraVal_13}
+                AND EXTRA_TS_13 &gt;= #{extraTs_13}
+            </if>
+            <if test="extra_14 != null">
+                AND EXTRA_COL_14 = #{extraVal_14}
+                AND EXTRA_TS_14 &gt;= #{extraTs_14}
+            </if>
+            <if test="extra_15 != null">
+                AND EXTRA_COL_15 = #{extraVal_15}
+                AND EXTRA_TS_15 &gt;= #{extraTs_15}
+            </if>
+            <if test="extra_16 != null">
+                AND EXTRA_COL_16 = #{extraVal_16}
+                AND EXTRA_TS_16 &gt;= #{extraTs_16}
+            </if>
+            <if test="extra_17 != null">
+                AND EXTRA_COL_17 = #{extraVal_17}
+                AND EXTRA_TS_17 &gt;= #{extraTs_17}
+            </if>
+            <if test="extra_18 != null">
+                AND EXTRA_COL_18 = #{extraVal_18}
+                AND EXTRA_TS_18 &gt;= #{extraTs_18}
+            </if>
+            <if test="extra_19 != null">
+                AND EXTRA_COL_19 = #{extraVal_19}
+                AND EXTRA_TS_19 &gt;= #{extraTs_19}
+            </if>
+            <if test="extra_20 != null">
+                AND EXTRA_COL_20 = #{extraVal_20}
+                AND EXTRA_TS_20 &gt;= #{extraTs_20}
+            </if>
+            <if test="extra_21 != null">
+                AND EXTRA_COL_21 = #{extraVal_21}
+                AND EXTRA_TS_21 &gt;= #{extraTs_21}
+            </if>
+            <if test="extra_22 != null">
+                AND EXTRA_COL_22 = #{extraVal_22}
+                AND EXTRA_TS_22 &gt;= #{extraTs_22}
+            </if>
+            <if test="extra_23 != null">
+                AND EXTRA_COL_23 = #{extraVal_23}
+                AND EXTRA_TS_23 &gt;= #{extraTs_23}
+            </if>
+            <if test="extra_24 != null">
+                AND EXTRA_COL_24 = #{extraVal_24}
+                AND EXTRA_TS_24 &gt;= #{extraTs_24}
+            </if>
+            <if test="extra_25 != null">
+                AND EXTRA_COL_25 = #{extraVal_25}
+                AND EXTRA_TS_25 &gt;= #{extraTs_25}
+            </if>
+            <if test="extra_26 != null">
+                AND EXTRA_COL_26 = #{extraVal_26}
+                AND EXTRA_TS_26 &gt;= #{extraTs_26}
+            </if>
+            <if test="extra_27 != null">
+                AND EXTRA_COL_27 = #{extraVal_27}
+                AND EXTRA_TS_27 &gt;= #{extraTs_27}
+            </if>
+            <if test="extra_28 != null">
+                AND EXTRA_COL_28 = #{extraVal_28}
+                AND EXTRA_TS_28 &gt;= #{extraTs_28}
+            </if>
+            <if test="extra_29 != null">
+                AND EXTRA_COL_29 = #{extraVal_29}
+                AND EXTRA_TS_29 &gt;= #{extraTs_29}
+            </if>
+    </select>
+    <select id="selSuffix_0" resultType="map">
+        SELECT COL_A_0, COL_B_0, COL_C_0
+        FROM t_suffix_s_0
+        WHERE REF_ID = #{refId_0}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_0 DESC
+    </select>
+
+    <insert id="insSuffix_1" parameterType="map">
+        INSERT INTO t_suffix_s_1 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_1}, #{colB_1}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_2">
+        UPDATE t_suffix_s_2 SET COL_B = #{colB_2}
+        WHERE REF_ID = #{refId_2}
+          AND COL_C &lt;&gt; 'CLOSED'
+    </update>
+
+    <delete id="delSuffix_3">
+        DELETE FROM t_suffix_s_3 WHERE REF_ID = #{refId_3}
+    </delete>
+
+    <sql id="colsSuffix_4">
+        COL_A_4, COL_B_4, COL_C_4
+    </sql>
+
+    <select id="selSuffix_5" resultType="map">
+        SELECT COL_A_5, COL_B_5, COL_C_5
+        FROM t_suffix_s_5
+        WHERE REF_ID = #{refId_5}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_5 DESC
+    </select>
+
+    <insert id="insSuffix_6" parameterType="map">
+        INSERT INTO t_suffix_s_6 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_6}, #{colB_6}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_7">
+        UPDATE t_suffix_s_7 SET COL_B = #{colB_7}
+        WHERE REF_ID = #{refId_7}
+    </update>
+
+    <delete id="delSuffix_8">
+        DELETE FROM t_suffix_s_8 WHERE REF_ID = #{refId_8}
+    </delete>
+
+    <sql id="colsSuffix_9">
+        COL_A_9, COL_B_9, COL_C_9
+    </sql>
+
+    <select id="selSuffix_10" resultType="map">
+        SELECT COL_A_10, COL_B_10, COL_C_10
+        FROM t_suffix_s_10
+        WHERE REF_ID = #{refId_10}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_10 DESC
+    </select>
+
+    <insert id="insSuffix_11" parameterType="map">
+        INSERT INTO t_suffix_s_11 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_11}, #{colB_11}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_12">
+        UPDATE t_suffix_s_12 SET COL_B = #{colB_12}
+        WHERE REF_ID = #{refId_12}
+    </update>
+
+    <delete id="delSuffix_13">
+        DELETE FROM t_suffix_s_13 WHERE REF_ID = #{refId_13}
+    </delete>
+
+    <sql id="colsSuffix_14">
+        COL_A_14, COL_B_14, COL_C_14
+    </sql>
+
+    <select id="selSuffix_15" resultType="map">
+        SELECT COL_A_15, COL_B_15, COL_C_15
+        FROM t_suffix_s_15
+        WHERE REF_ID = #{refId_15}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_15 DESC
+    </select>
+
+    <insert id="insSuffix_16" parameterType="map">
+        INSERT INTO t_suffix_s_16 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_16}, #{colB_16}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_17">
+        UPDATE t_suffix_s_17 SET COL_B = #{colB_17}
+        WHERE REF_ID = #{refId_17}
+    </update>
+
+    <delete id="delSuffix_18">
+        DELETE FROM t_suffix_s_18 WHERE REF_ID = #{refId_18}
+    </delete>
+
+    <sql id="colsSuffix_19">
+        COL_A_19, COL_B_19, COL_C_19
+    </sql>
+
+    <select id="selSuffix_20" resultType="map">
+        SELECT COL_A_20, COL_B_20, COL_C_20
+        FROM t_suffix_s_20
+        WHERE REF_ID = #{refId_20}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_20 DESC
+    </select>
+
+    <insert id="insSuffix_21" parameterType="map">
+        INSERT INTO t_suffix_s_21 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_21}, #{colB_21}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_22">
+        UPDATE t_suffix_s_22 SET COL_B = #{colB_22}
+        WHERE REF_ID = #{refId_22}
+    </update>
+
+    <delete id="delSuffix_23">
+        DELETE FROM t_suffix_s_23 WHERE REF_ID = #{refId_23}
+    </delete>
+
+    <sql id="colsSuffix_24">
+        COL_A_24, COL_B_24, COL_C_24
+    </sql>
+
+    <select id="selSuffix_25" resultType="map">
+        SELECT COL_A_25, COL_B_25, COL_C_25
+        FROM t_suffix_s_25
+        WHERE REF_ID = #{refId_25}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_25 DESC
+    </select>
+
+    <insert id="insSuffix_26" parameterType="map">
+        INSERT INTO t_suffix_s_26 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_26}, #{colB_26}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_27">
+        UPDATE t_suffix_s_27 SET COL_B = #{colB_27}
+        WHERE REF_ID = #{refId_27}
+    </update>
+
+    <delete id="delSuffix_28">
+        DELETE FROM t_suffix_s_28 WHERE REF_ID = #{refId_28}
+    </delete>
+
+    <sql id="colsSuffix_29">
+        COL_A_29, COL_B_29, COL_C_29
+    </sql>
+
+    <select id="selSuffix_30" resultType="map">
+        SELECT COL_A_30, COL_B_30, COL_C_30
+        FROM t_suffix_s_30
+        WHERE REF_ID = #{refId_30}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_30 DESC
+    </select>
+
+    <insert id="insSuffix_31" parameterType="map">
+        INSERT INTO t_suffix_s_31 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_31}, #{colB_31}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_32">
+        UPDATE t_suffix_s_32 SET COL_B = #{colB_32}
+        WHERE REF_ID = #{refId_32}
+    </update>
+
+    <delete id="delSuffix_33">
+        DELETE FROM t_suffix_s_33 WHERE REF_ID = #{refId_33}
+    </delete>
+
+    <sql id="colsSuffix_34">
+        COL_A_34, COL_B_34, COL_C_34
+    </sql>
+
+    <select id="selSuffix_35" resultType="map">
+        SELECT COL_A_35, COL_B_35, COL_C_35
+        FROM t_suffix_s_35
+        WHERE REF_ID = #{refId_35}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_35 DESC
+    </select>
+
+    <insert id="insSuffix_36" parameterType="map">
+        INSERT INTO t_suffix_s_36 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_36}, #{colB_36}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_37">
+        UPDATE t_suffix_s_37 SET COL_B = #{colB_37}
+        WHERE REF_ID = #{refId_37}
+    </update>
+
+    <delete id="delSuffix_38">
+        DELETE FROM t_suffix_s_38 WHERE REF_ID = #{refId_38}
+    </delete>
+
+    <sql id="colsSuffix_39">
+        COL_A_39, COL_B_39, COL_C_39
+    </sql>
+
+    <select id="selSuffix_40" resultType="map">
+        SELECT COL_A_40, COL_B_40, COL_C_40
+        FROM t_suffix_s_40
+        WHERE REF_ID = #{refId_40}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_40 DESC
+    </select>
+
+    <insert id="insSuffix_41" parameterType="map">
+        INSERT INTO t_suffix_s_41 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_41}, #{colB_41}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_42">
+        UPDATE t_suffix_s_42 SET COL_B = #{colB_42}
+        WHERE REF_ID = #{refId_42}
+    </update>
+
+    <delete id="delSuffix_43">
+        DELETE FROM t_suffix_s_43 WHERE REF_ID = #{refId_43}
+    </delete>
+
+    <sql id="colsSuffix_44">
+        COL_A_44, COL_B_44, COL_C_44
+    </sql>
+
+    <select id="selSuffix_45" resultType="map">
+        SELECT COL_A_45, COL_B_45, COL_C_45
+        FROM t_suffix_s_45
+        WHERE REF_ID = #{refId_45}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_45 DESC
+    </select>
+
+    <insert id="insSuffix_46" parameterType="map">
+        INSERT INTO t_suffix_s_46 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_46}, #{colB_46}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_47">
+        UPDATE t_suffix_s_47 SET COL_B = #{colB_47}
+        WHERE REF_ID = #{refId_47}
+    </update>
+
+    <delete id="delSuffix_48">
+        DELETE FROM t_suffix_s_48 WHERE REF_ID = #{refId_48}
+    </delete>
+
+    <sql id="colsSuffix_49">
+        COL_A_49, COL_B_49, COL_C_49
+    </sql>
+
+    <select id="selSuffix_50" resultType="map">
+        SELECT COL_A_50, COL_B_50, COL_C_50
+        FROM t_suffix_s_50
+        WHERE REF_ID = #{refId_50}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_50 DESC
+    </select>
+
+    <insert id="insSuffix_51" parameterType="map">
+        INSERT INTO t_suffix_s_51 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_51}, #{colB_51}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_52">
+        UPDATE t_suffix_s_52 SET COL_B = #{colB_52}
+        WHERE REF_ID = #{refId_52}
+    </update>
+
+    <delete id="delSuffix_53">
+        DELETE FROM t_suffix_s_53 WHERE REF_ID = #{refId_53}
+    </delete>
+
+    <select id="selCdata_54" resultType="map">
+        SELECT COL_A_54 FROM t_suffix_s_54
+        <![CDATA[ WHERE COL_B_54 < #{threshold_54} AND COL_C_54 >= 0 ]]>
+    </select>
+
+    <select id="selSuffix_55" resultType="map">
+        SELECT COL_A_55, COL_B_55, COL_C_55
+        FROM t_suffix_s_55
+        WHERE REF_ID = #{refId_55}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_55 DESC
+    </select>
+
+    <insert id="insSuffix_56" parameterType="map">
+        INSERT INTO t_suffix_s_56 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_56}, #{colB_56}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_57">
+        UPDATE t_suffix_s_57 SET COL_B = #{colB_57}
+        WHERE REF_ID = #{refId_57}
+    </update>
+
+    <delete id="delSuffix_58">
+        DELETE FROM t_suffix_s_58 WHERE REF_ID = #{refId_58}
+    </delete>
+
+    <sql id="colsSuffix_59">
+        COL_A_59, COL_B_59, COL_C_59
+    </sql>
+
+    <select id="selSuffix_60" resultType="map">
+        SELECT COL_A_60, COL_B_60, COL_C_60
+        FROM t_suffix_s_60
+        WHERE REF_ID = #{refId_60}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_60 DESC
+    </select>
+
+    <insert id="insSuffix_61" parameterType="map">
+        INSERT INTO t_suffix_s_61 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_61}, #{colB_61}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_62">
+        UPDATE t_suffix_s_62 SET COL_B = #{colB_62}
+        WHERE REF_ID = #{refId_62}
+    </update>
+
+    <delete id="delSuffix_63">
+        DELETE FROM t_suffix_s_63 WHERE REF_ID = #{refId_63}
+    </delete>
+
+    <sql id="colsSuffix_64">
+        COL_A_64, COL_B_64, COL_C_64
+    </sql>
+
+    <select id="selSuffix_65" resultType="map">
+        SELECT COL_A_65, COL_B_65, COL_C_65
+        FROM t_suffix_s_65
+        WHERE REF_ID = #{refId_65}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_65 DESC
+    </select>
+
+    <insert id="insSuffix_66" parameterType="map">
+        INSERT INTO t_suffix_s_66 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_66}, #{colB_66}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_67">
+        UPDATE t_suffix_s_67 SET COL_B = #{colB_67}
+        WHERE REF_ID = #{refId_67}
+    </update>
+
+    <delete id="delSuffix_68">
+        DELETE FROM t_suffix_s_68 WHERE REF_ID = #{refId_68}
+    </delete>
+
+    <sql id="colsSuffix_69">
+        COL_A_69, COL_B_69, COL_C_69
+    </sql>
+
+    <select id="selSuffix_70" resultType="map">
+        SELECT COL_A_70, COL_B_70, COL_C_70
+        FROM t_suffix_s_70
+        WHERE REF_ID = #{refId_70}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_70 DESC
+    </select>
+
+    <insert id="insSuffix_71" parameterType="map">
+        INSERT INTO t_suffix_s_71 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_71}, #{colB_71}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_72">
+        UPDATE t_suffix_s_72 SET COL_B = #{colB_72}
+        WHERE REF_ID = #{refId_72}
+    </update>
+
+    <delete id="delSuffix_73">
+        DELETE FROM t_suffix_s_73 WHERE REF_ID = #{refId_73}
+    </delete>
+
+    <sql id="colsSuffix_74">
+        COL_A_74, COL_B_74, COL_C_74
+    </sql>
+
+    <select id="selSuffix_75" resultType="map">
+        SELECT COL_A_75, COL_B_75, COL_C_75
+        FROM t_suffix_s_75
+        WHERE REF_ID = #{refId_75}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_75 DESC
+    </select>
+
+    <insert id="insSuffix_76" parameterType="map">
+        INSERT INTO t_suffix_s_76 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_76}, #{colB_76}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_77">
+        UPDATE t_suffix_s_77 SET COL_B = #{colB_77}
+        WHERE REF_ID = #{refId_77}
+    </update>
+
+    <delete id="delSuffix_78">
+        DELETE FROM t_suffix_s_78 WHERE REF_ID = #{refId_78}
+    </delete>
+
+    <sql id="colsSuffix_79">
+        COL_A_79, COL_B_79, COL_C_79
+    </sql>
+
+    <select id="selSuffix_80" resultType="map">
+        SELECT COL_A_80, COL_B_80, COL_C_80
+        FROM t_suffix_s_80
+        WHERE REF_ID = #{refId_80}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_80 DESC
+    </select>
+
+    <insert id="insSuffix_81" parameterType="map">
+        INSERT INTO t_suffix_s_81 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_81}, #{colB_81}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_82">
+        UPDATE t_suffix_s_82 SET COL_B = #{colB_82}
+        WHERE REF_ID = #{refId_82}
+    </update>
+
+    <delete id="delSuffix_83">
+        DELETE FROM t_suffix_s_83 WHERE REF_ID = #{refId_83}
+    </delete>
+
+    <sql id="colsSuffix_84">
+        COL_A_84, COL_B_84, COL_C_84
+    </sql>
+
+    <select id="selSuffix_85" resultType="map">
+        SELECT COL_A_85, COL_B_85, COL_C_85
+        FROM t_suffix_s_85
+        WHERE REF_ID = #{refId_85}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_85 DESC
+    </select>
+
+    <insert id="insSuffix_86" parameterType="map">
+        INSERT INTO t_suffix_s_86 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_86}, #{colB_86}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_87">
+        UPDATE t_suffix_s_87 SET COL_B = #{colB_87}
+        WHERE REF_ID = #{refId_87}
+    </update>
+
+    <delete id="delSuffix_88">
+        DELETE FROM t_suffix_s_88 WHERE REF_ID = #{refId_88}
+    </delete>
+
+    <sql id="colsSuffix_89">
+        COL_A_89, COL_B_89, COL_C_89
+    </sql>
+
+    <select id="selSuffix_90" resultType="map">
+        SELECT COL_A_90, COL_B_90, COL_C_90
+        FROM t_suffix_s_90
+        WHERE REF_ID = #{refId_90}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_90 DESC
+    </select>
+
+    <insert id="insSuffix_91" parameterType="map">
+        INSERT INTO t_suffix_s_91 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_91}, #{colB_91}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_92">
+        UPDATE t_suffix_s_92 SET COL_B = #{colB_92}
+        WHERE REF_ID = #{refId_92}
+    </update>
+
+    <delete id="delSuffix_93">
+        DELETE FROM t_suffix_s_93 WHERE REF_ID = #{refId_93}
+    </delete>
+
+    <sql id="colsSuffix_94">
+        COL_A_94, COL_B_94, COL_C_94
+    </sql>
+
+    <select id="selSuffix_95" resultType="map">
+        SELECT COL_A_95, COL_B_95, COL_C_95
+        FROM t_suffix_s_95
+        WHERE REF_ID = #{refId_95}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_95 DESC
+    </select>
+
+    <insert id="insSuffix_96" parameterType="map">
+        INSERT INTO t_suffix_s_96 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_96}, #{colB_96}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_97">
+        UPDATE t_suffix_s_97 SET COL_B = #{colB_97}
+        WHERE REF_ID = #{refId_97}
+    </update>
+
+    <delete id="delSuffix_98">
+        DELETE FROM t_suffix_s_98 WHERE REF_ID = #{refId_98}
+    </delete>
+
+    <sql id="colsSuffix_99">
+        COL_A_99, COL_B_99, COL_C_99
+    </sql>
+
+    <select id="selSuffix_100" resultType="map">
+        SELECT COL_A_100, COL_B_100, COL_C_100
+        FROM t_suffix_s_100
+        WHERE REF_ID = #{refId_100}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_100 DESC
+    </select>
+
+    <insert id="insSuffix_101" parameterType="map">
+        INSERT INTO t_suffix_s_101 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_101}, #{colB_101}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_102">
+        UPDATE t_suffix_s_102 SET COL_B = #{colB_102}
+        WHERE REF_ID = #{refId_102}
+    </update>
+
+    <delete id="delSuffix_103">
+        DELETE FROM t_suffix_s_103 WHERE REF_ID = #{refId_103}
+    </delete>
+
+    <sql id="colsSuffix_104">
+        COL_A_104, COL_B_104, COL_C_104
+    </sql>
+
+    <select id="selSuffix_105" resultType="map">
+        SELECT COL_A_105, COL_B_105, COL_C_105
+        FROM t_suffix_s_105
+        WHERE REF_ID = #{refId_105}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_105 DESC
+    </select>
+
+    <insert id="insSuffix_106" parameterType="map">
+        INSERT INTO t_suffix_s_106 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_106}, #{colB_106}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_107">
+        UPDATE t_suffix_s_107 SET COL_B = #{colB_107}
+        WHERE REF_ID = #{refId_107}
+    </update>
+
+    <delete id="delSuffix_108">
+        DELETE FROM t_suffix_s_108 WHERE REF_ID = #{refId_108}
+    </delete>
+
+    <select id="selCdata_109" resultType="map">
+        SELECT COL_A_109 FROM t_suffix_s_109
+        <![CDATA[ WHERE COL_B_109 < #{threshold_109} AND COL_C_109 >= 0 ]]>
+    </select>
+
+    <select id="selSuffix_110" resultType="map">
+        SELECT COL_A_110, COL_B_110, COL_C_110
+        FROM t_suffix_s_110
+        WHERE REF_ID = #{refId_110}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_110 DESC
+    </select>
+
+    <insert id="insSuffix_111" parameterType="map">
+        INSERT INTO t_suffix_s_111 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_111}, #{colB_111}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_112">
+        UPDATE t_suffix_s_112 SET COL_B = #{colB_112}
+        WHERE REF_ID = #{refId_112}
+    </update>
+
+    <delete id="delSuffix_113">
+        DELETE FROM t_suffix_s_113 WHERE REF_ID = #{refId_113}
+    </delete>
+
+    <sql id="colsSuffix_114">
+        COL_A_114, COL_B_114, COL_C_114
+    </sql>
+
+    <select id="selSuffix_115" resultType="map">
+        SELECT COL_A_115, COL_B_115, COL_C_115
+        FROM t_suffix_s_115
+        WHERE REF_ID = #{refId_115}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_115 DESC
+    </select>
+
+    <insert id="insSuffix_116" parameterType="map">
+        INSERT INTO t_suffix_s_116 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_116}, #{colB_116}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_117">
+        UPDATE t_suffix_s_117 SET COL_B = #{colB_117}
+        WHERE REF_ID = #{refId_117}
+    </update>
+
+    <delete id="delSuffix_118">
+        DELETE FROM t_suffix_s_118 WHERE REF_ID = #{refId_118}
+    </delete>
+
+    <sql id="colsSuffix_119">
+        COL_A_119, COL_B_119, COL_C_119
+    </sql>
+
+    <select id="selSuffix_120" resultType="map">
+        SELECT COL_A_120, COL_B_120, COL_C_120
+        FROM t_suffix_s_120
+        WHERE REF_ID = #{refId_120}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_120 DESC
+    </select>
+
+    <insert id="insSuffix_121" parameterType="map">
+        INSERT INTO t_suffix_s_121 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_121}, #{colB_121}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_122">
+        UPDATE t_suffix_s_122 SET COL_B = #{colB_122}
+        WHERE REF_ID = #{refId_122}
+    </update>
+
+    <delete id="delSuffix_123">
+        DELETE FROM t_suffix_s_123 WHERE REF_ID = #{refId_123}
+    </delete>
+
+    <sql id="colsSuffix_124">
+        COL_A_124, COL_B_124, COL_C_124
+    </sql>
+
+    <select id="selSuffix_125" resultType="map">
+        SELECT COL_A_125, COL_B_125, COL_C_125
+        FROM t_suffix_s_125
+        WHERE REF_ID = #{refId_125}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_125 DESC
+    </select>
+
+    <insert id="insSuffix_126" parameterType="map">
+        INSERT INTO t_suffix_s_126 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_126}, #{colB_126}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_127">
+        UPDATE t_suffix_s_127 SET COL_B = #{colB_127}
+        WHERE REF_ID = #{refId_127}
+    </update>
+
+    <delete id="delSuffix_128">
+        DELETE FROM t_suffix_s_128 WHERE REF_ID = #{refId_128}
+    </delete>
+
+    <sql id="colsSuffix_129">
+        COL_A_129, COL_B_129, COL_C_129
+    </sql>
+
+    <select id="selSuffix_130" resultType="map">
+        SELECT COL_A_130, COL_B_130, COL_C_130
+        FROM t_suffix_s_130
+        WHERE REF_ID = #{refId_130}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_130 DESC
+    </select>
+
+    <insert id="insSuffix_131" parameterType="map">
+        INSERT INTO t_suffix_s_131 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_131}, #{colB_131}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_132">
+        UPDATE t_suffix_s_132 SET COL_B = #{colB_132}
+        WHERE REF_ID = #{refId_132}
+    </update>
+
+    <delete id="delSuffix_133">
+        DELETE FROM t_suffix_s_133 WHERE REF_ID = #{refId_133}
+    </delete>
+
+    <sql id="colsSuffix_134">
+        COL_A_134, COL_B_134, COL_C_134
+    </sql>
+
+    <select id="selSuffix_135" resultType="map">
+        SELECT COL_A_135, COL_B_135, COL_C_135
+        FROM t_suffix_s_135
+        WHERE REF_ID = #{refId_135}
+          AND STATUS &gt;= 'PENDING'
+        ORDER BY COL_A_135 DESC
+    </select>
+
+    <insert id="insSuffix_136" parameterType="map">
+        INSERT INTO t_suffix_s_136 (COL_A, COL_B, REF_ID)
+        VALUES (#{colA_136}, #{colB_136}, 'PENDING')
+    </insert>
+
+    <update id="updSuffix_137">
+        UPDATE t_suffix_s_137 SET COL_B = #{colB_137}
+        WHERE REF_ID = #{refId_137}
+    </update>
+
+    <delete id="delSuffix_138">
+        DELETE FROM t_suffix_s_138 WHERE REF_ID = #{refId_138}
+    </delete>
+
+</mapper>

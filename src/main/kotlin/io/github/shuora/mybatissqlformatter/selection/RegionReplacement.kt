@@ -51,8 +51,9 @@ internal object RegionReplacement {
             val replacement = formatted.substring(sliceStart, match.end)
             val originalSlice = original.substring(selected.blockStart, selected.blockEnd)
 
-            // A replacement equal to the source slice changes nothing; skipping it lets the
-            // session report Unchanged (no command, no undo point) on the second, idempotent pass.
+            // Only a byte-identical replacement is a true no-op. Indentation is plugin-owned XML /
+            // SQL output, so an indentation correction still requires a RegionEdit; the planner
+            // must not collapse a selected formatting fix to "equivalent".
             if (replacement != originalSlice) {
                 edits += RegionEdit(selected.blockStart, selected.blockEnd, replacement)
             }
@@ -109,4 +110,5 @@ internal object RegionReplacement {
         }
         return sb.toString()
     }
+
 }
