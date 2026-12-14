@@ -38,13 +38,14 @@ internal object SqlIslandReformer {
         val engineRaw = normalizeIslandForEngine(raw)
         if (engineRaw.isBlank()) return ""
         val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(engineRaw) }
+        val guarded = FormatPerfTracer.measure("SQL_ENTITY_GUARD") { EntityGuard.decode(masked.masked) }
         val outcome = try {
-            engine.formatIsland(masked.masked)
+            engine.formatIsland(guarded.engineText)
         } catch (t: Throwable) {
             sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
             return null
         }
-        return reformOutcome(outcome, raw, masked, style, sink, restore)
+        return reformOutcome(outcome, raw, masked, guarded, style, sink, restore)
     }
 
     /**
@@ -68,8 +69,11 @@ internal object SqlIslandReformer {
                 if (engineRaw.isBlank()) null else PlaceholderGuard.mask(engineRaw)
             }
         }
+        val guarded = FormatPerfTracer.measure("SQL_ENTITY_GUARD") {
+            masked.map { entry -> entry?.let { EntityGuard.decode(it.masked) } }
+        }
         val outcomes = try {
-            engine.formatBatch(masked.map { it?.masked ?: "" })
+            engine.formatBatch(guarded.map { it?.engineText ?: "" })
         } catch (t: Throwable) {
             sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
             return raws.map { null }
@@ -77,9 +81,10 @@ internal object SqlIslandReformer {
         check(outcomes.size == raws.size) {
             "batch engine returned ${outcomes.size} outcomes for ${raws.size} islands"
         }
-        return raws.zip(masked.zip(outcomes)) { raw, (mask, outcome) ->
-            if (raw.isBlank()) return@zip ""
-            reformOutcome(outcome, raw, mask!!, style, sink, restore)
+        return raws.indices.map { index ->
+            val raw = raws[index]
+            if (raw.isBlank()) return@map ""
+            reformOutcome(outcomes[index], raw, masked[index]!!, guarded[index]!!, style, sink, restore)
         }
     }
 
@@ -87,6 +92,7 @@ internal object SqlIslandReformer {
         outcome: SqlIslandOutcome,
         raw: String,
         masked: PlaceholderGuard.MaskedIsland,
+        guarded: EntityGuard.GuardedIsland,
         style: SqlCodeStyle,
         sink: FailureSink,
         restore: (maskedText: String, placeholders: List<String>) -> String?,
@@ -96,10 +102,16 @@ internal object SqlIslandReformer {
             return null
         }
         val formatted = (outcome as SqlIslandOutcome.Available).formattedText
-        if (formatted == masked.masked) return raw
+        if (formatted == guarded.engineText) return raw
 
         return FormatPerfTracer.measure("SQL_BACKFILL") {
-            val backfill = TokenAnchoredBackfill.backfill(masked.masked, formatted, BackfillPolicy.SQL_WORD_CASE)
+            val backfill = TokenAnchoredBackfill.backfill(
+                guarded.engineText,
+                guarded.parsed,
+                formatted,
+                BackfillPolicy.SQL_WORD_CASE,
+                guarded.spellings,
+            )
             val backfilledMasked = when (backfill) {
                 is BackfillResult.Success -> backfill.text
                 is BackfillResult.Failure -> {

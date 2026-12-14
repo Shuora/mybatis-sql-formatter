@@ -1,5 +1,8 @@
 package io.github.shuora.mybatissqlformatter.backfill
 
+import io.github.shuora.mybatissqlformatter.backfill.AnchorTokenizer.Kind
+import io.github.shuora.mybatissqlformatter.backfill.AnchorTokenizer.ParsedIsland
+
 /**
  * Token-anchored backfill tool for issue #11 (spec #1, "Two-Layer Formatting": backfill anchors
  * on the token sequence, never on line numbers or character offsets).
@@ -23,9 +26,15 @@ package io.github.shuora.mybatissqlformatter.backfill
  *    the surrounding document and are preserved from the original. Adopted gaps keep the original
  *    region's dominant line ending (LF or CRLF).
  *
+ * Issue #52 (spec #49 §5): the Entity Guard decodes the `&lt;` / `&gt;` / bare `&amp;` entities
+ * before the SQL engine and hands the backfill the parsed engine-facing island together with a
+ * per-token original-spelling table. Token anchoring runs on those decoded tokens; the rebuilt
+ * token text is then swapped back to the original entity spelling at the recorded offsets, so the
+ * engine never sees a raw entity while the output keeps the source spelling.
+ *
  * This is the IDE-free pure-function seam (ADR-0004): no Project, PSI, `CodeStyleSettings` or
- * platform formatter appears here; inputs and outputs are plain strings. Applying the result to
- * a document happens later, inside a write command action, by the ReformatCode entry point.
+ * platform formatter appears here; inputs and outputs are plain strings. Applying the result to a
+ * document happens later, inside a write command action, by the ReformatCode entry point.
  *
  * Token-text comparison follows the [BackfillPolicy]: [BackfillPolicy.STRICT] (#11 baseline)
  * requires exact equality for every anchored token; [BackfillPolicy.SQL_WORD_CASE] (issue #15)
@@ -50,8 +59,25 @@ object TokenAnchoredBackfill {
      *   whose [BackfillResult.originalText] is the original fragment untouched.
      */
     fun backfill(original: String, formatted: String, policy: BackfillPolicy): BackfillResult {
-        val orig = parse(original)
-        val fmt = parse(formatted)
+        val parsed = AnchorTokenizer.parse(original)
+        return backfill(original, parsed, formatted, policy, emptyList())
+    }
+
+    /**
+     * Issue #52 overload: aligns a Guard-parsed engine-facing island against [formatted], then
+     * restores the per-token original entity spellings recorded by the Entity Guard. The parsed
+     * [parsed] island is the Guard's own single scan, shared with the Guard so spelling indices and
+     * anchored token indices never diverge.
+     */
+    internal fun backfill(
+        original: String,
+        parsed: ParsedIsland,
+        formatted: String,
+        policy: BackfillPolicy,
+        spellings: List<List<AnchorTokenizer.TokenSpelling>>,
+    ): BackfillResult {
+        val orig = parsed
+        val fmt = AnchorTokenizer.parse(formatted)
         val adoptFormattedText = BooleanArray(orig.tokens.size)
 
         if (orig.tokens.size != fmt.tokens.size) {
@@ -103,7 +129,15 @@ object TokenAnchoredBackfill {
         val text = buildString {
             append(orig.leadingGap)
             orig.tokens.forEachIndexed { index, originalToken ->
-                append(if (adoptFormattedText[index]) fmt.tokens[index].text else originalToken.text)
+                var tokenText = if (adoptFormattedText[index]) fmt.tokens[index].text else originalToken.text
+                val anchors = spellings.getOrElse(index) { emptyList() }
+                if (anchors.isNotEmpty()) {
+                    // Right-to-left so an earlier offset stays valid after a longer spelling replaces it.
+                    for (anchor in anchors.sortedByDescending { it.offsetInToken }) {
+                        tokenText = tokenText.replaceRange(anchor.offsetInToken, anchor.offsetInToken + 1, anchor.spell)
+                    }
+                }
+                append(tokenText)
                 val gap = if (index == orig.tokens.lastIndex) {
                     orig.trailingGap
                 } else {
@@ -144,211 +178,6 @@ object TokenAnchoredBackfill {
         Kind.ATTR_VALUE,
         Kind.ENTITY,
     )
-
-    // --- Tokenization ----------------------------------------------------------
-
-    private enum class Kind {
-        TAG_NAME,
-        ATTR_NAME,
-        ATTR_VALUE,
-        PLACEHOLDER,
-        CDATA,
-        COMMENT,
-        ENTITY,
-        WORD,
-        NUMBER,
-        PUNCT,
-    }
-
-    private data class Token(
-        val kind: Kind,
-        val text: String,
-        var gapAfter: String = "",
-    )
-
-    private class Parsed(
-        val leadingGap: String,
-        val tokens: List<Token>,
-        val trailingGap: String,
-    )
-
-    private val ENTITY = Regex("&#\\d+;|&#x[0-9a-fA-F]+;|&[A-Za-z][A-Za-z0-9]*;")
-    private val OPERATORS = listOf(
-        ">=", "<=", "<>", "!=", "||", "&&", "->", ":=", "::",
-        "*", ",", ";", "(", ")", "+", "-", "/", "=", "<", ">", "?",
-        "|", "&", "!", ".", "%",
-    )
-
-    private fun isNameChar(c: Char): Boolean =
-        c.isLetterOrDigit() || c == '_' || c == '-' || c == '.'
-
-    private fun parse(input: String): Parsed {
-        val tokens = mutableListOf<Token>()
-        var i = 0
-        val n = input.length
-
-        fun consumeWs(): String {
-            val start = i
-            while (i < n && input[i].isWhitespace()) i++
-            return input.substring(start, i)
-        }
-
-        fun readQuoted(): String {
-            val quote = input[i]
-            val start = i
-            i++
-            while (i < n) {
-                val c = input[i]
-                when {
-                    c == '\\' -> i += 2
-                    c == quote -> {
-                        if (input.getOrNull(i + 1) == quote) {
-                            i += 2 // doubled quote, SQL string escape ('')
-                        } else {
-                            i++
-                            break
-                        }
-                    }
-                    else -> i++
-                }
-            }
-            return input.substring(start, minOf(i, n))
-        }
-
-        fun parseTag() {
-            val subtokens = mutableListOf<Token>()
-            fun emit(kind: Kind, text: String, precedingGap: String) {
-                if (subtokens.isNotEmpty()) subtokens.last().gapAfter = precedingGap
-                subtokens += Token(kind, text)
-            }
-
-            val opening = if (input.startsWith("</", i)) {
-                i += 2
-                "</"
-            } else {
-                i++
-                "<"
-            }
-            subtokens += Token(Kind.PUNCT, opening)
-
-            val nameStart = i
-            while (i < n && isNameChar(input[i])) i++
-            emit(Kind.TAG_NAME, input.substring(nameStart, i), "")
-
-            while (i < n) {
-                val gap = consumeWs()
-                if (i >= n) break
-                val c = input[i]
-                if (c == '>') {
-                    emit(Kind.PUNCT, ">", gap)
-                    i++
-                    break
-                }
-                if (c == '/' && input.getOrNull(i + 1) == '>') {
-                    emit(Kind.PUNCT, "/>", gap)
-                    i += 2
-                    break
-                }
-                if (c == '/') {
-                    i++
-                    continue
-                }
-
-                val attrStart = i
-                while (i < n && isNameChar(input[i])) i++
-                emit(Kind.ATTR_NAME, input.substring(attrStart, i), gap)
-
-                var attrGap = consumeWs()
-                if (input.getOrNull(i) == '=') {
-                    emit(Kind.PUNCT, "=", attrGap)
-                    i++
-                    attrGap = consumeWs()
-                    if (input[i] == '\'' || input[i] == '"') {
-                        emit(Kind.ATTR_VALUE, readQuoted(), attrGap)
-                    }
-                }
-            }
-            tokens += subtokens
-        }
-
-        val leadingGap = consumeWs()
-        var trailingGap = ""
-        while (i < n) {
-            val gap = consumeWs()
-            if (i >= n) {
-                trailingGap = gap
-                break
-            }
-            if (tokens.isNotEmpty()) tokens.last().gapAfter = gap
-
-            when {
-                input.startsWith("<![CDATA[", i) -> {
-                    val end = input.indexOf("]]>", i + 9)
-                    val endIndex = if (end < 0) n else end + 3
-                    tokens += Token(Kind.CDATA, input.substring(i, endIndex))
-                    i = endIndex
-                }
-                input.startsWith("<!--", i) -> {
-                    val end = input.indexOf("-->", i + 4)
-                    val endIndex = if (end < 0) n else end + 3
-                    tokens += Token(Kind.COMMENT, input.substring(i, endIndex))
-                    i = endIndex
-                }
-                input[i] == '<' -> parseTag()
-                (input[i] == '#' || input[i] == '$') && input.getOrNull(i + 1) == '{' -> {
-                    val start = i
-                    i += 2
-                    var depth = 1
-                    while (i < n && depth > 0) {
-                        when (input[i]) {
-                            '{' -> depth++
-                            '}' -> depth--
-                        }
-                        i++
-                    }
-                    tokens += Token(Kind.PLACEHOLDER, input.substring(start, i))
-                }
-                input[i] == '&' -> {
-                    val match = ENTITY.find(input, i)
-                    if (match != null) {
-                        tokens += Token(Kind.ENTITY, match.value)
-                        i = match.range.last + 1
-                    } else {
-                        tokens += Token(Kind.PUNCT, "&")
-                        i++
-                    }
-                }
-                input[i] == '\'' || input[i] == '"' -> tokens += Token(Kind.ATTR_VALUE, readQuoted())
-                input[i].isDigit() -> {
-                    val start = i
-                    while (i < n && input[i].isDigit()) i++
-                    if (input.getOrNull(i) == '.' && input.getOrNull(i + 1)?.isDigit() == true) {
-                        i++
-                        while (i < n && input[i].isDigit()) i++
-                    }
-                    tokens += Token(Kind.NUMBER, input.substring(start, i))
-                }
-                input[i].isLetter() || input[i] == '_' -> {
-                    val start = i
-                    while (i < n && (input[i].isLetterOrDigit() || input[i] == '_')) i++
-                    tokens += Token(Kind.WORD, input.substring(start, i))
-                }
-                else -> {
-                    val op = OPERATORS.firstOrNull { input.startsWith(it, i) }
-                    if (op != null) {
-                        tokens += Token(Kind.PUNCT, op)
-                        i += op.length
-                    } else {
-                        tokens += Token(Kind.PUNCT, input[i].toString())
-                        i++
-                    }
-                }
-            }
-        }
-
-        if (tokens.isEmpty()) return Parsed("", emptyList(), input)
-        return Parsed(leadingGap, tokens, trailingGap)
-    }
 }
 
 /** Result of [TokenAnchoredBackfill.backfill]: either backfilled text, or a typed anchor failure. */
