@@ -52,6 +52,10 @@ _Avoid_: 选区单位
 任何 formatter 运行之前由选区解析出的一等排版范围：`WholeFile`，或 `Regions`（一组相交 Minimal Complete Element 的稳定 key 与原始 block 范围）。XML Layer、SQL Layer 与替换计划共用同一个 scope；不再"先排全文、再挑选区"。无选区、caret、零长度选区，或选区只落在元素间空白、prolog、尾部等无法锚定的区域 → `WholeFile`。
 _Avoid_: 选区范围、格式化区域
 
+**SQL 文本遮罩**:
+WholeFile XML host 解析 body 之前，把符合条件的多行 SQL Island 内部替换为短哨兵、host 排好标签布局后逐字还原的保护机制（issue #53，ADR-0024 §3）。只遮罩岛内部，岛边界前后空白保留；inline 与 own-line 单行岛保持原文；Regions 选区路径不遮罩。目标是压低密集 Mapper 的 XML_HOST / XML_REFORMAT 成本，不是脱敏或改写 SQL 语义。
+_Avoid_: SQL 脱敏、SQL 掩码、占位符遮罩
+
 **Explicit Reformat**:
 用户主动触发的 Reformat Code（快捷键或 Code 菜单），不包含保存时、提交前的自动触发。
 _Avoid_: 手动格式化

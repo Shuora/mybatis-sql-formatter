@@ -1,0 +1,81 @@
+# Issue #54 — scope timing (WholeFile + 237-line Regions selection), 988-line fixture, IU
+
+Fixture: `src/test/testData/fixtures/oracle-mapper-988/input.xml` (exactly 988 LF lines; README beside
+the fixture records the provenance and the stable path contract for ticket #54).
+Selection: `<select id="selectOrdQueryDao">`, open tag line 24, close tag line 260, 237 lines,
+resolved through `SelectionResolver` before any formatter runs (`FormattingScope.Regions`, issue #50).
+
+## Machine / platform / JVM 口径 (same for every record in this file)
+
+- Machine: LAPTOP-ZHUANG, WSL2 Ubuntu; 9 GB RAM; only one Gradle build at a time (`gw` flock).
+- IDE: IntelliJ IDEA Ultimate 2026.2.6, build 262.13037.15, local install
+  `/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6`, bundled `plugins/DatabaseTools`;
+  `TempSqlDocumentFormatter.isSqlSupportPresent() = true` (real SQL engine on this leg).
+- Toolchain: JDK 25.0.5.1+2, Gradle 9.9.2; Gradle JVM args `-Xmx2g -Dfile.encoding=UTF-8`
+  (`gradle.properties`).
+- Chain: `MapperXmlFormatter(PureSqlStatementFormatter(TempSqlSqlIslandEngine(project)),
+  PlatformXmlFragmentHost(project))`; XML Layer first, SQL Layer second (ADR-0023 §2).
+- Method (same contract as the #30/#36/#53 benchmarks): one cold pass, two untimed warm-ups, then
+  `REPS=5` timed warm reps; `FormatPerfTracer` enabled and reset around the timed reps; the report
+  line carries per-segment cumulative millis, call count and single-call max, the plan wall-time
+  list, median and worst, and second-pass idempotency.
+- "Cold" caveat: the Gradle test JVM itself is already warm when the probe runs. Cold here means the
+  first detached-document / platform-PSI pass on a freshly configured fixture (the first Reformat in a
+  running IDE); it is not a JVM cold start. JIT warm-up is excluded from the timed warm reps.
+- Segment keys: `DETECT`, `SQL_SCAN`, `SQL_SCOPE_FILTER`, `SQL_MASK`, `SQL_ENTITY_GUARD`,
+  `SQL_PSI_CREATE`, `SQL_REFORMAT`, `SQL_DIALECT`, `SQL_BACKFILL`, `SQL_REASSEMBLY`,
+  `XML_MASK`, `XML_PSI_CREATE`, `XML_REFORMAT`, `XML_HOST`, `XML_UNMASK`, `XML_BACKFILL`.
+  The Regions subtree de-indent / backfill work for issue #50 is folded into `XML_HOST`
+  (one subtree fragment per selected element) and `XML_BACKFILL`; there is no separate
+  `XML_SUBTREE` tracer key. `SCOPE_RESOLVE` is measured in the production entry
+  (`ReformatCodeEntryListener`); this probe resolves the scope itself, so that segment is absent.
+
+## Raw probe record (IU, current 988-line fixture)
+
+Recorded against merged HEAD `36a774b6ef1075d64062e86e68d99ab7ec1d988f` (merged integration tip
+`ad7385db9bb30620867a733241337e6ffce521ce`); `ClosingRegressionPerfProbeTest` BUILD SUCCESSFUL on IU.
+
+    MSF-PERF-54 scope=WholeFile sqlSupport=true coldMs=3209 coldSegments=[DETECT=2ms/1calls/max2ms SQL_BACKFILL=3ms/85calls/max1ms SQL_DIALECT=5ms/177calls/max4ms SQL_ENTITY_GUARD=5ms/177calls/max1ms SQL_MASK=2ms/23calls/max0ms SQL_PSI_CREATE=272ms/1calls/max272ms SQL_REASSEMBLY=3ms/1calls/max3ms SQL_REFORMAT=1004ms/177calls/max507ms SQL_SCAN=1ms/1calls/max1ms SQL_SCOPE_FILTER=0ms/1calls/max0ms XML_BACKFILL=9ms/1calls/max9ms XML_HOST=1237ms/1calls/max1237ms XML_MASK=5ms/1calls/max5ms XML_PSI_CREATE=18ms/1calls/max18ms XML_REFORMAT=1216ms/1calls/max1216ms XML_UNMASK=1ms/1calls/max1ms] planMs=462/390/368/356/402 median=390 worst=462 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/1062calls/max0ms SQL_ENTITY_GUARD=9ms/1062calls/max0ms SQL_MASK=5ms/138calls/max0ms SQL_REASSEMBLY=23ms/6calls/max19ms SQL_REFORMAT=795ms/1062calls/max19ms SQL_SCAN=2ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=15ms/6calls/max5ms XML_HOST=242ms/6calls/max44ms XML_MASK=18ms/6calls/max8ms XML_PSI_CREATE=16ms/6calls/max2ms XML_REFORMAT=223ms/6calls/max41ms XML_UNMASK=2ms/6calls/max0ms]
+
+    MSF-PERF-54 scope=Regions element=selectOrdQueryDao openLine=24 closeLine=260 lines=237 sqlSupport=true failureReports=[] coldMs=208 coldSegments=[DETECT=0ms/1calls/max0ms SQL_BACKFILL=0ms/2calls/max0ms SQL_DIALECT=0ms/37calls/max0ms SQL_ENTITY_GUARD=0ms/37calls/max0ms SQL_MASK=0ms/5calls/max0ms SQL_PSI_CREATE=2ms/1calls/max2ms SQL_REASSEMBLY=0ms/1calls/max0ms SQL_REFORMAT=29ms/37calls/max22ms SQL_SCAN=0ms/1calls/max0ms SQL_SCOPE_FILTER=6ms/1calls/max6ms XML_BACKFILL=0ms/1calls/max0ms XML_HOST=109ms/1calls/max109ms XML_PSI_CREATE=1ms/1calls/max1ms XML_REFORMAT=108ms/1calls/max108ms] planMs=220/219/199/221/212 median=219 worst=221 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/222calls/max0ms SQL_ENTITY_GUARD=2ms/222calls/max0ms SQL_MASK=1ms/30calls/max0ms SQL_REASSEMBLY=1ms/6calls/max0ms SQL_REFORMAT=65ms/222calls/max9ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=16ms/6calls/max2ms XML_BACKFILL=3ms/6calls/max0ms XML_HOST=882ms/6calls/max160ms XML_PSI_CREATE=9ms/6calls/max3ms XML_REFORMAT=871ms/6calls/max158ms]
+
+(`XML_HOST` / `XML_REFORMAT` are nested: `XML_HOST` wraps detached PSI creation + platform reformat,
+so their cumulative millis overlap.)
+
+## Targets and verdict (issue #54 acceptance #1)
+
+| Path | Target | Measured | Verdict |
+| --- | --- | --- | --- |
+| WholeFile, cold first pass | whole file ≤ 6 s | 3209 ms | Pass |
+| WholeFile, hot (5 reps) | whole file ≤ 6 s | median 390 ms, worst 462 ms | Pass |
+| Regions 237-line selection, hot median | < 1 s | 219 ms | Pass |
+| Regions 237-line selection, hot worst | < 1 s | 221 ms | Pass |
+| Regions 237-line selection, cold | < 2 s | 208 ms | Pass |
+| Second-pass idempotency | byte-for-byte stable | `idempotent=true` both scopes | Pass |
+
+No target was missed, so no bottleneck segment needs to be reported as a miss. Dominant segments for
+the record:
+
+- WholeFile cold: `SQL_REFORMAT` 1004 ms (177 island calls, max 507 ms) + `XML_HOST` 1237 ms
+  (nested `XML_REFORMAT` 1216 ms, `XML_PSI_CREATE` 18 ms); `SQL_PSI_CREATE` 272 ms on the first SQL
+  detached-document pass.
+- WholeFile hot: `SQL_REFORMAT` 795 ms cumulative over 6 reps (1062 island calls) is the dominant
+  plan-wall segment; `XML_HOST` 242 ms cumulative (40.3 ms/call), `XML_REFORMAT` 223 ms
+  (37.2 ms/call), `XML_BACKFILL` 15 ms.
+- Regions hot: only the selected subtree reaches the XML host and only its islands reach the SQL
+  engine; `XML_HOST` 882 ms cumulative over 6 reps (147.0 ms/call, max 160 ms), `SQL_REFORMAT`
+  65 ms cumulative over 222 island calls; plan wall median 219 ms / worst 221 ms. The Regions path
+  deliberately does not mask SQL text (spec #49 §7), so its XML host sees the selected island text
+  intact.
+
+## Baseline cross-reference caveat (issue #54 acceptance #2 / N3)
+
+The #53 baseline record `docs/research/evidence/perf-53-988-baseline.txt` prints `lines=989`, while
+the current fixture and the #53 after record are 988 lines. The baseline probe ran against the
+pre-rebuild version of this de-sensitized fixture (and/or counts the trailing blank line / CRLF
+differently); the original 988-line Oracle Mapper is not present in this environment, and the fixture
+reconstructs structure, nesting, island count and text density but not the original 1139 / 639 /
+329 / 8 token inventory. Therefore the #53 baseline XML-host and reformat millis are a **directional
+reference only**; do not compare them millisecond-for-millisecond against the #54 after numbers. The
+#54 mask before/after A/B in `perf-54-988-mask-comparison.txt` runs both sides on the current 988-line
+fixture and the current commit, so its own reduction percentages are internally comparable.

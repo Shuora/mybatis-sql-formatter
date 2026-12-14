@@ -1,0 +1,75 @@
+# Issue #54 — issue #53 SQL-text-mask before/after A/B, 988-line fixture, IU reference platform
+
+Fixture: `src/test/testData/fixtures/oracle-mapper-988/input.xml` (988 LF lines, 141 statement
+elements). Same machine, IDE, JDK, warm-up/rep contract and tracer keys as
+`perf-54-988-scope-timing.txt`; read that file for the machine/platform/JVM 口径 and the cold/hot
+caveat.
+
+## Method
+
+The A/B runs both sides on the **current** 988-line fixture and the **current** commit, so the
+reduction percentages below are internally comparable:
+
+- `mode=before mask=off`: production chain with the issue #53 seam `maskSqlText = false` (pre-#53
+  control: SQL island interior reaches the XML host verbatim).
+- `mode=after mask=on`: `maskSqlText = true` (current narrowed eligibility: only an island whose
+  **interior already spans a line break** is masked; inline and own-line single-line islands stay
+  verbatim).
+- Two untimed warm-ups, then `REPS=5` timed warm reps; `FormatPerfTracer` reset around the reps;
+  second-pass idempotency asserted. WholeFile scope only — the mask never affects the Regions path.
+- Segment millis are cumulative over the 6 observed XML Layer calls in the timed window; per-call
+  average in parentheses.
+
+## Raw probe records (IU, merged HEAD `36a774b`, integration tip `ad7385d`)
+
+    MSF-PERF-54-MASK mode=before mask=off sqlSupport=true planMs=356/355/374/321/329 median=355 worst=374 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/1062calls/max0ms SQL_ENTITY_GUARD=6ms/1062calls/max0ms SQL_MASK=3ms/138calls/max0ms SQL_REASSEMBLY=3ms/6calls/max0ms SQL_REFORMAT=511ms/1062calls/max6ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=5ms/6calls/max1ms XML_HOST=669ms/6calls/max118ms XML_MASK=0ms/6calls/max0ms XML_PSI_CREATE=15ms/6calls/max2ms XML_REFORMAT=650ms/6calls/max115ms]
+
+    MSF-PERF-54-MASK mode=after mask=on maskedIslands=119 sqlSupport=true planMs=248/219/222/223/217 median=222 worst=248 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/1062calls/max0ms SQL_ENTITY_GUARD=5ms/1062calls/max0ms SQL_MASK=2ms/138calls/max0ms SQL_REASSEMBLY=3ms/6calls/max0ms SQL_REFORMAT=498ms/1062calls/max5ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=5ms/6calls/max1ms XML_HOST=86ms/6calls/max17ms XML_MASK=9ms/6calls/max1ms XML_PSI_CREATE=9ms/6calls/max1ms XML_REFORMAT=71ms/6calls/max12ms XML_UNMASK=2ms/6calls/max0ms]
+
+## Comparison (cumulative milliseconds over the timed window; per-call average in parens)
+
+| Segment | Before (mask off) | After (mask on) | Reduction |
+| --- | --- | --- | --- |
+| XML_HOST | 669 ms (111.5 ms/call) | 86 ms (14.3 ms/call) | **-87.1%** |
+| XML_REFORMAT | 650 ms (108.3 ms/call) | 71 ms (11.8 ms/call) | **-89.1%** |
+| XML_PSI_CREATE | 15 ms (2.5 ms/call) | 9 ms (1.5 ms/call) | -40.0% |
+| XML_BACKFILL | 5 ms (0.8 ms/call) | 5 ms (0.8 ms/call) | 0.0% |
+| XML_HOST + XML_BACKFILL | 674 ms | 91 ms | **-86.5%** |
+| SQL_REFORMAT (SQL Layer, unaffected by mask) | 511 ms / 1062 island calls | 498 ms / 1062 island calls | -2.5% |
+| Plan wall median | 355 ms | 222 ms | -37.5% |
+| Plan wall worst | 374 ms | 248 ms | -33.7% |
+
+Mask overhead on the after path: `XML_MASK` 9 ms cumulative over 6 calls (1.5 ms/call), `XML_UNMASK`
+2 ms cumulative (0.3 ms/call). Total plan wall did not regress: median and worst both improved.
+
+## Verdict against spec #49 §9 ≥50% XML Layer target
+
+**Met on the IU reference platform.** XML_HOST -87.1% and XML_REFORMAT -89.1% both clear the ≥50%
+XML Layer reduction; XML_HOST+BACKFILL -86.5% likewise. The end-to-end plan wall drops ~37%
+because the SQL Layer (`SQL_REFORMAT` 498 ms cumulative over 1062 island calls) still dominates the plan
+and the XML-host mask does not touch it.
+
+Hit rate: 119 eligible islands over 141 statement elements; the remaining islands are dynamic-child
+text nodes inside `<if>` / `<foreach>` / `<where>` / `<trim>`. Second pass remained idempotent.
+
+## Why the eligibility was narrowed (recorded for ADR-0024 Consequences)
+
+Only an island whose interior already spans a line break is masked; inline and own-line single-line
+islands stay verbatim. The narrowing is not just inline leaf-width wrap: the real XML host also
+incidentally collapses whitespace in a SQL text leaf. When the SQL engine considers a single-line
+island already canonical it leaves that island untouched, so rebuilding from the masked target slice
+otherwise keeps the original multi-space spacing instead of the host-collapsed spacing an unmasked
+WholeFile run produces. Keeping every single-line leaf byte-identical reproduces both host decisions
+exactly. The sentinel cannot reproduce the host's leaf-width margin wrap either; widening eligibility
+would risk layout drift that the layout-neutrality gate (`SqlTextMaskLayoutNeutralityPlatformTest`,
+49 goldens) exists to catch.
+
+## Platform boundary of the benefit
+
+The ≥50% XML Layer reduction was benchmarked on the reference Oracle + Database Tools IDE. On the
+headless IC leg there is no Database Tools, the SQL Layer degrades to a decidable no-op, and the
+de-sensitized fixture reconstructs structure but not the original token inventory; the #53 IC probe
+measured only ~33% XML_HOST / XML_REFORMAT there. The benefit boundary is therefore: the mask pays
+off where the XML host cost is driven by dense SQL leaf text on a SQL-supported platform; on a
+SQL-absent platform the XML Layer is tag/attribute-bound and the mask removes little wall time. This
+boundary is recorded in ADR-0024 Consequences rather than widened by relaxing mask eligibility.
