@@ -55,7 +55,14 @@ class WholeFileCombinationTest {
     fun `xml step runs first and eligible pure islands reach the engine on their source body`() {
         val engine = RecordingEngine { SqlIslandOutcome.Available(canonicalize(it), "Generic") }
         val host = RecordingHost()
-        val formatter = MapperXmlFormatter(PureSqlStatementFormatter(engine), host)
+        // This pre-#53 contract asserts the XML host receives the raw source fragment before the
+        // SQL reform; issue #53 masking is exercised by SqlTextMaskerTest, the mask layout-neutrality
+        // platform test and the WholeFileSqlMaskPerfProbeTest chain.
+        val formatter = MapperXmlFormatter(
+            sqlStatementFormatter = PureSqlStatementFormatter(engine),
+            xmlHost = host,
+            maskSqlText = false,
+        )
 
         val output = formatter.format(input, xmlStyle, sqlStyle)
 

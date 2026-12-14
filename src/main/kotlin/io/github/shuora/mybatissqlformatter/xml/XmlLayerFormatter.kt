@@ -20,16 +20,19 @@ import io.github.shuora.mybatissqlformatter.selection.FormattingScope
  *  * **WholeFile path** ([FormattingScope.WholeFile], unchanged since issue #13): [MapperDocument]
  *    carves prolog / root open tag / body fragment / close tag / trailing tail; the host formats
  *    the whole body fragment; the backfilled body is reassembled between the opaque prolog and
- *    close tag.
+ *    close tag. Issue #53 (spec #49 §7, "Whole-file SQL 文本遮罩（B）") masks each SQL island interior
+ *    with a short [SqlTextMasker] sentinel before the host sees the body, and restores the captured
+ *    interiors after the host laid out the tags; the Regions path never masks.
  *  * **Subtree path** ([FormattingScope.Regions], issue #50): each selected Minimal Complete
- *    Element's block (leading indentation gap included) is handed to the existing host as its own
- *    fragment. Token-anchored backfill adopts the formatter's whitespace only; every anchored
- *    token's text stays verbatim. The backfilled block is spliced back onto its original
+ *    Element's block is de-indented to column 0 before it reaches the existing host, so the
+ *    synthetic wrapper root sees the element as a root child in the same layout level as a
+ *    WholeFile body element. Token-anchored backfill adopts the formatter's relative whitespace
+ *    only; every anchored token's text stays verbatim. The element's original block prefix is then
+ *    restored as a constant indent on every nonblank backfilled line, while the host owns the
+ *    nested relative layout. The backfilled block is spliced back onto its original
  *    `blockStart..blockEnd`, and every byte outside a region is copied untouched. Regions are
  *    processed in document order; replacements are applied to the reassembled text in descending
- *    offset order. The element's original leading gap is preserved by the backfill (it keeps the
- *    original fragment's leading and trailing whitespace), so the subtree path does not reindent
- *    the selected element against the synthetic wrapper root.
+ *    offset order.
  *
  * Pipeline, in order:
  *
@@ -37,14 +40,23 @@ import io.github.shuora.mybatissqlformatter.selection.FormattingScope
  *     detector negative path is a strict no-op, same characters and line endings.
  *  2. **Document parse.** [MapperDocument] exposes the anchorable `<mapper> ... </mapper>` region; a
  *     document without one keeps the original and reports [FailureCategory.MALFORMED_DOCUMENT].
- *  3. **Platform XML formatting (injected).** A missing host, a `null` host result or any host
+ *  3. **SQL-island mask (WholeFile only).** [SqlTextMasker] replaces island interiors with sentinels,
+ *     keeping boundary whitespace; tags, attributes, comments, CDATA, placeholders and entities are
+ *     untouched. A sentinel-collision or structural mismatch skips masking and leaves the host input
+ *     as the original body.
+ *  4. **Platform XML formatting (injected).** A missing host, a `null` host result or any host
  *     exception means "keep the original block": no partial write.
- *  4. **Token-anchored backfill.** [TokenAnchoredBackfill] aligns trimmed original and formatted
+ *  5. **Sentinel restore.** Captured interiors are substituted back into the host result before the
+ *     backfill runs, so the backfill anchors the original token sequence against a fragment that
+ *     carries original island text; the invariant "token text from the original, whitespace from the
+ *     formatter" is unchanged (issue #53 acceptance #5). A restore round-trip failure leaves the
+ *     sentinel-bearing fragment for the backfill, which fails safe on the token mismatch.
+ *  6. **Token-anchored backfill.** [TokenAnchoredBackfill] aligns trimmed original and formatted
  *     fragment on the ordered token sequence. On any anchor failure the whole region stays
  *     untouched; on success the formatted fragment contributes whitespace only, while every token
  *     text (SQL island words, placeholders, attribute values, CDATA and entities) comes from the
  *     original.
- *  5. **Reassembly.** WholeFile keeps the opaque prolog, root tags and trailing tail; the subtree
+ *  7. **Reassembly.** WholeFile keeps the opaque prolog, root tags and trailing tail; the subtree
  *     path replaces only the selected block slices, leaving all other source bytes in place.
  *
  * Cancellation and progress (issue #30): a [FormatProgress] checkpoint runs before the detached XML
@@ -70,6 +82,7 @@ internal class XmlLayerFormatter(
     private val host: XmlFragmentHost?,
     private val failureSink: FailureSink = FailureSink.NONE,
     private val progress: FormatProgress = FormatProgress.NONE,
+    private val maskSqlText: Boolean = true,
 ) {
 
     fun format(text: String, scope: FormattingScope = FormattingScope.WholeFile): String {
@@ -93,10 +106,19 @@ internal class XmlLayerFormatter(
         progress.setPhase(PHASE_XML_LAYOUT)
         progress.checkCancelled()
 
+        // Issue #53: mask SQL island interiors before the XML host parses the body; boundary
+        // whitespace, tags, attributes, comments, CDATA, placeholders and entities stay as-is.
+        // A null mask (sentinel collision or unbalanced structural carve) leaves the host input
+        // identical to the unmasked WholeFile path.
+        val mask = FormatPerfTracer.measure("XML_MASK") {
+            if (maskSqlText) SqlTextMasker.mask(doc.body) else null
+        }
+        val hostInput = mask?.masked ?: doc.body
+
         var hostThrew = false
         val formattedFragment = FormatPerfTracer.measure("XML_HOST") {
             try {
-                host?.formatFragment(doc.body)
+                host?.formatFragment(hostInput)
             } catch (t: Throwable) {
                 hostThrew = true
                 failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
@@ -118,8 +140,20 @@ internal class XmlLayerFormatter(
 
         progress.checkCancelled()
 
+        // Restore island interiors before anchoring: the backfill then compares the original
+        // token sequence against a fragment that carries original island text, while adopting the
+        // formatter's whitespace only. A failed restore keeps the sentinel-bearing fragment; the
+        // strict token-anchored backfill fails safe instead of writing a half-restored fragment.
+        val fragmentForBackfill = if (mask != null) {
+            FormatPerfTracer.measure("XML_UNMASK") {
+                SqlTextMasker.restore(formattedFragment, mask.islands) ?: formattedFragment
+            }
+        } else {
+            formattedFragment
+        }
+
         val originalTrimmed = doc.body.trim()
-        val formattedTrimmed = formattedFragment.trim()
+        val formattedTrimmed = fragmentForBackfill.trim()
         val backfill = FormatPerfTracer.measure("XML_BACKFILL") {
             TokenAnchoredBackfill.backfill(originalTrimmed, formattedTrimmed)
         }
@@ -140,7 +174,9 @@ internal class XmlLayerFormatter(
     /**
      * Subtree path (issue #50): format each selected element block as its own fragment and splice
      * the backfilled block back onto its original offsets. A region that fails host formatting or
-     * token anchoring keeps its original block; it never blocks another region.
+     * token anchoring keeps its original block; it never blocks another region. The subtree path
+     * deliberately does not mask SQL text (spec #49 §7: the selection path keeps the original SQL
+     * text and runs the subtree host on it).
      */
     private fun formatRegions(text: String, scope: FormattingScope.Regions): String {
         progress.setPhase(PHASE_XML_SUBTREE)
@@ -160,11 +196,15 @@ internal class XmlLayerFormatter(
             }
 
             val originalBlock = text.substring(selected.blockStart, selected.blockEnd)
+            val eol = dominantEol(originalBlock)
+            val sourceBlockLf = originalBlock.replace("\r\n", "\n")
+            val sourcePrefix = blockLeadingGap(sourceBlockLf)
+            val bareSource = stripBlockPrefix(sourceBlockLf, sourcePrefix)
 
             var hostThrew = false
             val formattedBlock = FormatPerfTracer.measure("XML_HOST") {
                 try {
-                    host?.formatFragment(originalBlock)
+                    host?.formatFragment(bareSource)
                 } catch (t: Throwable) {
                     hostThrew = true
                     failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
@@ -183,8 +223,11 @@ internal class XmlLayerFormatter(
 
             progress.checkCancelled()
 
+            val formattedLf = formattedBlock.replace("\r\n", "\n")
+            val hostPrefix = blockLeadingGap(formattedLf)
+            val bareFormatted = stripBlockPrefix(formattedLf, hostPrefix)
             val backfill = FormatPerfTracer.measure("XML_BACKFILL") {
-                TokenAnchoredBackfill.backfill(originalBlock, formattedBlock)
+                TokenAnchoredBackfill.backfill(bareSource, bareFormatted)
             }
             if (backfill !is BackfillResult.Success) {
                 val failure = backfill as BackfillResult.Failure
@@ -192,8 +235,10 @@ internal class XmlLayerFormatter(
                 return@forEach
             }
 
-            if (backfill.text != originalBlock) {
-                edits += RegionSlice(selected.blockStart, selected.blockEnd, backfill.text)
+            val restoredLf = restoreBlockPrefix(backfill.text.replace("\r\n", "\n"), sourcePrefix)
+            val restoredBlock = restoredLf.replace("\n", eol)
+            if (restoredBlock != originalBlock) {
+                edits += RegionSlice(selected.blockStart, selected.blockEnd, restoredBlock)
             }
         }
 
@@ -209,6 +254,33 @@ internal class XmlLayerFormatter(
     private data class RegionSlice(val start: Int, val end: Int, val replacement: String)
 
     private fun dominantEol(text: String): String = if (text.contains("\r\n")) "\r\n" else "\n"
+
+    /** Leading indentation on the first nonblank line; any preceding line break belongs to the surrounding document. */
+    private fun blockLeadingGap(block: String): String {
+        val first = block.indexOfFirst { !it.isWhitespace() }
+        if (first < 0) return ""
+        val before = block.substring(0, first)
+        return before.substringAfterLast('\n', before)
+    }
+
+    /** Removes a block's base indentation from every nonblank line, leaving nested relative indentation for the host. */
+    private fun stripBlockPrefix(block: String, prefix: String): String =
+        block.split("\n").joinToString("\n") { line ->
+            when {
+                line.isBlank() -> line
+                prefix.isEmpty() -> line
+                line.startsWith(prefix) -> line.removePrefix(prefix)
+                else -> line.trimStart()
+            }
+        }
+
+    /** Restores the selected block's original base indentation without changing the host-owned nested relative layout. */
+    private fun restoreBlockPrefix(block: String, prefix: String): String {
+        if (prefix.isEmpty()) return block
+        return block.split("\n").joinToString("\n") { line ->
+            if (line.isBlank()) line else prefix + line
+        }
+    }
 
     /**
      * Leading gap between the root open tag and the first formatted unit: one line break plus

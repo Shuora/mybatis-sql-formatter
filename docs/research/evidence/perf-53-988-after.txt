@@ -1,0 +1,85 @@
+# Issue #53 — post-implementation (after) XML Layer timing, 988-line fixture
+
+Fixture: src/test/testData/fixtures/oracle-mapper-988/input.xml (de-sensitized rebuild per
+spec #49 Further Notes; README beside the fixture records the provenance and the stable path
+contract for ticket #54).
+Chain: MapperXmlFormatter(PureSqlStatementFormatter(TempSqlSqlIslandEngine), PlatformXmlFragmentHost),
+FormattingScope.WholeFile; the issue #53 WholeFile SQL-island mask is enabled by default.
+Machine/IDE: WSL Ubuntu on LAPTOP-ZHUANG, local IC 2026.2.6 (/home/shuora/.local/ide-ic),
+JDK 25.0.5.1, Gradle 9.9.2.
+Method: 1 cold pass, 2 untimed warm-ups, 5 timed warm reps; FormatPerfTracer reset around the
+timed reps; same machine and IDE as the baseline record in perf-53-988-baseline.txt.
+
+## Raw probe records
+
+Baseline (pre-implementation, unmasked WholeFile path; XML_MASK / XML_UNMASK segments absent):
+
+    MSF-PERF-53 mode=baseline lines=989 statements=141 planMs=45/42/37/40/53 median=42 worst=53
+      idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_MASK=4ms/138calls/max0ms
+      SQL_REASSEMBLY=1ms/6calls/max0ms SQL_SCAN=6ms/6calls/max4ms SQL_SCOPE_FILTER=0ms/6calls/max0ms
+      XML_BACKFILL=21ms/6calls/max5ms XML_HOST=202ms/6calls/max42ms XML_PSI_CREATE=26ms/6calls/max5ms
+      XML_REFORMAT=171ms/6calls/max37ms]
+
+After (post-implementation; XML_MASK and XML_UNMASK segments present for the first time):
+
+    MSF-PERF-53 mode=after lines=988 statements=141 maskedIslands=175 planMs=37/31/33/28/28
+      median=31 worst=37 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_MASK=3ms/138calls/max0ms
+      SQL_REASSEMBLY=0ms/6calls/max0ms SQL_SCAN=2ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms
+      XML_BACKFILL=16ms/6calls/max3ms XML_HOST=135ms/6calls/max26ms XML_MASK=12ms/6calls/max4ms
+      XML_PSI_CREATE=20ms/6calls/max5ms XML_REFORMAT=112ms/6calls/max23ms XML_UNMASK=2ms/6calls/max0ms]
+
+(The probe label still printed `mode=baseline` because the long-lived Gradle test daemon inherited
+the first run's MSF_PERF53_MODE environment variable; the mode above is identified from the segment
+inventory: a post-implementation record carries XML_MASK and XML_UNMASK, the baseline record does not.)
+
+## Comparison (cumulative milliseconds over the 6 observed XML Layer calls; per-call average in parens)
+
+| Segment              | Baseline | After  | Reduction |
+|----------------------|----------|--------|-----------|
+| XML_HOST             | 202 ms (33.7 ms/call) | 135 ms (22.5 ms/call) | -33.2% |
+| XML_REFORMAT         | 171 ms (28.5 ms/call) | 112 ms (18.7 ms/call) | -34.5% |
+| XML_PSI_CREATE       | 26 ms (4.3 ms/call)   | 20 ms (3.3 ms/call)   | -23.1% |
+| XML_BACKFILL         | 21 ms (3.5 ms/call)   | 16 ms (2.7 ms/call)   | -23.8% |
+| XML_HOST+BACKFILL    | 223 ms                | 151 ms                | -32.3% |
+| Plan wall median     | 42 ms    | 31 ms  | -26.2% |
+| Plan wall worst      | 53 ms    | 37 ms  | -30.2% |
+
+Mask overhead on the after path: XML_MASK 12 ms cumulative over 6 calls (2.0 ms/call), XML_UNMASK
+2 ms cumulative (0.3 ms/call). Total plan wall time did not regress: median and worst both improved.
+
+## Hit rate and narrowing rule (current post-regression-fix eligibility)
+
+After the IU regression fix for `dynamic-nested-if-where-foreach`, eligibility is narrower than the
+first implementation: only an island whose **interior already spans a line break** is masked. Both
+inline islands and own-line single-line islands stay verbatim. On this fixture the follow-up IC
+probe captures **119 eligible islands** over 141 statement elements (the remaining islands are
+dynamic-child text nodes inside `<if>` / `<foreach>` / `<where>` / `<trim>`); second-pass formatting
+remained idempotent.
+
+The narrowing reason is not just inline leaf-width wrap: the real XML host also incidentally
+collapses whitespace in a SQL text leaf. When the SQL engine considers a single-line island already
+canonical it leaves that island untouched, so rebuilding from the masked target slice otherwise keeps
+the original multi-space spacing instead of the host-collapsed spacing an unmasked WholeFile run
+produces. Keeping every single-line leaf byte-identical reproduces both host decisions exactly.
+
+The raw after record and comparison table above were captured under the earlier broader
+source-block eligibility (175 islands); retain them as the pre-fix directional headless comparison,
+not as current-eligibility wall-clock evidence. A clean baseline/after comparison under the current
+rule, including the spec #49 §9 ≥50% target, must be re-measured on the reference Oracle + Database
+Tools platform by ticket #54. This scope reduction and its evidence are recorded for ADR-0024 /
+ticket #54.
+
+## Why the ≥50% XML Layer target is not reached on this headless platform, and what is still open
+
+The ≥50% XML Layer reduction of spec #49 §9 was benchmarked on the reference Oracle + Database Tools
+IDE where XML_HOST / XML_REFORMAT measured ≈2149 / 2142 ms on the real 988-line Mapper. That cost is
+tied to the real SQL leaf density and the SQL-supported platform; this headless IC installation
+ships no Database Tools, the SQL Layer degrades to a decidable no-op, and the de-sensitized fixture
+reconstructs the reported structure but not the original token inventory (1139 / 639 / 329 / 8
+tokens, per spec #49 Further Notes). On IC the XML Layer cost is dominated by tag/attribute layout
+rather than SQL leaf text, so masking removes less wall time here than it does on the reference
+platform. The after run still shows a XML_HOST / XML_REFORMAT improvement of 33–35% with no total
+regression; the ≥50% target must be re-measured on the reference Oracle + Database Tools platform by
+the ticket #54 closing regression (fixture path and probe are stable:
+src/test/testData/fixtures/oracle-mapper-988/input.xml, WholeFileSqlMaskPerfProbeTest,
+MSF_PERF53_MODE=after).
