@@ -45,7 +45,7 @@ internal object RegionReplacement {
 
         val edits = mutableListOf<RegionEdit>()
         for (selected in scope.elements) {
-            val match = formattedElements.firstOrNull { it.key == selected.key } ?: return null
+            val match = MapperTopLevelElements.findByKey(formattedElements, selected.key) ?: return null
 
             val sliceStart = SelectionResolver.leadingGapStart(formatted, match.openStart)
             val replacement = formatted.substring(sliceStart, match.end)
@@ -86,8 +86,8 @@ internal object RegionReplacement {
 
         val edits = mutableListOf<RegionEdit>()
         for (selected in scope.elements) {
-            val formattedMatch = formattedElements.firstOrNull { it.key == selected.key } ?: return null
-            val currentMatch = currentElements.firstOrNull { it.key == selected.key } ?: return null
+            val formattedMatch = MapperTopLevelElements.findByKey(formattedElements, selected.key) ?: return null
+            val currentMatch = MapperTopLevelElements.findByKey(currentElements, selected.key) ?: return null
 
             val sliceStart = SelectionResolver.leadingGapStart(formatted, formattedMatch.openStart)
             val replacement = formatted.substring(sliceStart, formattedMatch.end)
