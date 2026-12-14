@@ -12,6 +12,7 @@ import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 import io.github.shuora.mybatissqlformatter.xml.XmlFragmentHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -74,6 +75,46 @@ class ScopedFormattingSeamTest {
         assertTrue(host.fragments[0].contains("selectById"))
         assertFalse(host.fragments.any { it.contains("insertUser") })
         assertTrue("prolog and root tag stay outside every region", output.startsWith(MAPPER.substringBefore("<mapper")))
+    }
+
+    @Test
+    fun `subtree host receives a column-zero root child and preserves only the original block prefix`() {
+        val engine = RecordingEngine()
+        val sink = RecordingSink()
+        val captured = mutableListOf<String>()
+        val hostFormatted = """
+            <select id="selectById" resultType="map">
+              <if test="x != null">
+                SELECT id, name FROM users WHERE id = #{id}
+              </if>
+            </select>
+        """.trimIndent()
+        val host = XmlFragmentHost { fragment ->
+            captured += fragment
+            hostFormatted
+        }
+        val scope = SelectionResolver.resolve(INDENT_MAPPER, islandRange(INDENT_MAPPER, SELECT_NEEDLE))
+        val output = formatWithScope(INDENT_MAPPER, scope, engine, host, sink)
+
+        assertNotEquals("an indentation-only selected correction must change the Document", INDENT_MAPPER, output)
+        val bareSource = """
+            <select id="selectById" resultType="map">
+            <if test="x != null">
+            SELECT id, name FROM users WHERE id = #{id}
+            </if>
+            </select>
+        """.trimIndent()
+        assertEquals(1, captured.size)
+        assertEquals("the host must see the selected element as a column-zero synthetic-root child", bareSource, captured[0])
+
+        val expectedSelectBlock = hostFormatted.lines().joinToString("\n") { "  $it" }
+        val selectedElement = MapperTopLevelElements.parse(output)!!.first { it.id == "selectById" }
+        val actualSelectBlock = output.substring(
+            SelectionResolver.leadingGapStart(output, selectedElement.openStart),
+            selectedElement.end,
+        )
+        assertEquals("internal relative indent comes from the host; the original two-space block prefix is restored", expectedSelectBlock, actualSelectBlock)
+        assertTrue("the unselected insert block stays byte-for-byte", output.contains(blockById(INDENT_MAPPER, "insertUser")))
     }
 
     @Test
@@ -152,7 +193,7 @@ class ScopedFormattingSeamTest {
         text: String,
         scope: FormattingScope,
         engine: RecordingEngine,
-        host: RecordingHost,
+        host: XmlFragmentHost,
         sink: RecordingSink,
     ): String {
         val sqlFormatter = PureSqlStatementFormatter(engine, sink)
@@ -178,6 +219,22 @@ class ScopedFormattingSeamTest {
 
     private companion object {
         const val SELECT_ISLAND_NEEDLE = "SELECT  id,  name"
+        const val SELECT_NEEDLE = "SELECT id, name"
+
+        val INDENT_MAPPER = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mapper namespace="com.example.Mapper">
+              <select id="selectById" resultType="map">
+              <if test="x != null">
+              SELECT id, name FROM users WHERE id = #{id}
+              </if>
+              </select>
+
+              <insert id="insertUser" parameterType="com.example.User">
+              INSERT INTO users (name) VALUES (#{name})
+              </insert>
+            </mapper>
+        """.trimIndent()
 
         val MAPPER = """
             <?xml version="1.0" encoding="UTF-8"?>
