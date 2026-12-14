@@ -60,6 +60,8 @@ internal object PlatformNotificationFailureReporter : FormatFailureReporter {
             "The SQL island could not be reformatted; it was left unchanged."
         FailureCategory.BACKFILL_MISMATCH ->
             "The formatted fragment could not be anchored back onto the original; the original was kept."
+        FailureCategory.ENTITY_GUARD_FAILED ->
+            "The SQL island could not be prepared for entity anchoring; it was left unchanged."
         FailureCategory.XML_FRAGMENT_FAILED ->
             "The mapper XML fragment could not be formatted; the original was kept."
         FailureCategory.MALFORMED_DOCUMENT ->

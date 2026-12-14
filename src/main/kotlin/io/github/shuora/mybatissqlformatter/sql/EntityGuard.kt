@@ -29,9 +29,11 @@ import io.github.shuora.mybatissqlformatter.backfill.AnchorTokenizer.TokenSpelli
  * The Guard is dialect-independent: entity protection applies on every dialect; the dialect only
  * decides how the SQL engine lays the decoded SQL out. No dialect name is read or branched on here.
  *
- * The Guard and the backfill share the [AnchorTokenizer] scan: [GuardedIsland.parsed] is the
- * engine-facing island parsed once here, and [GuardedIsland.spellings] is aligned to that same
- * token list, so backfill anchor indices and spelling indices never diverge.
+ * The masked island is parsed once here to decode its entities; the reconstructed engine-facing
+ * island is parsed once more to build [GuardedIsland.parsed] and [GuardedIsland.spellings]. That
+ * `ParsedIsland` is handed to the backfill, so the backfill does not parse the Guard's
+ * engine-facing island again; it still parses the formatter's output when anchoring restored
+ * spelling. Anchor indices and spelling indices stay aligned on this Guard-produced token list.
  */
 internal object EntityGuard {
 
@@ -40,8 +42,8 @@ internal object EntityGuard {
      *
      * @property engineText island text for the SQL engine, with decodable entities replaced by
      *   their SQL-equivalent characters.
-     * @property parsed [engineText] parsed once by the shared tokenizer; handed to the backfill
-     *   so it does not re-scan the original side.
+     * @property parsed [engineText] parsed by the shared tokenizer; handed to the backfill so it
+     *   does not parse the Guard's engine-facing island again.
      * @property spellings per-token original entity spellings, parallel to [parsed] tokens; an
      *   empty list means the token keeps its engine-facing text verbatim.
      */

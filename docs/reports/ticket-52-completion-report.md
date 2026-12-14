@@ -9,7 +9,7 @@
   - `8ff74f7` — `feat(#52): decode operator entities before the SQL engine and restore original spelling on backfill`
   - `09717c9` — `fix(#52): preserve second-level escapes verbatim and cover the Oracle 988 fixture on IU`
   - 本报告所在提交是本票最后一个提交；未 push。
-- 状态：SQL engine 前只把可解码运算符实体 `&lt;` / `&gt;` / 裸 `&amp;` 解码为 `<` / `>` / `&`；backfill 按 Guard 同一次 token 扫描得到的 per-token 原拼写表还原实体拼写。方言仍来自 IDEA 配置，Guard 不读、不分支任何方言名。
+- 状态：SQL engine 前只把可解码运算符实体 `&lt;` / `&gt;` / 裸 `&amp;` 解码为 `<` / `>` / `&`；Guard 先解析 masked 侧用于解码，再解析重建后的 engine-facing island 以产出 `ParsedIsland` 与 per-token 原拼写表；该 `ParsedIsland` 交给 backfill 复用，backfill 不再二次解析 Guard 侧 engine-facing 文本（formatter 输出仍由 backfill 解析锚定）。方言仍来自 IDEA 配置，Guard 不读、不分支任何方言名。
 
 ## 2. 验收结果
 
@@ -20,8 +20,8 @@
 | MariaDB / SQL Server / Sybase 修好；Generic / MySQL / PostgreSQL 不回归 | 完成 | IU 矩阵 `MariaDB`、`SQL Server`、`Sybase`、`Generic`、`MySQL`、`PostgreSQL` 均 `OK`；纯 JUnit 八方言 fake-engine 矩阵也无 failure、第二遍稳定。 |
 | 字符串字面量 / CDATA / XML 注释内实体不误解码、不双重转义；`&quot;` / `&apos;` / 数字实体兜底 | 完成 | 纯测试：`entity inside a SQL string literal is not decoded` 保持 `'a &lt; b and c &gt; d'` 原样；`fallback entities are preserved raw without failing the island` 覆盖 `&quot;`、`&apos;`、`&#10;`、`&#x41;`、`&customEntity;`，`reports` 为空且第二遍稳定。CDATA 仍是 AnchorTokenizer 的整段 `CDATA` token，不会被单独拆分。 |
 | 方言来自项目默认 / per-file 映射 / 全局回退，插件不硬编码 Oracle | 完成 | `EntityGuard` 只做实体保护与解码，不持有 `Project`、不读取方言名；方言解析沿用既有 `SqlDialectResolver` / `DefaultCodeStyleSnapshotProvider`，既有 `SqlSettingsDialectPlatformTest` 覆盖项目默认、文件映射与全局回退。本票矩阵通过反射 `SqlDialectMappings.setDefaultSqlDialect` 设定项目默认，仅为测试缝。 |
-| 顺序：normalize → PlaceholderGuard mask → Entity Guard decode → engine → backfill（per-token 拼写表）→ PlaceholderGuard restore | 完成 | `SqlIslandReformer.reform` / `reformBatch` 按该顺序调用；`EntityGuard.decode` 产出 `GuardedIsland(engineText, parsed, spellings)`，backfill 复用同一份 `parsed`，拼写表与 engine 侧 token 索引对齐。 |
-| 单岛失败不连坐 | 完成 | 纯测试 `one island backfill failure keeps that island without collateral on its sibling`：失败岛保留原文与原始 Ragged 空格，兄弟岛照常 reform，只记录一个 `BACKFILL_MISMATCH`。 |
+| 顺序：normalize → PlaceholderGuard mask → Entity Guard decode → engine → backfill（per-token 拼写表）→ PlaceholderGuard restore | 完成 | `SqlIslandReformer.reform` / `reformBatch` 按该顺序调用；`EntityGuard.decode` 先解析 masked 侧完成解码，再解析重建后的 engine-facing island 产出 `GuardedIsland(engineText, parsed, spellings)`；backfill 复用这份 `parsed`，不二次解析 Guard 侧 engine-facing 文本，拼写表与 Guard 侧 token 索引对齐。 |
+| 单岛失败不连坐 | 完成 | 纯测试 `one island backfill failure keeps that island without collateral on its sibling`：回填失败岛保留原文与原始 Ragged 空格，兄弟岛照常 reform，只记录一个 `BACKFILL_MISMATCH`；另测 `guard tokenizer failure keeps that island without collateral on its sibling`：Guard/tokenizer 抛异常时失败岛返回 `null` 并记录 `ENTITY_GUARD_FAILED`，兄弟岛照常进入 engine，不产生 `INTERNAL_ERROR`。 |
 | 第二遍 Reformat 幂等 | 完成 | 纯测试八方言矩阵、fallback 实体、双转义实体、字符串内实体均断言第二遍 byte-for-byte 稳定；IU 矩阵每个 leg 和 Oracle 988 fixture 都断言 `first == second`。 |
 | Fake Oracle splitter + 真实 IU 链路；先复现 639→641 | 完成 | `SplittingEngine` 把未解码的 `&gt;` 拆成 `&` + `gt` + `;`，把 `&lt;&gt;` 拆成 4 个 token，复现 spec #49 §2 描述的 639→641 token 膨胀；改造前该口径会得到 `TOKEN_COUNT_MISMATCH` 并保留岛，改造后同一 fake 下锚定成功且拼写还原。IU 真实链路见下条。 |
 | 真实 Oracle 岛在 IU 无警告、SQL 被真实重排 | 完成 | IU 小岛 leg：`Available.formattedText` 含解码后的 `<>`、`>=`、`<=`；另跑 #53 合入的 988 行 Oracle fixture（唯一 `&lt;&gt;` 岛，spec 639 岛形态）：Oracle 项目默认下整文件格式化两遍，无 `BACKFILL_MISMATCH`，输出保留 `&lt;&gt;` / `&gt;=`，第二遍 byte 稳定。 |
@@ -60,11 +60,11 @@ Oracle NetSuite  OK  snapshot=Oracle NetSuite
 
 - `src/main/kotlin/io/github/shuora/mybatissqlformatter/backfill/AnchorTokenizer.kt`（新增）
   - 从旧 `TokenAnchoredBackfill` 抽出共享 tokenizer：`Kind`、`AnchorToken`、`ParsedIsland`、`TokenSpelling`、实体识别与运算符表。
-  - Guard 与 backfill 共用这一次扫描，避免两侧 token 索引漂移。
+  - Guard 对 masked 侧解析一次用于解码，再对重建后的 engine-facing island 解析一次以建立 `ParsedIsland` / `spellings`；该 `ParsedIsland` 交给 backfill 复用，backfill 不再二次解析 Guard 侧 engine-facing 文本，避免两侧 token 索引漂移。
   - 修复旧 `ENTITY.find(input, i)` 可能跳过当前 `&` 匹配后续实体、吞掉中间 token 的问题；裸 `<` 只有在 `</` 或下一个字符是 tag name 起始字符时才进入 `parseTag`，解码后的比较运算符保持普通 PUNCT anchor。
 - `src/main/kotlin/io/github/shuora/mybatissqlformatter/backfill/TokenAnchoredBackfill.kt`
   - 公开 `backfill(original, formatted[, policy])` 行为保持不变，旧直接调用公开重载的测试继续通过。
-  - 新增 internal 重载：接收 Guard 共享的 `ParsedIsland` 与 per-token `spellings`；重建 token 文本后按 offset 从右往左还原实体拼写，空白仍来自 formatter。
+  - 新增 internal 重载：接收 Guard 产出的 `ParsedIsland` 与 per-token `spellings`；backfill 不重新解析 Guard 侧 engine-facing island，重建 token 文本后按 offset 从右往左还原实体拼写，空白仍来自 formatter。
 - `src/main/kotlin/io/github/shuora/mybatissqlformatter/sql/EntityGuard.kt`（新增）
   - 只解码 `lt` / `gt` / 裸 `amp`；`amp` 后紧跟第二个实体形态时视为第二级转义，保留 raw。
   - `&quot;`、`&apos;`、数字实体、自定义实体不识别为可解码运算符，保留 raw 作为保护锚点。

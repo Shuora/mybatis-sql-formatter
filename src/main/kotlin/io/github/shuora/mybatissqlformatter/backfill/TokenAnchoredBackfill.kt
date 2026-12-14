@@ -65,9 +65,10 @@ object TokenAnchoredBackfill {
 
     /**
      * Issue #52 overload: aligns a Guard-parsed engine-facing island against [formatted], then
-     * restores the per-token original entity spellings recorded by the Entity Guard. The parsed
-     * [parsed] island is the Guard's own single scan, shared with the Guard so spelling indices and
-     * anchored token indices never diverge.
+     * restores the per-token original entity spellings recorded by the Entity Guard. The Guard's
+     * [parsed] island is reused here instead of parsing the Guard's engine-facing island again; the
+     * formatter's [formatted] fragment is still parsed below, so spelling indices and anchored token
+     * indices stay aligned on the Guard-produced token list.
      */
     internal fun backfill(
         original: String,

@@ -2,9 +2,9 @@ package io.github.shuora.mybatissqlformatter.backfill
 
 /**
  * Shared tokenizer behind the token-anchored backfill and the issue #52 Entity Guard
- * (spec #49 §5): both stages scan the masked island with this one token model, so the Guard's
- * per-token spelling table and the backfill's anchored token indices stay aligned to the same
- * parsed island.
+ * (spec #49 §5): both stages use this one token model. The Guard produces a `ParsedIsland` and
+ * hands it to the backfill, so the Guard's per-token spelling table and the backfill's anchored
+ * token indices stay aligned to that Guard-produced token list.
  *
  * This is an IDE-free plain-string seam (ADR-0004): no Project, PSI, `CodeStyleSettings` or
  * platform formatter appears here. Token kinds mirror the protected-span contract documented on

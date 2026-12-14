@@ -5,13 +5,16 @@ import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
+import io.github.shuora.mybatissqlformatter.sql.EntityGuard
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandEngine
 import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
+import io.github.shuora.mybatissqlformatter.sql.SqlIslandReformer
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -245,6 +248,42 @@ class EntityGuardPureTest {
         assertTrue("the failed island keeps its original ragged source spacing", output.contains("select   id   from   users   where c &gt; d"))
         assertFalse("the sibling island is still reformatted", output.contains("select   id   from   users   where a &lt; b"))
         assertTrue("the sibling island keeps its entity spelling", output.contains("a &lt; b"))
+    }
+
+    @Test
+    fun `guard tokenizer failure keeps that island without collateral on its sibling`() {
+        val raws = listOf(
+            "select   id   from   users   where a &lt; b",
+            "select   id   from   users   where c &gt; d",
+        )
+        val reports = mutableListOf<Report>()
+        val engineInputs = mutableListOf<String>()
+        val engine = SqlIslandEngine { sql ->
+            engineInputs += sql
+            SqlIslandOutcome.Available(EntityGuardPureTest.canonicalize(sql), "Generic")
+        }
+        val guard: (String) -> EntityGuard.GuardedIsland = { masked ->
+            if (masked.contains("&gt;")) throw IllegalStateException("anchor tokenizer failed")
+            EntityGuard.decode(masked)
+        }
+
+        val results = SqlIslandReformer.reformBatch(
+            engine,
+            raws,
+            SqlCodeStyle(),
+            recordSink(reports),
+            guard = guard,
+        )
+
+        assertEquals(2, results.size)
+        assertNotNull("the sibling island is still reformed", results[0])
+        assertEquals("the Guard-failed island is kept as a null reform", null, results[1])
+        assertEquals(1, reports.size)
+        assertEquals(FailureCategory.ENTITY_GUARD_FAILED, reports.single().category)
+        assertTrue("no session-level INTERNAL_ERROR may escape", reports.none { it.category == FailureCategory.INTERNAL_ERROR })
+        assertEquals(1, engineInputs.size)
+        assertTrue("the engine only saw the surviving sibling", engineInputs.single().contains("<"))
+        assertTrue("the sibling keeps its entity spelling", results[0]!!.contains("a &lt; b"))
     }
 
     @Test
