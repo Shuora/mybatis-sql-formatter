@@ -157,6 +157,15 @@ class MapperCoexistencePlatformTest : MybatisPlatformTestBase() {
             xmlStyle: XmlCodeStyle,
             sqlStyle: SqlCodeStyle,
             sqlStatementFormatter: PureSqlStatementFormatter?,
+            progress: io.github.shuora.mybatissqlformatter.progress.FormatProgress,
+            scope: io.github.shuora.mybatissqlformatter.selection.FormattingScope,
+        ): String = format(text, xmlStyle, sqlStyle, sqlStatementFormatter)
+
+        override fun format(
+            text: String,
+            xmlStyle: XmlCodeStyle,
+            sqlStyle: SqlCodeStyle,
+            sqlStatementFormatter: PureSqlStatementFormatter?,
         ): String {
             calls++
             return transform(text)
@@ -188,8 +197,10 @@ class MapperCoexistencePlatformTest : MybatisPlatformTestBase() {
             xmlStyle: XmlCodeStyle,
             sqlStyle: SqlCodeStyle,
             sqlStatementFormatter: PureSqlStatementFormatter?,
+            progress: io.github.shuora.mybatissqlformatter.progress.FormatProgress,
+            scope: io.github.shuora.mybatissqlformatter.selection.FormattingScope,
         ): String {
-            val output = super.format(text, xmlStyle, sqlStyle, sqlStatementFormatter)
+            val output = super.format(text, xmlStyle, sqlStyle, sqlStatementFormatter, progress, scope)
             calls++
             when (calls) {
                 1 -> firstReturnedItsInput = output == text

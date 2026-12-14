@@ -3,6 +3,7 @@ package io.github.shuora.mybatissqlformatter
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
+import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
@@ -29,6 +30,12 @@ import io.github.shuora.mybatissqlformatter.xml.XmlLayerFormatter
  * text segment of eligible Pure statements, equal-shifting it to the Base Column. Each
  * collaborator being `null` keeps that layer out; both `null` reproduces the original pass-through
  * seam, which is what the default constructor and the pure-JUnit golden host use.
+ *
+ * Formatting Scope (issue #50, spec #49 §1): the [FormattingScope] is resolved before any formatter
+ * runs and is a first-class input to this seam. Under [FormattingScope.Regions] the XML Layer
+ * formats only the selected Minimal Complete Element subtrees and the SQL Layer reforms only their
+ * islands; bytes outside the selection are never rewritten. The one-, four- and five-arg overloads
+ * delegate to [FormattingScope.WholeFile], so historical whole-file test semantics are unchanged.
  *
  * The four-arg overload is the collaborator injection seam. The stored constructor [failureSink]
  * observes layer degradations without changing the return (issue #29, ADR-0014); the stored
@@ -72,7 +79,8 @@ open class MapperXmlFormatter(
 
     /**
      * Five-arg overload: the [progress] receives SQL-island and XML-layout phase updates and the
-     * cancellation checkpoints between chunks and layers (issue #30).
+     * cancellation checkpoints between chunks and layers (issue #30). Delegates to the WholeFile
+     * scope; the scope-aware six-arg overload is the issue #50 seam.
      */
     open fun format(
         text: String,
@@ -80,18 +88,34 @@ open class MapperXmlFormatter(
         sqlStyle: SqlCodeStyle,
         sqlStatementFormatter: PureSqlStatementFormatter?,
         progress: FormatProgress,
+    ): String = format(text, xmlStyle, sqlStyle, sqlStatementFormatter, progress, FormattingScope.WholeFile)
+
+    /**
+     * Six-arg scope overload (issue #50, spec #49 §1): [scope] is resolved before this call and
+     * shared by the XML Layer, the SQL Layer and the replacement plan. The legacy overloads all
+     * pass [FormattingScope.WholeFile]. Internal because the scope value types stay IDE-free
+     * seam types alongside the rest of the selection package.
+     */
+    internal open fun format(
+        text: String,
+        xmlStyle: XmlCodeStyle,
+        sqlStyle: SqlCodeStyle,
+        sqlStatementFormatter: PureSqlStatementFormatter?,
+        progress: FormatProgress,
+        scope: FormattingScope,
     ): String {
         if (!FormatPerfTracer.measure("DETECT") { MapperXmlDetector.isMapperXml(text) }) return text
         // XML step first (ADR-0023 §2, superseding ADR-0010 §5): the XML Layer produces the final
         // tag, attribute and blank-line layout, keeping SQL token text opaque. The SQL step then
         // runs on that XML-layer result and replaces only the SQL text segment of eligible Pure
         // statements; it never touches a tag node. The XML indent settings travel in [xmlStyle]
-        // so the SQL segment can derive its Base Column from the XML nesting.
-        val afterXml = XmlLayerFormatter(xmlHost, failureSink, progress).format(text)
+        // so the SQL segment can derive its Base Column from the XML nesting. Both layers receive
+        // the same [scope]; an out-of-scope statement keeps its XML Layer body and its original island.
+        val afterXml = XmlLayerFormatter(xmlHost, failureSink, progress).format(text, scope)
         return if (sqlStatementFormatter == null) {
             afterXml
         } else {
-            sqlStatementFormatter.formatAfterXml(afterXml, text, sqlStyle, xmlStyle, progress)
+            sqlStatementFormatter.formatAfterXml(afterXml, text, sqlStyle, xmlStyle, progress, scope)
         }
     }
 }

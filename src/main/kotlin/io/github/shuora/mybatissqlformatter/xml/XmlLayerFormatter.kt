@@ -8,32 +8,44 @@ import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
+import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 
 /**
- * XML Layer orchestration for issue #13 (`docs/adr/0009-xml-layer.md`): the pure, IDE-free
- * composition behind the [io.github.shuora.mybatissqlformatter.MapperXmlFormatter] seam.
+ * XML Layer orchestration for issue #13 (`docs/adr/0009-xml-layer.md`; issue #50, spec #49 §2):
+ * the pure, IDE-free composition behind the [io.github.shuora.mybatissqlformatter.MapperXmlFormatter] seam.
  *
- * Pipeline, in order (the single insertion point later tickets compose around):
+ * Two paths share the mapper gate, the injected [XmlFragmentHost] boundary and the token-anchored
+ * backfill:
+ *
+ *  * **WholeFile path** ([FormattingScope.WholeFile], unchanged since issue #13): [MapperDocument]
+ *    carves prolog / root open tag / body fragment / close tag / trailing tail; the host formats
+ *    the whole body fragment; the backfilled body is reassembled between the opaque prolog and
+ *    close tag.
+ *  * **Subtree path** ([FormattingScope.Regions], issue #50): each selected Minimal Complete
+ *    Element's block (leading indentation gap included) is handed to the existing host as its own
+ *    fragment. Token-anchored backfill adopts the formatter's whitespace only; every anchored
+ *    token's text stays verbatim. The backfilled block is spliced back onto its original
+ *    `blockStart..blockEnd`, and every byte outside a region is copied untouched. Regions are
+ *    processed in document order; replacements are applied to the reassembled text in descending
+ *    offset order. The element's original leading gap is preserved by the backfill (it keeps the
+ *    original fragment's leading and trailing whitespace), so the subtree path does not reindent
+ *    the selected element against the synthetic wrapper root.
+ *
+ * Pipeline, in order:
  *
  *  1. **Mapper gate.** Non-Mapper XML and non-XML text leave untouched ([MapperXmlDetector]); the
  *     detector negative path is a strict no-op, same characters and line endings.
- *  2. **Region split.** [MapperDocument] carves the opaque prolog / root open tag / body fragment /
- *     close tag / trailing tail. A document that exposes no anchorable region keeps the original.
- *  3. **Platform XML formatting (injected).** [XmlFragmentHost] — the only platform dependency —
- *     formats the body fragment under `Code Style | XML`. A missing host, a `null` host result or
- *     any host exception means "keep the original fragment": no partial write.
- *  4. **Token-anchored backfill.** [TokenAnchoredBackfill] aligns the trimmed original and formatted
- *     fragment on the ordered token sequence. On any anchor failure (token count / kind / text /
- *     protected-span mismatch) the whole document stays untouched; on success the formatted
- *     fragment contributes whitespace only — interior token gaps and the leading/trailing fragment
- *     whitespace — while every token text (including SQL island words, placeholders, attribute
- *     values, CDATA and entities) comes from the original. The backfill's own leading/trailing
- *     gap preservation applies to a replaced *region*; here the fragment is an interior region of
- *     a whole-document reassembly, so the boundary whitespace is adopted from the formatted
- *     fragment instead of the source.
- *  5. **Reassembly.** Prolog, root open/close tags and trailing tail are concatenated back
- *     byte-for-byte around the backfilled body; adopted whitespace follows the source body's
- *     dominant line ending (LF or CRLF).
+ *  2. **Document parse.** [MapperDocument] exposes the anchorable `<mapper> ... </mapper>` region; a
+ *     document without one keeps the original and reports [FailureCategory.MALFORMED_DOCUMENT].
+ *  3. **Platform XML formatting (injected).** A missing host, a `null` host result or any host
+ *     exception means "keep the original block": no partial write.
+ *  4. **Token-anchored backfill.** [TokenAnchoredBackfill] aligns trimmed original and formatted
+ *     fragment on the ordered token sequence. On any anchor failure the whole region stays
+ *     untouched; on success the formatted fragment contributes whitespace only, while every token
+ *     text (SQL island words, placeholders, attribute values, CDATA and entities) comes from the
+ *     original.
+ *  5. **Reassembly.** WholeFile keeps the opaque prolog, root tags and trailing tail; the subtree
+ *     path replaces only the selected block slices, leaving all other source bytes in place.
  *
  * Cancellation and progress (issue #30): a [FormatProgress] checkpoint runs before the detached XML
  * reformat and again before the token-anchored backfill. The detached document is throwaway: even
@@ -42,12 +54,13 @@ import io.github.shuora.mybatissqlformatter.progress.FormatProgress
  *
  * Failure reporting (issue #29, ADR-0014): malformed documents, host failures and backfill
  * mismatches are recorded on the [FailureSink] with a mapped [FailureCategory]; the sink observes
- * a degradation that already kept the original bytes and never changes the layer's return.
+ * a degradation that already kept the original bytes and never changes the layer's return. A
+ * failed region in the subtree path keeps its own original block; other regions are unaffected.
  *
  * SQL Island boundary (ADR-0009 §"SQL Island preservation"): the XML Layer does not parse SQL and
  * does not call the SQL formatter. A statement element's SQL text reaches the output as original
  * token text; the XML formatter must not rewrite token text, and the backfill refuses to apply a
- * formatted fragment that did. SQL token casing, comma placement and SQL indentation belong to
+ * formatted fragment that did not. SQL token casing, comma placement and SQL indentation belong to
  * the SQL Layer (issue #14) and are out of scope here.
  *
  * This class holds no Project, PSI, `CodeStyleSettings` or service lookup; inputs and outputs are
@@ -59,7 +72,7 @@ internal class XmlLayerFormatter(
     private val progress: FormatProgress = FormatProgress.NONE,
 ) {
 
-    fun format(text: String): String {
+    fun format(text: String, scope: FormattingScope = FormattingScope.WholeFile): String {
         if (!MapperXmlDetector.isMapperXml(text)) return text
 
         val doc = MapperDocument.parse(text) ?: run {
@@ -70,6 +83,13 @@ internal class XmlLayerFormatter(
             return text
         }
 
+        return when (scope) {
+            FormattingScope.WholeFile -> formatWholeFile(text, doc)
+            is FormattingScope.Regions -> formatRegions(text, scope)
+        }
+    }
+
+    private fun formatWholeFile(text: String, doc: MapperDocument): String {
         progress.setPhase(PHASE_XML_LAYOUT)
         progress.checkCancelled()
 
@@ -117,6 +137,77 @@ internal class XmlLayerFormatter(
             doc.closeTag + doc.trailing
     }
 
+    /**
+     * Subtree path (issue #50): format each selected element block as its own fragment and splice
+     * the backfilled block back onto its original offsets. A region that fails host formatting or
+     * token anchoring keeps its original block; it never blocks another region.
+     */
+    private fun formatRegions(text: String, scope: FormattingScope.Regions): String {
+        progress.setPhase(PHASE_XML_SUBTREE)
+        progress.checkCancelled()
+
+        val edits = mutableListOf<RegionSlice>()
+        scope.elements.forEach { selected ->
+            if (selected.blockStart < 0 || selected.blockEnd > text.length ||
+                selected.blockStart >= selected.blockEnd
+            ) {
+                failureSink.onFailure(
+                    FailureCategory.BACKFILL_MISMATCH,
+                    "selection region offsets ${selected.blockStart}..${selected.blockEnd} are out of range; " +
+                        "the region is kept verbatim.",
+                )
+                return@forEach
+            }
+
+            val originalBlock = text.substring(selected.blockStart, selected.blockEnd)
+
+            var hostThrew = false
+            val formattedBlock = FormatPerfTracer.measure("XML_HOST") {
+                try {
+                    host?.formatFragment(originalBlock)
+                } catch (t: Throwable) {
+                    hostThrew = true
+                    failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
+                    null
+                }
+            }
+            if (formattedBlock == null) {
+                if (host != null && !hostThrew) {
+                    failureSink.onFailure(
+                        FailureCategory.XML_FRAGMENT_FAILED,
+                        "XML fragment host returned no formatted fragment for a selected region.",
+                    )
+                }
+                return@forEach
+            }
+
+            progress.checkCancelled()
+
+            val backfill = FormatPerfTracer.measure("XML_BACKFILL") {
+                TokenAnchoredBackfill.backfill(originalBlock, formattedBlock)
+            }
+            if (backfill !is BackfillResult.Success) {
+                val failure = backfill as BackfillResult.Failure
+                failureSink.onFailure(FailureCategory.BACKFILL_MISMATCH, failure.message)
+                return@forEach
+            }
+
+            if (backfill.text != originalBlock) {
+                edits += RegionSlice(selected.blockStart, selected.blockEnd, backfill.text)
+            }
+        }
+
+        if (edits.isEmpty()) return text
+
+        val reassembled = StringBuilder(text)
+        edits.sortedByDescending { it.start }.forEach { edit ->
+            reassembled.replace(edit.start, edit.end, edit.replacement)
+        }
+        return reassembled.toString()
+    }
+
+    private data class RegionSlice(val start: Int, val end: Int, val replacement: String)
+
     private fun dominantEol(text: String): String = if (text.contains("\r\n")) "\r\n" else "\n"
 
     /**
@@ -142,5 +233,6 @@ internal class XmlLayerFormatter(
 
     private companion object {
         private const val PHASE_XML_LAYOUT = "Formatting XML layout"
+        private const val PHASE_XML_SUBTREE = "Formatting selected XML elements"
     }
 }

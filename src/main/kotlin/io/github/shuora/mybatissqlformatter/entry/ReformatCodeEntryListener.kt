@@ -20,12 +20,14 @@ import java.util.WeakHashMap
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.failure.DefaultFormatFailureReporter
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.failure.FormatFailureReporter
+import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 import io.github.shuora.mybatissqlformatter.selection.RegionEdit
 import io.github.shuora.mybatissqlformatter.selection.RegionReplacement
 import io.github.shuora.mybatissqlformatter.selection.SelectionResolver
-import io.github.shuora.mybatissqlformatter.selection.SelectionScope
+import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
 import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
@@ -176,6 +178,12 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         // original text when SQL support is absent or formatting fails.
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project), failureSink)
 
+        // Issue #50 / spec #49 §1: the Formatting Scope is resolved before any formatter runs and
+        // travels into the XML Layer, the SQL Layer and this replacement plan as one shared input.
+        val scope = FormatPerfTracer.measure("SCOPE_RESOLVE") {
+            SelectionResolver.resolve(original, selection)
+        }
+
         FormatSession(project, taskRunner, fileKey, failureReporter).run { indicator ->
             val progress = IndicatorFormatProgress(indicator)
             val effectiveFormatter = formatter
@@ -184,34 +192,45 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
                     failureSink = failureSink,
                     progress = progress,
                 )
-            // The four-arg seam delegates to the stored per-run progress in the production
-            // formatter; injected test fakes keep overriding this historical seam without needing
-            // to know about #30 progress.
-            val formatted = effectiveFormatter.format(original, snapshots.xml, snapshots.sql, sqlFormatter)
-
-            val resolvedScope = SelectionResolver.resolve(original, selection)
-            // Region edits are offsets into the pre-action source. If the platform ReformatCode
-            // processor moved offsets before this listener ran, fall back to the whole-document
-            // replacement instead of splicing stale ranges into the current Document.
-            val scope = if (resolvedScope is SelectionScope.Regions && document.text != original) {
-                SelectionScope.WholeFile
-            } else {
-                resolvedScope
-            }
+            // The scope-aware six-arg seam receives the resolved [scope]; the legacy four-arg test
+            // fakes keep working through the WholeFile delegation inside the stored-progress path.
+            val formatted = effectiveFormatter.format(
+                original, snapshots.xml, snapshots.sql, sqlFormatter, progress, scope,
+            )
 
             when (scope) {
-                SelectionScope.WholeFile -> {
+                FormattingScope.WholeFile -> {
                     if (formatted == document.text) FormatSession.Result.Unchanged
                     else FormatSession.Result.Changed { document.setText(formatted) }
                 }
-                is SelectionScope.Regions -> {
-                    val edits = RegionReplacement.plan(original, formatted, scope)
+                is FormattingScope.Regions -> {
+                    // The platform ReformatCode processor applies its own XML layout before this
+                    // listener runs, so the current Document text and offsets usually differ from the
+                    // pre-action snapshot on a fresh mapper. In that case the selected blocks are
+                    // re-located in the current Document by their stable ElementKey; original
+                    // blockStart/blockEnd offsets are never reused against a moved Document. A key
+                    // that matches neither the current Document nor the formatter output leaves the
+                    // Document untouched and reports a mismatch. Issue #50 removes the pre-#27
+                    // whole-file fallback, which rewrote bytes outside the selection (spec #49 §8,
+                    // acceptance criterion 4).
+                    val current = document.text
+                    val edits = if (current == original) {
+                        RegionReplacement.plan(original, formatted, scope)
+                    } else {
+                        RegionReplacement.planForCurrent(current, formatted, scope)
+                    }
                     when {
                         edits == null -> {
-                            // Selected elements could not be matched onto the formatted text: fail
-                            // safe to the whole-file replacement rather than splicing a wrong slice.
-                            if (formatted == original) FormatSession.Result.Unchanged
-                            else FormatSession.Result.Changed { document.setText(formatted) }
+                            // Selected elements could not be matched onto the current Document or
+                            // the formatted text: keep the Document verbatim and report the anchor
+                            // mismatch. No whole-file replacement is scheduled.
+                            failureReporter.report(
+                                fileKey,
+                                FailureCategory.BACKFILL_MISMATCH,
+                                "selected elements could not be anchored onto the current Document; " +
+                                    "Document kept verbatim instead of a whole-file replacement.",
+                            )
+                            FormatSession.Result.Unchanged
                         }
                         edits.isEmpty() -> FormatSession.Result.Unchanged
                         else -> FormatSession.Result.Changed { applyRegionEdits(document, edits) }

@@ -1,8 +1,11 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
+import io.github.shuora.mybatissqlformatter.selection.FormattingScope
+import io.github.shuora.mybatissqlformatter.selection.MapperTopLevelElements
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
 
@@ -41,13 +44,9 @@ class PureSqlStatementFormatter(
         SqlIslandReformer.reform(engine, body, style, failureSink) ?: body
 
     /**
-     * XML-first SQL segment step: runs on the XML Layer's final tag layout ([xmlText]) and replaces
-     * only the opaque SQL text segment of eligible statements. Tag nodes, attributes and
-     * inter-element blank lines stay the XML Layer's bytes.
+     * XML-first SQL segment step over the whole Document (the legacy WholeFile delegation).
      *
-     * @param xmlText mapper text after the XML Layer laid out the tags.
-     * @param sourceText original mapper text the XML Layer ran on; the segment reform reads the
-     *   source island so a failed shift never rewrites a token.
+     * @see formatAfterXml
      */
     fun formatAfterXml(
         xmlText: String,
@@ -55,19 +54,55 @@ class PureSqlStatementFormatter(
         style: SqlCodeStyle,
         xmlStyle: XmlCodeStyle,
         progress: FormatProgress,
+    ): String = formatAfterXml(xmlText, sourceText, style, xmlStyle, progress, FormattingScope.WholeFile)
+
+    /**
+     * XML-first SQL segment step: runs on the XML Layer's final tag layout ([xmlText]) and replaces
+     * only the opaque SQL text segment of eligible statements. Tag nodes, attributes and
+     * inter-element blank lines stay the XML Layer's bytes.
+     *
+     * Under a [FormattingScope.Regions] scope (issue #50, spec #49 §3) each statement region is
+     * attributed to its owning top-level element by stable [io.github.shuora.mybatissqlformatter.selection.ElementKey],
+     * re-resolved against [xmlText] after the XML Layer changed offsets — original offsets are never
+     * reused for filtering. Islands owned by an out-of-scope element are copied verbatim; only
+     * in-scope islands reach the engine. The Base Column is still derived from the parent element's
+     * line indentation in [xmlText] plus one XML indent unit.
+     *
+     * @param xmlText mapper text after the XML Layer laid out the tags.
+     * @param sourceText original mapper text the XML Layer ran on; the segment reform reads the
+     *   source island so a failed shift never rewrites a token.
+     * @param scope shared Formatting Scope resolved before any formatter ran.
+     */
+    internal fun formatAfterXml(
+        xmlText: String,
+        sourceText: String,
+        style: SqlCodeStyle,
+        xmlStyle: XmlCodeStyle,
+        progress: FormatProgress,
+        scope: FormattingScope,
     ): String {
         val sourceRegions = FormatPerfTracer.measure("SQL_SCAN") { collectRegions(sourceText) }
         val targetRegions = collectRegions(xmlText)
+        val scopeRanges = FormatPerfTracer.measure("SQL_SCOPE_FILTER") { resolveScopeRanges(xmlText, scope) }
 
         var segmentOffset = 0
         val plans = targetRegions.indices.map { index ->
-            alignRegion(
-                target = targetRegions[index],
-                source = sourceRegions.getOrNull(index),
-                xmlText = xmlText,
-                sourceText = sourceText,
-                segmentOffset = segmentOffset,
-            ).also { segmentOffset += it.segments.size }
+            val target = targetRegions[index]
+            val plan = if (inScope(target, scope, scopeRanges)) {
+                alignRegion(
+                    target = target,
+                    source = sourceRegions.getOrNull(index),
+                    xmlText = xmlText,
+                    sourceText = sourceText,
+                    segmentOffset = segmentOffset,
+                )
+            } else {
+                // Out-of-scope statement: keep the XML Layer's body verbatim and offer no island
+                // to the engine. Source-region alignment by index is still positional across plans.
+                RegionPlan(target, emptyList(), null, segmentOffset)
+            }
+            segmentOffset += plan.segments.size
+            plan
         }
         val segments = plans.flatMap { it.segments }
         val raws = segments.map { it.sourceRaw }
@@ -102,6 +137,35 @@ class PureSqlStatementFormatter(
             builder.toString().replace("\r\n", "\n").replace("\n", eol)
         }
     }
+
+    /**
+     * Resolves the post-XML ranges of the selected top-level elements by stable key. The XML Layer
+     * changes indentation and offsets, so filtering on original offsets is forbidden (spec #49 §3);
+     * an element that cannot be re-located is reported and its islands are kept verbatim.
+     */
+    private fun resolveScopeRanges(xmlText: String, scope: FormattingScope): List<IntRange> {
+        if (scope !is FormattingScope.Regions) return emptyList()
+        val postElements = MapperTopLevelElements.parse(xmlText) ?: return emptyList()
+        val byId = postElements.filter { it.id != null }.groupBy { it.name to it.id!! }
+        val unnamed = postElements.filter { it.id == null }.groupBy { it.name }
+        return scope.elements.mapNotNull { selected ->
+            val match = selected.key.id?.let { byId[selected.key.name to it]?.firstOrNull() }
+                ?: unnamed[selected.key.name]?.getOrNull(selected.key.unnamedOrdinal - 1)
+            if (match == null) {
+                failureSink.onFailure(
+                    FailureCategory.BACKFILL_MISMATCH,
+                    "selection element '${selected.key.name}' id='${selected.key.id ?: "-"}' could not be " +
+                        "re-located after the XML Layer; its SQL islands are kept verbatim.",
+                )
+                null
+            } else {
+                match.openStart until match.end
+            }
+        }
+    }
+
+    private fun inScope(target: Region, scope: FormattingScope, ranges: List<IntRange>): Boolean =
+        scope is FormattingScope.WholeFile || ranges.any { it.contains(target.openStart) }
 
     // --- Structural plan ---------------------------------------------------------------
 

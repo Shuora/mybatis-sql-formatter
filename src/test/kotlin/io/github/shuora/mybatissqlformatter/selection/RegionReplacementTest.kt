@@ -16,7 +16,7 @@ class RegionReplacementTest {
 
     @Test
     fun `one selected statement produces one edit, unselected blocks stay verbatim`() {
-        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
         val edits = RegionReplacement.plan(ORIGINAL, FORMATTED, scope)
 
         assertNotNull("selected elements must match onto the formatted text", edits)
@@ -47,7 +47,7 @@ class RegionReplacementTest {
     fun `two selected statements produce two ordered non-overlapping edits`() {
         val selectIsland = ORIGINAL.indexOf("SELECT id, name FROM users")
         val insertClose = ORIGINAL.indexOf("</insert>") + "</insert>".length
-        val scope = SelectionResolver.resolve(ORIGINAL, selectIsland..insertClose) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(ORIGINAL, selectIsland..insertClose) as FormattingScope.Regions
         val edits = RegionReplacement.plan(ORIGINAL, FORMATTED, scope)
 
         assertNotNull(edits)
@@ -62,7 +62,7 @@ class RegionReplacementTest {
 
     @Test
     fun `formatted identical to original yields no edits and reports unchanged`() {
-        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
         val edits = RegionReplacement.plan(ORIGINAL, ORIGINAL, scope)
 
         assertNotNull(edits)
@@ -70,10 +70,12 @@ class RegionReplacementTest {
     }
 
     @Test
-    fun `unmatched selected element falls back to null so the entry can replace the whole file`() {
-        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as SelectionScope.Regions
-        // The formatted text lost the selectById element id: matching must fail closed rather
-        // than splice a wrong slice into the Document.
+    fun `unmatched selected element plans null and the entry keeps the Document instead of a whole-file fallback`() {
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
+        // The formatted text lost the selectById element id: matching fails closed rather than
+        // splicing a wrong slice into the Document. Under issue #50 a null plan is the anchor
+        // mismatch the entry reports as BACKFILL_MISMATCH; it must not trigger a whole-file
+        // replacement (spec #49 §8, acceptance criterion 4).
         val renamed = FORMATTED.replace("selectById", "selectByIdRenamed")
 
         assertNull(RegionReplacement.plan(ORIGINAL, renamed, scope))
@@ -81,7 +83,7 @@ class RegionReplacementTest {
 
     @Test
     fun `edits apply in descending offset order and reassemble the expected text`() {
-        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
         val edits = RegionReplacement.plan(ORIGINAL, FORMATTED, scope)!!
 
         val manual = StringBuilder(ORIGINAL)
@@ -90,6 +92,41 @@ class RegionReplacementTest {
         }
 
         assertEquals(manual.toString(), RegionReplacement.apply(ORIGINAL, edits))
+    }
+
+    @Test
+    fun `current-document re-anchor locates blocks by ElementKey without reusing original offsets`() {
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
+        val edits = RegionReplacement.planForCurrent(CURRENT, FORMATTED, scope)
+
+        assertNotNull("selected element must match in both current and formatted text", edits)
+        assertEquals(1, edits!!.size)
+
+        val currentSelect = MapperTopLevelElements.parse(CURRENT)!!.first { it.id == "selectById" }
+        assertEquals(
+            "re-anchored edit must own the current Document block, not the pre-action offsets",
+            SelectionResolver.leadingGapStart(CURRENT, currentSelect.openStart),
+            edits[0].start,
+        )
+        assertEquals(currentSelect.end, edits[0].end)
+        val formattedSelect = MapperTopLevelElements.parse(FORMATTED)!!.first { it.id == "selectById" }
+        val formattedBlock = FORMATTED.substring(SelectionResolver.leadingGapStart(FORMATTED, formattedSelect.openStart), formattedSelect.end)
+        assertEquals(formattedBlock, edits[0].replacement)
+
+        val reassembled = RegionReplacement.apply(CURRENT, edits)
+        assertTrue("unselected insertUser block keeps its current-Document bytes", reassembled.contains(blockById(CURRENT, "insertUser")))
+        assertTrue("unselected resultMap block keeps its current-Document bytes", reassembled.contains(blockById(CURRENT, "userResultMap")))
+    }
+
+    @Test
+    fun `current-document re-anchor returns null when the selected key disappears from the current text`() {
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
+        // The platform Document renamed or replaced the selected element after the pre-action
+        // snapshot: key matching fails closed, so the planner does not splice a formatted slice onto
+        // the wrong block and the entry reports BACKFILL_MISMATCH instead of a whole-file fallback.
+        val drifted = CURRENT.replace("selectById", "selectByIdRenamed")
+
+        assertNull(RegionReplacement.planForCurrent(drifted, FORMATTED, scope))
     }
 
     private fun islandSelection(): IntRange {
@@ -151,6 +188,27 @@ class RegionReplacementTest {
                     INSERT INTO users (name)
                     VALUES (#{name})
                 </insert>
+            </mapper>
+        """.trimIndent()
+
+        // Platform-rewritten Document: tags and SQL text keep their ElementKeys, but indentation and
+        // line offsets differ from the pre-action snapshot, so original block offsets cannot be reused.
+        val CURRENT = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mapper namespace="com.example.Mapper">
+              <resultMap id="userResultMap" type="com.example.User">
+                <id property="id" column="id"/>
+              </resultMap>
+
+              <cache eviction="LRU"/>
+
+              <select id="selectById" resultType="map">
+                SELECT id, name FROM users WHERE id = #{id}
+              </select>
+
+              <insert id="insertUser" parameterType="com.example.User">
+                INSERT INTO users (name) VALUES (#{name})
+              </insert>
             </mapper>
         """.trimIndent()
     }
