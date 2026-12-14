@@ -49,6 +49,13 @@ internal object EntityGuard {
         val engineText: String,
         val parsed: AnchorTokenizer.ParsedIsland,
         val spellings: List<List<TokenSpelling>>,
+        /**
+         * The island carries a second-level escape (`&amp;lt;`, `&amp;amp;`, ...). Such a literal is
+         * opaque to the SQL parser: letting the formatter reflow it exposes malformed token splits and
+         * is not second-pass stable. The island keeps its source spelling and layout verbatim; the
+         * decodable operator entities in other islands still anchor normally.
+         */
+        val preserveVerbatim: Boolean,
     )
 
     /**
@@ -59,11 +66,17 @@ internal object EntityGuard {
     fun decode(masked: String): GuardedIsland {
         val src = AnchorTokenizer.parse(masked)
         val anchors = mutableListOf<Anchor>()
+        var preserveVerbatim = false
         val builder = StringBuilder(masked.length)
         builder.append(src.leadingGap)
 
         src.tokens.forEach { token ->
             val decoded = decodeReplacement(masked, token)
+            if (decoded == null && token.kind == AnchorTokenizer.Kind.ENTITY &&
+                AnchorTokenizer.entityName(token.text) == "amp" && followsEntityLike(masked, token.end)
+            ) {
+                preserveVerbatim = true
+            }
             val piece = decoded ?: token.text
             val pieceStart = builder.length
             builder.append(piece)
@@ -90,7 +103,7 @@ internal object EntityGuard {
             }
         }
 
-        return GuardedIsland(engineText, parsed, spellings.map { it.toList() })
+        return GuardedIsland(engineText, parsed, spellings.map { it.toList() }, preserveVerbatim)
     }
 
     private data class Anchor(val engineOffset: Int, val spell: String)

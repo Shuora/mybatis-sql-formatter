@@ -101,6 +101,9 @@ internal object SqlIslandReformer {
             sink.onFailure(categoryFor(outcome.reason), outcome.detail)
             return null
         }
+        // A second-level escape is opaque SQL grammar: keep the source spelling and layout instead
+        // of anchoring the formatter's malformed token split (which is not second-pass stable).
+        if (guarded.preserveVerbatim) return raw
         val formatted = (outcome as SqlIslandOutcome.Available).formattedText
         if (formatted == guarded.engineText) return raw
 

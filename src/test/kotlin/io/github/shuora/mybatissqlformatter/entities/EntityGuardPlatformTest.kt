@@ -4,6 +4,7 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.VirtualFile
+import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.entry.DefaultCodeStyleSnapshotProvider
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
@@ -14,6 +15,9 @@ import io.github.shuora.mybatissqlformatter.sql.SqlIslandOutcome
 import io.github.shuora.mybatissqlformatter.sql.TempSqlDocumentFormatter
 import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
+import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
+import io.github.shuora.mybatissqlformatter.test.TestDataPaths
+import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import java.nio.charset.StandardCharsets
@@ -112,6 +116,45 @@ class EntityGuardPlatformTest : MybatisPlatformTestBase() {
         // The two dialects the issue calls out by name must be present on the IU test platform;
         // other missing dialects are delegated to the fake-engine matrix.
         assertTrue("Oracle dialect must be available on the IU platform", "Oracle" !in skipped)
+    }
+
+    /**
+     * Real Oracle leg over the #53 988-line fixture: its unique `<>` island is the spec's 639-token
+     * shape. The whole dense Mapper must anchor without a `Backfill anchor failed` report, keep the
+     * entity spellings, and stay byte-for-byte stable on a second pass.
+     */
+    fun testOracle988Fixture_notEqualsIslandAnchors_noMismatch_idempotent() {
+        if (!TempSqlDocumentFormatter.isSqlSupportPresent()) return
+
+        val fixture = TestDataPaths.resolve("fixtures/oracle-mapper-988/input.xml")
+        val original = Files.readString(fixture, StandardCharsets.UTF_8)
+        myFixture.configureByText("EntityGuardOracle988.xml", original)
+
+        val bridge = SqlDialectBridge(project)
+        assertTrue("Oracle dialect must be available on the IU platform", bridge.setDefaultMatching("Oracle"))
+        val reports = mutableListOf<Report>()
+        try {
+            val formatter = MapperXmlFormatter(
+                PureSqlStatementFormatter(
+                    TempSqlSqlIslandEngine(project),
+                    FailureSink { category, detail -> reports += Report(category, detail) },
+                ),
+                PlatformXmlFragmentHost(project),
+            )
+
+            val first = runInWriteCommand { formatter.format(original, XmlCodeStyle(), SqlCodeStyle()) }
+            val second = runInWriteCommand { formatter.format(first, XmlCodeStyle(), SqlCodeStyle()) }
+
+            assertTrue("988 Oracle fixture must preserve '&lt;&gt;'", first.contains("&lt;&gt;"))
+            assertTrue("988 Oracle fixture must preserve '&gt;='", first.contains("&gt;="))
+            assertTrue(
+                "988 Oracle fixture must report no anchor failure: ${reports.map { it.detail }}",
+                reports.none { it.category == FailureCategory.BACKFILL_MISMATCH },
+            )
+            assertEquals("988 Oracle fixture second pass must be byte-for-byte stable", first, second)
+        } finally {
+            bridge.restore()
+        }
     }
 
     private fun <T> runInWriteCommand(block: () -> T): T =
