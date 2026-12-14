@@ -5,6 +5,7 @@ import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 import io.github.shuora.mybatissqlformatter.test.TestDataPaths
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -42,6 +43,11 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
                 .sortedBy { it.parent.fileName.toString() }
         }
         assertTrue("no golden inputs discovered under $goldenRoot", inputs.isNotEmpty())
+        val caseNames = inputs.map { it.parent.fileName.toString() }
+        assertTrue(
+            "the nested dynamic-label regression case must be covered by the layout-neutrality gate",
+            caseNames.contains("dynamic-nested-if-where-foreach"),
+        )
 
         val mismatches = mutableListOf<String>()
         inputs.forEach { inputFile ->
@@ -55,10 +61,18 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
             val masked = XmlLayerFormatter(PlatformXmlFragmentHost(project), maskSqlText = true)
                 .format(input, FormattingScope.WholeFile)
 
-            val signatureUnmasked = SqlTextMasker.signature(unmasked)
-            val signatureMasked = SqlTextMasker.signature(masked)
-            if (signatureUnmasked != signatureMasked) {
-                mismatches += "$caseName: layout signature differs: ${describeDiff(signatureUnmasked, signatureMasked)}"
+            if (MapperXmlDetector.isMapperXml(input)) {
+                val signatureUnmasked = SqlTextMasker.signature(unmasked)
+                val signatureMasked = SqlTextMasker.signature(masked)
+                when {
+                    signatureUnmasked == null || signatureMasked == null -> mismatches +=
+                        "$caseName: layout signature projection failed " +
+                            "(unmaskedProjected=${signatureUnmasked != null}, maskedProjected=${signatureMasked != null})"
+                    signatureUnmasked != signatureMasked -> mismatches +=
+                        "$caseName: layout signature differs: ${describeDiff(signatureUnmasked, signatureMasked)}"
+                }
+            } else if (unmasked != masked) {
+                mismatches += "$caseName: non-mapper raw output differs between masked and unmasked paths"
             }
             if (masked.contains(SENTINEL_LEAK_MARKER)) {
                 mismatches += "$caseName: island sentinel leaked into the formatted output"
@@ -73,6 +87,44 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
                     mismatches += "$caseName: protected inventory differs: ${before.mismatches(after).joinToString("; ")}"
                 }
             }
+
+            // Issue #53 acceptance 2/5: the signature projection intentionally ignores island
+            // interiors, so it cannot catch restore-equality or boundary-first-column drift. Run
+            // the pure mask seam over the same input and assert (b) restored interiors are
+            // byte-for-byte equal to the source, and (a) every island's leading gap and sentinel
+            // first column match the source island's indentation. The dynamic-label case
+            // `dynamic-nested-if-where-foreach` is covered by this loop alongside the rest.
+            val mask = SqlTextMasker.mask(input)
+            if (mask != null) {
+                val restored = SqlTextMasker.restore(mask.masked, mask.islands)
+                if (restored != input) {
+                    mismatches += "$caseName: mask/restore did not round-trip the input byte-for-byte"
+                }
+                mask.islands.forEachIndexed { index, interior ->
+                    val sourceAt = input.indexOf(interior)
+                    if (sourceAt < 0) {
+                        mismatches += "$caseName: island $index interior not found in source"
+                        return@forEachIndexed
+                    }
+                    val sentinel = "_MsfSql" + index.toString().padStart(SENTINEL_SLOT_WIDTH, '0') + "_"
+                    val sentAt = mask.masked.indexOf(sentinel)
+                    if (sentAt < 0) {
+                        mismatches += "$caseName: island $index sentinel missing in masked body"
+                        return@forEachIndexed
+                    }
+                    val sourceLeading = leadingRunBefore(input, sourceAt)
+                    val maskedLeading = leadingRunBefore(mask.masked, sentAt)
+                    if (mask.boundaries.getOrNull(index)?.leading != sourceLeading) {
+                        mismatches += "$caseName: island $index captured leading boundary differs from source"
+                    }
+                    if (maskedLeading != sourceLeading) {
+                        mismatches += "$caseName: island $index leading gap changed"
+                    }
+                    if (indentBefore(input, sourceAt) != indentBefore(mask.masked, sentAt)) {
+                        mismatches += "$caseName: island $index first column changed"
+                    }
+                }
+            }
         }
 
         assertTrue(
@@ -84,6 +136,20 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
     private companion object {
         /** Prefix of an unreplaced [SqlTextMasker] island sentinel; must not appear in output. */
         const val SENTINEL_LEAK_MARKER = "_MsfSql"
+        private const val SENTINEL_SLOT_WIDTH = 4
+
+        /** Leading whitespace between the previous line break and [offset] (the first column). */
+        private fun indentBefore(text: String, offset: Int): String {
+            val lineStart = text.lastIndexOf('\n', offset - 1).let { if (it < 0) 0 else it + 1 }
+            return text.substring(lineStart, offset).takeWhile { it.isWhitespace() }
+        }
+
+        /** Immediate whitespace run directly before [offset], including inline gaps after a tag. */
+        private fun leadingRunBefore(text: String, offset: Int): String {
+            var end = offset
+            while (end > 0 && text[end - 1].isWhitespace()) end--
+            return text.substring(end, offset)
+        }
 
         fun describeDiff(a: String, b: String): String {
             val n = minOf(a.length, b.length)
