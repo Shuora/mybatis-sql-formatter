@@ -141,6 +141,8 @@ class FailureReportingSessionTest : MybatisPlatformTestBase() {
                 xmlStyle: XmlCodeStyle,
                 sqlStyle: SqlCodeStyle,
                 sqlStatementFormatter: PureSqlStatementFormatter?,
+                progress: io.github.shuora.mybatissqlformatter.progress.FormatProgress,
+                scope: io.github.shuora.mybatissqlformatter.selection.FormattingScope,
             ): String = throw RuntimeException("boom from formatter")
         }
         val entry = ReformatCodeEntryListener(broken, taskRunner = ImmediateFormatTaskRunner(), failureReporter = recording)

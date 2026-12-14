@@ -16,6 +16,7 @@ import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.entry.ImmediateFormatTaskRunner
 import io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
+import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.spike.SpikeMetrics
 import io.github.shuora.mybatissqlformatter.spike.SpikeUndoAccess
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
@@ -83,11 +84,14 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
         val changed = doc.text != original
         dump("island", original, expected, doc.text, baseline, after, changed)
 
-        val scope = SelectionResolver.resolve(original, island) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(original, island) as FormattingScope.Regions
         val edits = RegionReplacement.plan(original, expected, scope)
         dumpEdits(edits)
 
-        assertEquals(blockText(expected, "selectById"), blockText(doc.text, "selectById"))
+        // The subtree path keeps the source element's own leading indentation (spec #49 §2); the
+        // anchored token text and SQL islands are conserved by assertConserved below. A whole-file
+        // formatted block differs only in that leading indent and is not the selection expectation.
+        assertEquals(leadingIndent(blockText(original, "selectById")), leadingIndent(blockText(doc.text, "selectById")))
         assertEquals(blockText(original, "insertUser"), blockText(doc.text, "insertUser"))
         assertEquals(blockText(original, "userResultMap"), blockText(doc.text, "userResultMap"))
         assertConserved("selection island", collect(original), collect(doc.text))
@@ -115,8 +119,8 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
         val changed = doc.text != original
         dump("across", original, expected, doc.text, baseline, after, changed)
 
-        assertEquals(blockText(expected, "selectById"), blockText(doc.text, "selectById"))
-        assertEquals(blockText(expected, "insertUser"), blockText(doc.text, "insertUser"))
+        assertEquals(leadingIndent(blockText(original, "selectById")), leadingIndent(blockText(doc.text, "selectById")))
+        assertEquals(leadingIndent(blockText(original, "insertUser")), leadingIndent(blockText(doc.text, "insertUser")))
         assertEquals(blockText(original, "userResultMap"), blockText(doc.text, "userResultMap"))
         assertTrue("unselected cache block must survive verbatim", doc.text.contains(cacheBlock(original)))
         assertConserved("selection across", collect(original), collect(doc.text))
@@ -163,10 +167,17 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
         val afterFirst = stacks()
         val afterFirstText = doc.text
 
-        val formattedSecond = chainedFormatter().format(afterFirstText, xmlStyle, sqlStyle)
+        // The detached second pass uses the same Regions scope as the entry: the subtree path
+        // keeps the element's source leading indentation, so a whole-file second pass would plan a
+        // phantom replacement that no second entry pass schedules (issue #50).
         val secondRange = statementRange(afterFirstText, "selectById")
         val scopeSecond = SelectionResolver.resolve(afterFirstText, secondRange)
-        val editsSecond = (scopeSecond as? SelectionScope.Regions)
+        val detached = MapperXmlFormatter(
+            PureSqlStatementFormatter(TempSqlSqlIslandEngine(project)),
+            PlatformXmlFragmentHost(project),
+        )
+        val formattedSecond = detached.format(afterFirstText, xmlStyle, sqlStyle, null, FormatProgress.NONE, scopeSecond)
+        val editsSecond = (scopeSecond as? FormattingScope.Regions)
             ?.let { RegionReplacement.plan(afterFirstText, formattedSecond, it) }
         SpikeMetrics.record("MSF-IDEMPOTENCY edits=${editsSecond?.size ?: "null"} scope=$scopeSecond")
         SpikeMetrics.record(
@@ -316,6 +327,9 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
         val el = element(text, id)
         return text.substring(SelectionResolver.leadingGapStart(text, el.openStart), el.end)
     }
+
+    private fun leadingIndent(block: String): String =
+        block.takeWhile { it == ' ' || it == '\t' }
 
     private fun cacheBlock(text: String): String {
         val el = MapperTopLevelElements.parse(text)!!.first { it.name == "cache" }

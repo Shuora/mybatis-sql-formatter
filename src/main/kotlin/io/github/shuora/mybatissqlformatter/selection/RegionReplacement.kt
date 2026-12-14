@@ -5,7 +5,7 @@ package io.github.shuora.mybatissqlformatter.selection
  *
  * @property start original Document offset (leading indentation gap included).
  * @property end original Document offset just past the element end.
- * @property replacement the matching element's block slice taken from the whole-file formatted text.
+ * @property replacement the matching element's block slice taken from the scoped formatter output.
  */
 internal data class RegionEdit(
     val start: Int,
@@ -14,21 +14,25 @@ internal data class RegionEdit(
 )
 
 /**
- * Plans region-scoped replacements for resolved selection regions (issue #27). The formatting
- * chain still produces a whole-file formatted text; only the selected elements' block slices are
- * spliced back onto the original Document. Every unselected byte stays outside an edit.
+ * Plans region-scoped replacements for resolved selection regions (issue #27; issue #50 keeps this
+ * planner as the replacement-anchor seam, but removes the pre-#50 whole-file fallback).
  *
- * Matching pairs an original selected element with its formatted counterpart by `id` when
- * present, otherwise by ordinal among unnamed elements of the same tag. A selected element that
- * cannot be matched makes [plan] return `null`: the entry then falls back to replacing the whole
- * Document instead of splicing an unmatched or wrong slice (fail-safe, no partial write).
+ * The #50 Formatting Scope itself limits XML and SQL formatting to the selected subtrees; this
+ * planner only decides whether each selected element's block can be matched back onto the
+ * formatter output at its original offset. Matching pairs an original selected element with its
+ * counterpart by `id` when present, otherwise by ordinal among unnamed elements of the same tag.
+ *
+ * A selected element that cannot be matched makes [plan] return `null`. Under issue #50 the entry
+ * then leaves the Document untouched and reports [io.github.shuora.mybatissqlformatter.failure.FailureCategory.BACKFILL_MISMATCH];
+ * it must **not** fall back to replacing the whole Document, because that would rewrite bytes
+ * outside the selection (spec #49 §8, issue #50 acceptance criterion 4).
  */
 internal object RegionReplacement {
 
     fun plan(
         original: String,
         formatted: String,
-        scope: SelectionScope.Regions,
+        scope: FormattingScope.Regions,
     ): List<RegionEdit>? {
         val formattedElements = MapperTopLevelElements.parse(formatted) ?: return null
         val byId = formattedElements

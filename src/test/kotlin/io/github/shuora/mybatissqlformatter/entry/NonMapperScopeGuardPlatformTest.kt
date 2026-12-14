@@ -38,6 +38,8 @@ class NonMapperScopeGuardPlatformTest : MybatisPlatformTestBase() {
             xmlStyle: XmlCodeStyle,
             sqlStyle: SqlCodeStyle,
             sqlStatementFormatter: PureSqlStatementFormatter?,
+            progress: io.github.shuora.mybatissqlformatter.progress.FormatProgress,
+            scope: io.github.shuora.mybatissqlformatter.selection.FormattingScope,
         ): String {
             calls++
             return text
