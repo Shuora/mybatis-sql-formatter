@@ -70,6 +70,27 @@ class RegionReplacementTest {
     }
 
     @Test
+    fun `indentation-only delta on a selected block still plans a region edit`() {
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
+        val sourceBlock = blockById(ORIGINAL, "selectById")
+        val indentedBlock = sourceBlock.lines().joinToString("\n") { "  $it" }
+        val reformattedIndentOnly = ORIGINAL.replace(sourceBlock, indentedBlock)
+
+        val edits = RegionReplacement.plan(ORIGINAL, reformattedIndentOnly, scope)
+
+        assertNotNull("the selected element still anchors", edits)
+        assertEquals(
+            "XML/SQL indentation is plugin-owned output: a selected indentation correction must not be " +
+                "treated as an equivalent no-op",
+            1,
+            edits!!.size,
+        )
+        val reassembled = RegionReplacement.apply(ORIGINAL, edits)
+        assertTrue("the corrected selected block is spliced back", reassembled.contains(indentedBlock))
+        assertTrue("the unselected insert block stays verbatim", reassembled.contains(blockById(ORIGINAL, "insertUser")))
+    }
+
+    @Test
     fun `unmatched selected element plans null and the entry keeps the Document instead of a whole-file fallback`() {
         val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
         // The formatted text lost the selectById element id: matching fails closed rather than
