@@ -231,11 +231,23 @@ class PureSqlStatementFormatter(
                     val globalIndex = plan.segmentOffset + node.segmentIndex
                     val segment = segments[globalIndex]
                     val reformedIsland = reformed[globalIndex]
+                    val targetSlice = xmlText.substring(segment.tStart, segment.tEnd)
                     val replacement = when {
-                        reformedIsland == null -> xmlText.substring(segment.tStart, segment.tEnd)
-                        sqlUnchanged(segment.sourceRaw, reformedIsland) ->
-                            xmlText.substring(segment.tStart, segment.tEnd)
-                        else -> shiftSegment(reformedIsland, segment, xmlText, xmlStyle)
+                        reformedIsland == null -> targetSlice
+                        // An island the engine left semantically untouched keeps the XML Layer's
+                        // boundary placement (open/close tag and inline-tail ownership, per #44),
+                        // but its continuation lines must keep the SQL Layer's relative indentation
+                        // instead of the XML text-node layout: deferring the whole slice would
+                        // flatten that indent on the second pass and break f(f(x)) == f(x) for an
+                        // island that was reformed on the first pass (issue #51, ADR-0023 §3).
+                        isEngineUntouched(segment.sourceRaw, reformedIsland) ->
+                            preserveXmlBoundariesWithRelativeContinuation(targetSlice, segment.sourceRaw)
+                        else -> shiftSegment(
+                            SqlIslandReformer.normalizeIslandForEngine(reformedIsland),
+                            segment,
+                            xmlText,
+                            xmlStyle,
+                        )
                     }
                     builder.append(replacement)
                 }
@@ -277,13 +289,20 @@ class PureSqlStatementFormatter(
     }
 
     /**
-     * Equal-shift one reformatted segment to its Base Column. Blank lines stay blank; every
-     * non-blank line keeps the segment's own text after its leading gap is dropped, then receives
-     * the Base Column prefix. A segment that shares the open tag's line keeps that shared leading
-     * context on its first line; continuation lines are aligned to the segment head's current
-     * column instead of parent indentation plus one unit. The trailing gap belongs to the following
-     * sibling tag: a sibling keeps the XML Layer's one-level-deep indent, while the closing tag
-     * keeps the parent indent. Inline-only tail whitespace is copied from the target slice.
+     * Equal-shift one reformatted segment to its Base Column (ADR-0023 §3, spec #49 §4, issue #51).
+     * The segment is translated as one block: the first line lands on the Base Column, and every
+     * non-blank continuation line keeps the relative indentation the SQL formatter itself emitted.
+     * The old per-line `trimStart` flattened the subquery / `CASE` nesting onto the Base Column;
+     * continuation leading gaps are now copied verbatim on top of the equal Base Column prefix.
+     *
+     * First-line ownership is unchanged: a segment that shares the open tag's line keeps that
+     * shared leading context on its first line, and that head-inline first line receives the single
+     * left-trim that lets it follow the open tag / preceding content; an own-line first line keeps
+     * the old Base Column placement. Blank lines stay blank. The trailing gap belongs to the
+     * following sibling tag: a sibling keeps the XML Layer's one-level-deep indent, while the
+     * closing tag keeps the parent indent. Inline-only tail whitespace is copied from the target
+     * slice. The Base Column indent unit comes from the [XmlCodeStyle] snapshot; continuation gaps
+     * are the SQL formatter's own bytes and are not converted from tab to space or back.
      */
     private fun shiftSegment(reformed: String, segment: Segment, xmlText: String, xmlStyle: XmlCodeStyle): String {
         val parentIndent = lineIndentBefore(xmlText, segment.parentOpenT)
@@ -301,7 +320,8 @@ class PureSqlStatementFormatter(
             when {
                 line.isBlank() -> ""
                 headInline && index == 0 -> line.trimStart()
-                else -> base + line.trimStart()
+                index == 0 -> base + line.trimStart()
+                else -> base + line
             }
         }.joinToString("\n")
         val targetSlice = xmlText.substring(segment.tStart, segment.tEnd)
@@ -317,6 +337,60 @@ class PureSqlStatementFormatter(
             append(trailingGap)
         }
     }
+
+    /**
+     * True when the engine left the island byte-for-byte untouched. [SqlIslandReformer.reformOutcome]
+     * returns the raw island verbatim when its outcome equals the masked source, so this exact
+     * equality identifies that no-op pass. A segment on that pass still keeps the XML Layer
+     * boundary ownership, but its already-emitted continuation relative indentation is preserved
+     * instead of being flattened by the XML text-node layout (issue #51, ADR-0023 §3).
+     */
+    private fun isEngineUntouched(raw: String, reformed: String): Boolean = reformed == raw
+
+    /**
+     * Rebuild an engine-unchanged island body from the XML Layer target slice: the head line, its
+     * Base Column placement and the trailing gap keep the XML Layer ownership established by #44
+     * (open-tag sibling indent, closing-tag parent indent, inline tail copied from the target
+     * slice). The non-blank continuation lines, however, do not adopt the XML text-node indent;
+     * they keep the relative indentation of the SQL text on top of the head's Base Column, so a
+     * segment reformed on the first pass and left untouched on the second keeps the same nesting
+     * bytes and `f(f(x)) == f(x)` still holds (issue #51, spec #49 §4, ADR-0023 §3).
+     */
+    private fun preserveXmlBoundariesWithRelativeContinuation(slice: String, raw: String): String {
+        val sliceLines = slice.replace("\r\n", "\n").split("\n")
+        val rawLines = raw.replace("\r\n", "\n").split("\n")
+        val rawRelative = SqlIslandReformer.normalizeIslandForEngine(raw)
+            .replace("\r\n", "\n")
+            .split("\n")
+            .dropWhile { it.isBlank() }
+            .dropLastWhile { it.isBlank() }
+        if (rawRelative.size <= 1) return slice
+        val headIndex = sliceLines.indexOfFirst { it.isNotBlank() }
+        if (headIndex < 0) return slice
+        val baseColumn = sliceLines[headIndex].takeWhile { it == ' ' || it == '\t' }
+        val rawContent = rawLines.filter { it.isNotBlank() }.drop(1)
+        val continuationRel = rawRelative.drop(1)
+            .filter { it.isNotBlank() }
+            .map { leadingRun(it) }
+        var relCursor = 0
+        val rebuilt = sliceLines.mapIndexed { index, line ->
+            when {
+                line.isBlank() -> line
+                index == headIndex -> line
+                relCursor >= continuationRel.size || relCursor >= rawContent.size -> line
+                else -> {
+                    val rel = continuationRel[relCursor]
+                    val content = rawContent[relCursor].trimStart()
+                    relCursor += 1
+                    baseColumn + rel + content
+                }
+            }
+        }
+        return rebuilt.joinToString("\n")
+    }
+
+    private fun leadingRun(text: String): String =
+        text.takeWhile { it == ' ' || it == '\t' }
 
     private fun sharesLineAtHead(raw: String): Boolean =
         raw.takeWhile { it.isWhitespace() }.none { it == '\n' || it == '\r' }
@@ -350,26 +424,6 @@ class PureSqlStatementFormatter(
         }
         return column
     }
-
-    /** True when the island differs only in its shared leading indentation (and edge blank lines). */
-    private fun sqlUnchanged(raw: String, reformed: String): Boolean {
-        val normalize: (String) -> String = { text ->
-            stripCommonIndent(text.replace("\r\n", "\n")).trim()
-        }
-        return normalize(raw) == normalize(reformed)
-    }
-
-    private fun stripCommonIndent(text: String): String {
-        val lines = text.split("\n")
-        val nonBlank = lines.filter { it.isNotBlank() }
-        if (nonBlank.isEmpty()) return text
-        val common = nonBlank.minOf { leadingSpaces(it) }
-        return lines.joinToString("\n") { line ->
-            if (line.isBlank()) "" else line.drop(common.coerceAtMost(leadingSpaces(line)))
-        }
-    }
-
-    private fun leadingSpaces(s: String): Int = s.takeWhile { it == ' ' || it == '\t' }.length
 
     private fun lineIndentBefore(text: String, offset: Int): String {
         val safeOffset = offset.coerceIn(0, text.length)
