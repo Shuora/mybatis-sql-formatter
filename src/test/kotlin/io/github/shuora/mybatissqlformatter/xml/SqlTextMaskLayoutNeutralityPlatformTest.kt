@@ -61,10 +61,18 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
             val masked = XmlLayerFormatter(PlatformXmlFragmentHost(project), maskSqlText = true)
                 .format(input, FormattingScope.WholeFile)
 
-            val signatureUnmasked = SqlTextMasker.signature(unmasked)
-            val signatureMasked = SqlTextMasker.signature(masked)
-            if (signatureUnmasked != signatureMasked) {
-                mismatches += "$caseName: layout signature differs: ${describeDiff(signatureUnmasked, signatureMasked)}"
+            if (MapperXmlDetector.isMapperXml(input)) {
+                val signatureUnmasked = SqlTextMasker.signature(unmasked)
+                val signatureMasked = SqlTextMasker.signature(masked)
+                when {
+                    signatureUnmasked == null || signatureMasked == null -> mismatches +=
+                        "$caseName: layout signature projection failed " +
+                            "(unmaskedProjected=${signatureUnmasked != null}, maskedProjected=${signatureMasked != null})"
+                    signatureUnmasked != signatureMasked -> mismatches +=
+                        "$caseName: layout signature differs: ${describeDiff(signatureUnmasked, signatureMasked)}"
+                }
+            } else if (unmasked != masked) {
+                mismatches += "$caseName: non-mapper raw output differs between masked and unmasked paths"
             }
             if (masked.contains(SENTINEL_LEAK_MARKER)) {
                 mismatches += "$caseName: island sentinel leaked into the formatted output"
