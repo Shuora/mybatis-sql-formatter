@@ -77,6 +77,10 @@ intellijPlatform {
         """.trimIndent()
         changeNotes = """
             <ul>
+                <li>0.2.0 - formats a statement as one unit, so a SQL island that is only a
+                    statement fragment (for example the FROM/JOIN part after an &lt;include/&gt;)
+                    is no longer left in its source layout: parenthesized derived tables get the
+                    same line breaks and relative indentation as an ordinary .sql file.</li>
                 <li>0.1.0 - initial development build.</li>
             </ul>
         """.trimIndent()

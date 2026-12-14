@@ -164,8 +164,14 @@ class XmlFirstSegmentFormattingTest {
         assertEquals("second pass must be byte-for-byte stable", first, second)
         assertEquals("third pass must be byte-for-byte stable", second, third)
         assertTrue(
-            "every engine island must be independent of its XML Base Column",
-            engine.islands.all { it.isNotBlank() && it == it.trim() },
+            "every engine island must be independent of its XML Base Column: ${engine.islands}",
+            // Since issue #55 an island is a slice of the assembled statement input, so it may carry
+            // the boundary whitespace around it; what matters is that its head never starts inside
+            // the XML Base Column.
+            engine.islands.all { island ->
+                val head = island.lines().firstOrNull { it.isNotBlank() }
+                head != null && !head.startsWith(" ") && !head.startsWith("\t")
+            },
         )
         PlaceholderConservation.assertConserved("three-pass nested if/foreach", INPUT_MIXED_NESTED, third)
     }
@@ -378,10 +384,15 @@ class XmlFirstSegmentFormattingTest {
     private class RecordingEngine(
         private val outcome: (String) -> SqlIslandOutcome,
     ) : SqlIslandEngine {
+        /**
+         * Islands the engine saw, in document order. Since issue #55 a multi-island statement reaches
+         * the engine as one assembled statement text, so the recorded inputs are split back at the
+         * statement-boundary sentinels: these assertions are about islands, not about the envelope.
+         */
         val islands: MutableList<String> = mutableListOf()
 
         override fun formatIsland(sql: String): SqlIslandOutcome {
-            islands += sql
+            islands += io.github.shuora.mybatissqlformatter.sql.SqlIslandReformer.splitStatementInput(sql)
             return outcome(sql)
         }
     }

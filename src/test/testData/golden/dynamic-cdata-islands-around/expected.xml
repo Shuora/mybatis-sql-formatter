@@ -5,6 +5,6 @@
         SELECT id, title
         FROM notes
         <![CDATA[WHERE archived = true AND title LIKE 'draft%' AND published < #{publishedBefore} AND score & 1]]>
-ORDER BY id DESC
+        ORDER BY id DESC
     </select>
 </mapper>

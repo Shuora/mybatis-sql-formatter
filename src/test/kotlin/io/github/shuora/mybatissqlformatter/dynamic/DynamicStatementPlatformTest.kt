@@ -180,6 +180,7 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-cdata-islands-around",
             "dynamic-cdata-inside-if",
             "dynamic-cdata-only",
+            "dynamic-include-derived-table",
         )
 
         val DYNAMIC_OPEN_TAGS = mapOf(

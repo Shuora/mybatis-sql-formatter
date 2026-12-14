@@ -110,7 +110,7 @@ class PureSqlStatementFormatter(
 
         progress.setPhase(PHASE_SQL_ISLANDS)
         progress.checkCancelled()
-        reformSegments(segments.indices.toList(), raws, reformed, style, progress)
+        reformSegments(plans, segments, reformed, style, progress)
 
         return FormatPerfTracer.measure("SQL_REASSEMBLY") {
             val builder = StringBuilder(xmlText.length)
@@ -319,33 +319,65 @@ class PureSqlStatementFormatter(
 
     // --- Island reform batch -----------------------------------------------------------
 
+    /**
+     * Splits one statement element's ordered segments into statement units. A segment that opens a
+     * SQL statement starts a new unit: structural carving keeps a nested statement element's text
+     * inside the enclosing element's segment list, and handing two statements to the engine as one
+     * input would make the formatter parse them as a single statement (issue #55).
+     */
+    private fun statementGroups(indexes: List<Int>, segments: List<Segment>): List<List<Int>> {
+        if (indexes.isEmpty()) return emptyList()
+        val groups = mutableListOf<MutableList<Int>>()
+        indexes.forEach { index ->
+            if (groups.isEmpty() || SqlIslandReformer.startsStatement(segments[index].sourceRaw)) {
+                groups += mutableListOf(index)
+            } else {
+                groups.last() += index
+            }
+        }
+        return groups
+    }
+
+    /**
+     * Reform every in-scope statement in document order (issue #30 chunking, issue #55 statement
+     * context). The statement — not the island — is the unit handed to the engine: a statement body
+     * split by boundary tags (`<include/>` in the select list, `<if>` inside the FROM clause) only
+     * gives the formatter fragments, and the platform formatter leaves a fragment byte-identical.
+     * [SqlIslandReformer.reformStatements] assembles the islands back into statement text and splits
+     * the result per island, so one engine input still produces one reform per island.
+     */
     private fun reformSegments(
-        indexes: List<Int>,
-        raws: List<String>,
+        plans: List<RegionPlan>,
+        segments: List<Segment>,
         reformed: Array<String?>,
         style: SqlCodeStyle,
         progress: FormatProgress,
     ) {
-        if (indexes.isEmpty()) return
-        when (engine) {
-            is BatchedSqlIslandEngine -> {
-                indexes.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
-                    progress.checkCancelled()
-                    val chunkRaws = chunk.map { raws[it] }
-                    val chunkReformed = SqlIslandReformer.reformBatch(engine, chunkRaws, style, failureSink)
-                    check(chunkReformed.size == chunk.size) {
-                        "batch returned ${chunkReformed.size} reforms for ${chunk.size} islands"
-                    }
-                    chunk.forEachIndexed { k, index -> reformed[index] = chunkReformed[k] }
-                    progress.update(indexes.size, indexes.size)
-                }
+        val statements = plans.flatMap { plan ->
+            statementGroups(plan.segments.indices.map { plan.segmentOffset + it }, segments)
+        }
+        if (statements.isEmpty()) return
+        val statementRaws = statements.map { indexes -> indexes.map { segments[it].sourceRaw } }
+        val results = SqlIslandReformer.reformStatements(
+            engine = engine,
+            statements = statementRaws,
+            style = style,
+            sink = failureSink,
+            checkpoint = { progress.checkCancelled() },
+        )
+        var done = 0
+        statements.forEachIndexed { index, indexes ->
+            // Issue #55: the statement is the engine unit, so cancellation is observed once per
+            // statement after its engine call — the platform batch inside the call cannot be
+            // interrupted, and the checkpoint keeps a cancel-during-format run from writing.
+            progress.checkCancelled()
+            val statementResults = results[index]
+            check(statementResults.size == indexes.size) {
+                "reformer returned ${statementResults.size} islands for a ${indexes.size}-island statement"
             }
-
-            else -> indexes.forEachIndexed { k, index ->
-                progress.checkCancelled()
-                reformed[index] = SqlIslandReformer.reform(engine, raws[index], style, failureSink)
-                progress.update(k + 1, indexes.size)
-            }
+            indexes.forEachIndexed { k, segmentIndex -> reformed[segmentIndex] = statementResults[k] }
+            done += indexes.size
+            progress.update(done, segments.size)
         }
     }
 
@@ -675,7 +707,6 @@ class PureSqlStatementFormatter(
     }
 
     private companion object {
-        private const val BATCH_CHUNK_SIZE = 8
         private const val PHASE_SQL_ISLANDS = "Formatting SQL islands"
 
         private val STATEMENT_OPEN = Regex(
