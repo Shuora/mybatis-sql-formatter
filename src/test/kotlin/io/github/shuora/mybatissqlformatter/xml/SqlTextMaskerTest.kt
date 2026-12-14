@@ -83,6 +83,13 @@ class SqlTextMaskerTest {
 
         assertEquals(SqlTextMasker.signature(one), SqlTextMasker.signature(two))
 
+        // The projection covers inline and own-line islands alike; the multi-line mask eligibility
+        // narrowing must not leak single-line SQL through the layout signature.
+        val signature = SqlTextMasker.signature(MAPPER)
+        assertEquals(3, "«SQL_ISLAND»".toRegex().findAll(signature).count())
+        assertFalse(signature.contains("INSERT INTO t"))
+        assertFalse(signature.contains("COL_A"))
+
         val withExtraBlankLine = MAPPER.replace(
             "    <select id=\"find\"",
             "\n    <select id=\"find\"",

@@ -81,7 +81,7 @@ internal object SqlTextMasker {
         val islands = mutableListOf<String>()
         val boundaries = mutableListOf<IslandBoundary>()
         var slot = 0
-        val masked = transform(text, minIslandLength) { leading, interior, trailing ->
+        val masked = transform(text, minIslandLength, requireMultiLine = true) { leading, interior, trailing ->
             val mySlot = slot++
             islands += interior
             boundaries += IslandBoundary(leading, trailing)
@@ -123,7 +123,9 @@ internal object SqlTextMasker {
      * inter-tag lines — stays verbatim.
      */
     fun signature(text: String): String =
-        transform(text, 0) { leading, _, trailing -> leading + ISLAND_MARKER + trailing } ?: text
+        transform(text, 0, requireMultiLine = false) { leading, _, trailing ->
+            leading + ISLAND_MARKER + trailing
+        } ?: text
 
     private fun sentinel(slot: Int): String =
         SENTINEL_PREFIX + slot.toString().padStart(SENTINEL_WIDTH, '0') + SENTINEL_SUFFIX
@@ -133,6 +135,7 @@ internal object SqlTextMasker {
     private fun transform(
         text: String,
         minIslandLength: Int,
+        requireMultiLine: Boolean,
         replacer: (leading: String, interior: String, trailing: String) -> String?,
     ): String? {
         val builder = StringBuilder(text.length)
@@ -148,7 +151,7 @@ internal object SqlTextMasker {
             builder.append(text, cursor, open.range.first)
             builder.append(text, open.range.first, open.range.last + 1)
             val body = text.substring(open.range.last + 1, close.first)
-            builder.append(walkBody(body, minIslandLength, replacer) ?: return null)
+            builder.append(walkBody(body, minIslandLength, requireMultiLine, replacer) ?: return null)
             builder.append(text, close.first, close.second + 1)
             cursor = close.second + 1
         }
@@ -159,6 +162,7 @@ internal object SqlTextMasker {
     private fun walkBody(
         body: String,
         minIslandLength: Int,
+        requireMultiLine: Boolean,
         replacer: (leading: String, interior: String, trailing: String) -> String?,
     ): String? {
         val builder = StringBuilder()
@@ -198,6 +202,7 @@ internal object SqlTextMasker {
                     val children = walkBody(
                         body.substring(match.range.last + 1, close.first),
                         minIslandLength,
+                        requireMultiLine,
                         replacer,
                     ) ?: return null
                     builder.append(body, i, match.range.last + 1)
@@ -228,8 +233,9 @@ internal object SqlTextMasker {
                         // unmasked WholeFile run produces. Keeping single-line leaves byte-identical
                         // reproduces both decisions exactly (issue #53 acceptance 2, layout
                         // neutrality).
-                        val multiLineInterior = interior.contains('\n')
-                        if (!multiLineInterior || interior.length < minIslandLength) {
+                        val eligible = interior.length >= minIslandLength &&
+                            (!requireMultiLine || interior.contains('\n'))
+                        if (!eligible) {
                             builder.append(slice)
                         } else {
                             val leading = slice.substring(0, leadLength)
