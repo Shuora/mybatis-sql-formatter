@@ -90,7 +90,9 @@ class PlaceholderPreservationTest {
 
         val islands = mutableListOf<String>()
         val engine = SqlIslandEngine { sql ->
-            islands += sql
+            // Issue #55: the engine receives the statement assembly; this test asserts about the
+            // islands it carries, in document order.
+            islands += SqlIslandReformer.splitStatementInput(sql)
             SqlIslandOutcome.Available(canonicalize(sql), "Generic")
         }
 

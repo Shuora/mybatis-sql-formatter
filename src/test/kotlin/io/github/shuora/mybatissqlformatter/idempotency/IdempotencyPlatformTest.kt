@@ -192,7 +192,11 @@ class IdempotencyPlatformTest : MybatisPlatformTestBase() {
 
     private fun chainedFormatter(): MapperXmlFormatter {
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
-        return MapperXmlFormatter(sqlFormatter, PlatformXmlFragmentHost(project))
+        // Production parity (ADR-0025 §6.3): the delivered entry converges to a fixed point because
+        // the platform formatter's own layout is not always one (a margin-clamped `as` column moves
+        // once more on the second run, issue #57). This lock asserts the property a user observes —
+        // a second Reformat Code changes nothing — not the platform's per-pass behaviour.
+        return MapperXmlFormatter(sqlFormatter, PlatformXmlFragmentHost(project), convergeToFixedPoint = true)
     }
 
     private fun <T> runInWriteCommand(block: () -> T): T =

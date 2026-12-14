@@ -1,0 +1,2 @@
+Platform-chain-only golden: the expected output is produced by the real SQL + XML platform
+chain (Database Tools required), so the pure-JUnit golden test must skip it.

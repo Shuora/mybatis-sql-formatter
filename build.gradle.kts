@@ -77,6 +77,17 @@ intellijPlatform {
         """.trimIndent()
         changeNotes = """
             <ul>
+                <li>0.3.0 - the mapper tag scan now respects quotes, so a bare &gt; inside an OGNL
+                    test (&lt;if test="list.length &gt; 0"&gt;) no longer truncates the tag and leaks
+                    the remainder into the SQL; a statement whose boundary sentinels cost the
+                    formatter its parse is re-run with comment-shaped sentinels, so the tail after
+                    &lt;where&gt; (group by ... ) alias, on ..., a run of left joins) is indented
+                    again; formatting now runs to a fixed point, so a second Reformat Code is a
+                    no-op.</li>
+                <li>0.2.0 - formats a statement as one unit, so a SQL island that is only a
+                    statement fragment (for example the FROM/JOIN part after an &lt;include/&gt;)
+                    is no longer left in its source layout: parenthesized derived tables get the
+                    same line breaks and relative indentation as an ordinary .sql file.</li>
                 <li>0.1.0 - initial development build.</li>
             </ul>
         """.trimIndent()

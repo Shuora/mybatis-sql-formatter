@@ -14,7 +14,7 @@
 
 | 方式 | 命令 | 产物 / 结果 |
 | --- | --- | --- |
-| 打包插件 | `./gradlew buildPlugin` | `build/distributions/mybatis-sql-formatter-0.1.0.zip`（zip 内仅 `lib/mybatis-sql-formatter-0.1.0.jar`，不捆绑第三方库） |
+| 打包插件 | `./gradlew buildPlugin` | `build/distributions/mybatis-sql-formatter-0.3.0.zip`（zip 内仅 `lib/mybatis-sql-formatter-0.3.0.jar`，不捆绑第三方库） |
 | 磁盘安装 | IDEA `Settings | Plugins` → 齿轮 ⚙ → **Install Plugin from Disk...** | 选择上述 zip，重启 IDE 生效 |
 | 开发预览 | `./gradlew runIde` | 启动装载本插件的临时 IDEA 实例；不影响日常工作 IDE 的配置与插件 |
 
@@ -22,7 +22,7 @@
 
 ### 1.2 尚未覆盖的发布环节
 
-当前 `0.1.0` 是开发构建：未执行 Marketplace 实际上传、审核与兼容性声明页检查；未执行插件签名（`signPlugin` 不在 `verifyPlugin` 依赖链上）；未验证 2026.2 之外的平台版本（`sinceBuild=262` 是声明，更早构建不在支持范围，2026.3+ 未测）。来源：[plugin-verification.md](research/plugin-verification.md) §7、§9。
+当前 `0.3.0` 是开发构建：未执行 Marketplace 实际上传、审核与兼容性声明页检查；未执行插件签名（`signPlugin` 不在 `verifyPlugin` 依赖链上）；未验证 2026.2 之外的平台版本（`sinceBuild=262` 是声明，更早构建不在支持范围，2026.3+ 未测）。来源：[plugin-verification.md](research/plugin-verification.md) §7、§9。
 
 ## 2. 触发条件与识别规则
 
@@ -235,8 +235,8 @@ Gradle 属性（MBC 测试挂载，仅测试运行时生效）：
 
 产物与报告路径：
 
-- 插件 zip：`build/distributions/mybatis-sql-formatter-0.1.0.zip`
-- Verifier 报告：`build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html` 及 `plugins/io.github.shuora.mybatissqlformatter/0.1.0/*.txt`
+- 插件 zip：`build/distributions/mybatis-sql-formatter-0.3.0.zip`
+- Verifier 报告：`build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html` 及 `plugins/io.github.shuora.mybatissqlformatter/0.3.0/*.txt`
 - 测试结果：`build/test-results/test/*.xml`
 
 测试平台约束：平台测试必须继承 `src/test/kotlin/.../platform/MybatisPlatformTestBase.kt`，不要直接继承 `BasePlatformTestCase`（IU 上会被 java 插件的 `Internal.Java` 启动 ERROR 弄挂）。

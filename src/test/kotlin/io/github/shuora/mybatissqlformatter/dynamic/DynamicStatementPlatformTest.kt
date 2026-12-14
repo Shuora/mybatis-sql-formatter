@@ -90,7 +90,9 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
 
     private fun chainedFormatter(): MapperXmlFormatter {
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
-        return MapperXmlFormatter(sqlFormatter, PlatformXmlFragmentHost(project))
+        // Production parity (ADR-0025 §6.3): the golden records what the delivered entry produces,
+        // and the three-pass assertions below then describe the same configuration a user runs.
+        return MapperXmlFormatter(sqlFormatter, PlatformXmlFragmentHost(project), convergeToFixedPoint = true)
     }
 
     private fun <T> runInWriteCommand(block: () -> T): T =
@@ -180,6 +182,8 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-cdata-islands-around",
             "dynamic-cdata-inside-if",
             "dynamic-cdata-only",
+            "dynamic-include-derived-table",
+            "dynamic-where-tail-derived-table",
         )
 
         val DYNAMIC_OPEN_TAGS = mapOf(

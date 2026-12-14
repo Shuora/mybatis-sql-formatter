@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.OrderQueryMapper">
+    <sql id="Base_Column_List">
+        ord_id
+        , sno, biz_date, ord_status
+    </sql>
+
+    <select id="selectOrderDetail" resultType="map">
+        select
+        <include refid="Base_Column_List"/>
+        from t_order a
+                 left join (select sno, biz_date, max(settle_status) settle_status
+                            from t_settle_record
+                            group by sno, biz_date) o on a.sno = o.sno and a.biz_date = o.biz_date
+                 left join (select sno
+                                 , mod_sno
+                                 , biz_date
+                                 , max(case
+                                           when field_name = 'usedBonddebQty' then field_code
+                end) as used_bonddeb_qty
+                                 , max(CASE
+                                           when field_name = 'usedRqQty' then field_code
+                end) as used_rq_qty
+                            from t_ext_field f
+                            group by f.sno, f.mod_sno, f.biz_date) ext on ext.sno = a.sno
+                 left join t_bank_order r on r.ord_id = a.ord_id
+                 left join t_bank_match p on p.match_id = r.match_id
+                 left join t_quote s on r.last_add_quote_id =
+                                        s.quote_id
+        where a.ord_status = 'ACTIVE'
+    </select>
+</mapper>

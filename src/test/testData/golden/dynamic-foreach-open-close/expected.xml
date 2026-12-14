@@ -5,8 +5,7 @@
         SELECT name, age
         FROM users
         <where>
-            <foreach collection="names" item="name" open="(" close=")" separator=",">name
-                                                                                     =   #{name}</foreach>
+            <foreach collection="names" item="name" open="(" close=")" separator=",">name = #{name}</foreach>
         </where>
     </select>
 </mapper>

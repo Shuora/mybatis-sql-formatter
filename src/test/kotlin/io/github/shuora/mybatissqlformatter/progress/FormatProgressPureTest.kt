@@ -37,7 +37,12 @@ class FormatProgressPureTest {
             .format(MAPPER, xmlStyle, style)
 
         assertEquals(listOf("Formatting XML layout", "Formatting SQL islands"), progress.phases)
-        assertEquals("one batch call for the four structural segments", 1, engine.batches.size)
+        assertEquals("one batch call for the three statements", 1, engine.batches.size)
+        // Issue #55: the batch carries one entry per statement; the `dynamic` statement is assembled
+        // from its two structural segments, so the island inventory is unchanged.
+        val islands = engine.batches.single()
+            .flatMap { io.github.shuora.mybatissqlformatter.sql.SqlIslandReformer.splitStatementInput(it) }
+            .map { it.trim() }
         assertEquals(
             "batch carries segment bodies in document order",
             listOf(
@@ -46,7 +51,7 @@ class FormatProgressPureTest {
                 "and name = _MsfPh0000_",
                 "select 1",
             ),
-            engine.batches.single(),
+            islands,
         )
         assertEquals("fraction reaches the segment count", 4, progress.updates.last().first)
         assertEquals(4, progress.updates.last().second)

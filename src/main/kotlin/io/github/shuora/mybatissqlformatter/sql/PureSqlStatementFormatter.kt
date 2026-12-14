@@ -8,6 +8,7 @@ import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 import io.github.shuora.mybatissqlformatter.selection.MapperTopLevelElements
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
+import io.github.shuora.mybatissqlformatter.xml.XmlTagScan
 
 /**
  * SQL Layer after the XML Layer laid out the final tag layout (ADR-0023 §2, spec #42 §"切分只按 XML 结构").
@@ -110,7 +111,7 @@ class PureSqlStatementFormatter(
 
         progress.setPhase(PHASE_SQL_ISLANDS)
         progress.checkCancelled()
-        reformSegments(segments.indices.toList(), raws, reformed, style, progress)
+        reformSegments(plans, segments, reformed, style, progress)
 
         return FormatPerfTracer.measure("SQL_REASSEMBLY") {
             val builder = StringBuilder(xmlText.length)
@@ -319,33 +320,65 @@ class PureSqlStatementFormatter(
 
     // --- Island reform batch -----------------------------------------------------------
 
+    /**
+     * Splits one statement element's ordered segments into statement units. A segment that opens a
+     * SQL statement starts a new unit: structural carving keeps a nested statement element's text
+     * inside the enclosing element's segment list, and handing two statements to the engine as one
+     * input would make the formatter parse them as a single statement (issue #55).
+     */
+    private fun statementGroups(indexes: List<Int>, segments: List<Segment>): List<List<Int>> {
+        if (indexes.isEmpty()) return emptyList()
+        val groups = mutableListOf<MutableList<Int>>()
+        indexes.forEach { index ->
+            if (groups.isEmpty() || SqlIslandReformer.startsStatement(segments[index].sourceRaw)) {
+                groups += mutableListOf(index)
+            } else {
+                groups.last() += index
+            }
+        }
+        return groups
+    }
+
+    /**
+     * Reform every in-scope statement in document order (issue #30 chunking, issue #55 statement
+     * context). The statement — not the island — is the unit handed to the engine: a statement body
+     * split by boundary tags (`<include/>` in the select list, `<if>` inside the FROM clause) only
+     * gives the formatter fragments, and the platform formatter leaves a fragment byte-identical.
+     * [SqlIslandReformer.reformStatements] assembles the islands back into statement text and splits
+     * the result per island, so one engine input still produces one reform per island.
+     */
     private fun reformSegments(
-        indexes: List<Int>,
-        raws: List<String>,
+        plans: List<RegionPlan>,
+        segments: List<Segment>,
         reformed: Array<String?>,
         style: SqlCodeStyle,
         progress: FormatProgress,
     ) {
-        if (indexes.isEmpty()) return
-        when (engine) {
-            is BatchedSqlIslandEngine -> {
-                indexes.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
-                    progress.checkCancelled()
-                    val chunkRaws = chunk.map { raws[it] }
-                    val chunkReformed = SqlIslandReformer.reformBatch(engine, chunkRaws, style, failureSink)
-                    check(chunkReformed.size == chunk.size) {
-                        "batch returned ${chunkReformed.size} reforms for ${chunk.size} islands"
-                    }
-                    chunk.forEachIndexed { k, index -> reformed[index] = chunkReformed[k] }
-                    progress.update(indexes.size, indexes.size)
-                }
+        val statements = plans.flatMap { plan ->
+            statementGroups(plan.segments.indices.map { plan.segmentOffset + it }, segments)
+        }
+        if (statements.isEmpty()) return
+        val statementRaws = statements.map { indexes -> indexes.map { segments[it].sourceRaw } }
+        val results = SqlIslandReformer.reformStatements(
+            engine = engine,
+            statements = statementRaws,
+            style = style,
+            sink = failureSink,
+            checkpoint = { progress.checkCancelled() },
+        )
+        var done = 0
+        statements.forEachIndexed { index, indexes ->
+            // Issue #55: the statement is the engine unit, so cancellation is observed once per
+            // statement after its engine call — the platform batch inside the call cannot be
+            // interrupted, and the checkpoint keeps a cancel-during-format run from writing.
+            progress.checkCancelled()
+            val statementResults = results[index]
+            check(statementResults.size == indexes.size) {
+                "reformer returned ${statementResults.size} islands for a ${indexes.size}-island statement"
             }
-
-            else -> indexes.forEachIndexed { k, index ->
-                progress.checkCancelled()
-                reformed[index] = SqlIslandReformer.reform(engine, raws[index], style, failureSink)
-                progress.update(k + 1, indexes.size)
-            }
+            indexes.forEachIndexed { k, segmentIndex -> reformed[segmentIndex] = statementResults[k] }
+            done += indexes.size
+            progress.update(done, segments.size)
         }
     }
 
@@ -521,31 +554,31 @@ class PureSqlStatementFormatter(
         val regions = mutableListOf<Region>()
         var cursor = 0
         while (cursor < text.length) {
-            val match = STATEMENT_OPEN.find(text, cursor) ?: break
+            // Issue #57: quote-aware scan — a raw `>` inside `test="…length > 0"` must not end the tag.
+            val open = XmlTagScan.findStatementOpen(text, cursor) ?: break
 
-            if (match.value.endsWith("/>")) {
-                val next = match.range.last + 1
+            if (open.selfClosing) {
                 regions += Region(
-                    openStart = match.range.first,
-                    bodyStart = next,
-                    bodyEnd = next,
+                    openStart = open.start,
+                    bodyStart = open.endExclusive,
+                    bodyEnd = open.endExclusive,
                     closeValue = "",
-                    closeEnd = next,
+                    closeEnd = open.endExclusive,
                     body = "",
                     selfClosing = true,
-                    tagName = match.groupValues[1].lowercase(),
+                    tagName = open.name.lowercase(),
                 )
-                cursor = next
+                cursor = open.endExclusive
                 continue
             }
 
-            val tagName = match.groupValues[1].lowercase()
-            val closeTag = closeTagRegex(tagName).find(text, match.range.last + 1) ?: break
-            val bodyStart = match.range.last + 1
+            val tagName = open.name.lowercase()
+            val closeTag = closeTagRegex(tagName).find(text, open.endExclusive) ?: break
+            val bodyStart = open.endExclusive
             val bodyEnd = closeTag.range.first
             val body = text.substring(bodyStart, bodyEnd)
             regions += Region(
-                openStart = match.range.first,
+                openStart = open.start,
                 bodyStart = bodyStart,
                 bodyEnd = bodyEnd,
                 closeValue = closeTag.value,
@@ -615,12 +648,12 @@ class PureSqlStatementFormatter(
                 }
 
                 body.startsWith("<", i) -> {
-                    val match = OPEN_TAG.find(body, i) ?: return null
-                    if (match.range.first != i) return null
-                    val tagName = match.groupValues[1]
-                    val openEndRel = match.range.last + 1
-                    if (match.value.endsWith("/>")) {
-                        nodes += SideNode.Markup(IntRange(abs(i), abs(match.range.last)))
+                    // Issue #57: quote-aware — `test="…length > 0"` must not end the tag at the `>`.
+                    val tag = XmlTagScan.openTagAt(body, i) ?: return null
+                    val tagName = tag.name
+                    val openEndRel = tag.endExclusive
+                    if (tag.selfClosing) {
+                        nodes += SideNode.Markup(IntRange(abs(i), abs(openEndRel - 1)))
                         i = openEndRel
                         continue
                     }
@@ -658,32 +691,24 @@ class PureSqlStatementFormatter(
         var depth = 1
         var cursor = from
         val closeRegex = Regex("</" + Regex.escape(tagName) + """\s*>""", RegexOption.IGNORE_CASE)
-        val openRegex = Regex("<" + Regex.escape(tagName) + """\b[^>]*>""", RegexOption.IGNORE_CASE)
         while (cursor < body.length) {
             val close = closeRegex.find(body, cursor) ?: return null
-            val open = openRegex.find(body, cursor)
-            if (open == null || close.range.first < open.range.first) {
+            // Issue #57: the nested open of the same name is recognised with the quote rule too.
+            val openEnd = XmlTagScan.nextOpenEnd(body, tagName, cursor)
+            if (openEnd == null || close.range.first < openEnd) {
                 depth--
                 if (depth == 0) return close.range.first to close.range.last
                 cursor = close.range.last + 1
             } else {
                 depth++
-                cursor = open.range.last + 1
+                cursor = openEnd
             }
         }
         return null
     }
 
     private companion object {
-        private const val BATCH_CHUNK_SIZE = 8
         private const val PHASE_SQL_ISLANDS = "Formatting SQL islands"
-
-        private val STATEMENT_OPEN = Regex(
-            """<(select|insert|update|delete|sql)\b[^>]*>""",
-            RegexOption.IGNORE_CASE,
-        )
-
-        private val OPEN_TAG = Regex("""<([A-Za-z_][\w:.-]*)([^>]*?)(/?)>""", RegexOption.IGNORE_CASE)
 
         private fun closeTagRegex(name: String): Regex =
             Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
