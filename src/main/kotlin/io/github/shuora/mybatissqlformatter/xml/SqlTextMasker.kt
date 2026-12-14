@@ -1,0 +1,269 @@
+package io.github.shuora.mybatissqlformatter.xml
+
+/**
+ * WholeFile SQL-island text masker for issue #53 (spec #49 §7, "Whole-file SQL 文本遮罩（B）";
+ * recorded alongside the Formatting Scope and entity decisions in ADR-0024 by ticket #54).
+ *
+ * **Why a mask.** The platform XML formatter parses and reformats the WholeFile body, and its cost
+ * on a dense Mapper is dominated by the long SQL text leaves (spec #49 §Problem Statement: the
+ * 988-line Oracle Mapper spent 2.1–3.3 s in the XML Layer). Before the XML host sees the body, each
+ * eligible source-block SQL island's *interior* is replaced by a short opaque sentinel; after the
+ * host laid out the tags, the captured interiors are restored verbatim. Tags, attributes, comments,
+ * CDATA sections, `#{...}` / `${...}` placeholders and entity references outside an island interior
+ * are never touched. Inline single-line islands are deliberately left verbatim (see the narrowing
+ * note on [walkBody]); this is the spec #49 §7 sanctioned scope reduction, recorded for ADR-0024 /
+ * ticket #54 after the layout-neutrality gate showed short sentinels cannot reproduce the host's
+ * leaf-width margin wrap for inline leaves.
+ *
+ * **Boundary whitespace is preserved.** Only the island interior is masked. The island's leading and
+ * trailing boundary whitespace stays in place, so the same gap decides inline vs. own-line layout
+ * before and after masking; the mask must not move an island onto another line (spec #49 §7
+ * "保留岛边界前后的空白（决定 inline 还是 own-line）").
+ *
+ * **Island localization mirrors the SQL Layer** (`PureSqlStatementFormatter`): inside every Statement
+ * Element (`<select>` / `<insert>` / `<update>` / `<delete>` / `<sql>`) each non-blank plain text node
+ * is one SQL island; child element boundaries, XML comments and CDATA sections are boundaries and are
+ * recursed as XML structure. Plain text outside Statement Elements (e.g. a `resultMap` body) is not
+ * an island and stays verbatim.
+ *
+ * **Collision safety.** The sentinel shape `_MsfSql0000_` … is deliberately disjoint from the
+ * [io.github.shuora.mybatissqlformatter.sql.PlaceholderGuard] placeholder sentinel `_MsfPh0000_` …
+ * and from any identifier a real SQL island could carry. If the source already contains either
+ * sentinel shape, [mask] returns `null` and the caller skips masking: the unmasked WholeFile path is
+ * unchanged, rather than risking a sentinel collision in the anchored backfill.
+ *
+ * **Restore contract.** [restore] returns `null` when the sentinel inventory does not round-trip
+ * (missing, duplicated or renumbered slot, or a sentinel left after substitution). The XML Layer then
+ * lets the token-anchored backfill fail safe against the original fragment; there is no half-restored
+ * write. This object holds no Project, PSI, `CodeStyleSettings` or platform formatter; inputs and
+ * outputs are plain strings.
+ *
+ * [signature] is the layout-neutrality projection used by the issue #53 neutrality test: every island
+ * interior is replaced by one fixed marker while boundary whitespace, tag sequence, attribute line
+ * breaks and inter-tag blank lines are kept verbatim. Comparing two signatures ignores SQL text by
+ * construction (spec #49 Testing Decisions, "Masker seam").
+ */
+internal object SqlTextMasker {
+
+    /** Result of [mask]: the masked body and the captured island interiors in document order. */
+    data class MaskedDocument(
+        val masked: String,
+        val islands: List<String>,
+    )
+
+    private const val SENTINEL_PREFIX = "_MsfSql"
+    private const val SENTINEL_SUFFIX = "_"
+
+    /** Matches a substituted island sentinel; group 1 is the zero-based island slot. */
+    private val SENTINEL = Regex("""_msfsql(\d+)_""", RegexOption.IGNORE_CASE)
+
+    /** PlaceholderGuard sentinel shape; an island interior could theoretically carry one, so refuse masking. */
+    private val PLACEHOLDER_SENTINEL = Regex("""_msfph\d+_""", RegexOption.IGNORE_CASE)
+
+    /** Fixed interior marker for [signature]; never enters the XML host or the backfill. */
+    private const val ISLAND_MARKER = "«SQL_ISLAND»"
+
+    /**
+     * Replaces every eligible island interior in [text] with a slot sentinel.
+     *
+     * @param minIslandLength islands whose trimmed interior is shorter than this are kept verbatim.
+     *   Spec #49 §7 allows narrowing the mask to long islands when full masking were not layout
+     *   neutral; `0` masks every non-blank island.
+     * @return the [MaskedDocument], or `null` when the source already carries a sentinel shape or the
+     *   structural carve cannot balance an element; the caller then skips masking entirely.
+     */
+    fun mask(text: String, minIslandLength: Int = 0): MaskedDocument? {
+        if (SENTINEL.containsMatchIn(text) || PLACEHOLDER_SENTINEL.containsMatchIn(text)) return null
+        val islands = mutableListOf<String>()
+        var slot = 0
+        val masked = transform(text, minIslandLength) { leading, interior, trailing ->
+            val mySlot = slot++
+            islands += interior
+            leading + sentinel(mySlot) + trailing
+        } ?: return null
+        return MaskedDocument(masked, islands.toList())
+    }
+
+    /**
+     * Restores captured [islands] into [maskedText] at their sentinel slots, in slot order.
+     *
+     * @return the text with original island interiors substituted back, or `null` when the sentinel
+     *   inventory does not round-trip; the caller keeps the original fragment in that case.
+     */
+    fun restore(maskedText: String, islands: List<String>): String? {
+        if (islands.isEmpty()) return maskedText
+        val matches = SENTINEL.findAll(maskedText).toList()
+        if (matches.size != islands.size) return null
+        val slots = matches.map { it.groupValues[1].toIntOrNull() ?: return null }
+        if (slots.distinct().size != slots.size) return null
+        if (slots.sorted() != islands.indices.toList()) return null
+
+        val builder = StringBuilder(maskedText.length + islands.sumOf { it.length } - islands.size)
+        var cursor = 0
+        matches.forEachIndexed { matchIndex, match ->
+            builder.append(maskedText, cursor, match.range.first)
+            builder.append(islands[slots[matchIndex]])
+            cursor = match.range.last + 1
+        }
+        builder.append(maskedText, cursor, maskedText.length)
+        val restored = builder.toString()
+        if (SENTINEL.containsMatchIn(restored)) return null
+        return restored
+    }
+
+    /**
+     * Layout-neutrality projection: island interiors become [ISLAND_MARKER], everything else —
+     * boundary whitespace, tags, attributes, comments, CDATA, placeholders, entities and blank
+     * inter-tag lines — stays verbatim.
+     */
+    fun signature(text: String): String =
+        transform(text, 0) { leading, _, trailing -> leading + ISLAND_MARKER + trailing } ?: text
+
+    private fun sentinel(slot: Int): String =
+        SENTINEL_PREFIX + slot.toString().padStart(SENTINEL_WIDTH, '0') + SENTINEL_SUFFIX
+
+    // --- Structural carve (mirrors PureSqlStatementFormatter) ------------------------------
+
+    private fun transform(
+        text: String,
+        minIslandLength: Int,
+        replacer: (leading: String, interior: String, trailing: String) -> String?,
+    ): String? {
+        val builder = StringBuilder(text.length)
+        var cursor = 0
+        while (cursor < text.length) {
+            val open = STATEMENT_OPEN.find(text, cursor) ?: break
+            if (open.value.endsWith("/>")) {
+                cursor = open.range.last + 1
+                continue
+            }
+            val tag = open.groupValues[1].lowercase()
+            val close = matchClose(text, tag, open.range.last + 1) ?: return null
+            builder.append(text, cursor, open.range.first)
+            builder.append(text, open.range.first, open.range.last + 1)
+            val body = text.substring(open.range.last + 1, close.first)
+            builder.append(walkBody(body, minIslandLength, replacer) ?: return null)
+            builder.append(text, close.first, close.second + 1)
+            cursor = close.second + 1
+        }
+        builder.append(text, cursor, text.length)
+        return builder.toString()
+    }
+
+    private fun walkBody(
+        body: String,
+        minIslandLength: Int,
+        replacer: (leading: String, interior: String, trailing: String) -> String?,
+    ): String? {
+        val builder = StringBuilder()
+        var i = 0
+        while (i < body.length) {
+            when {
+                body.startsWith("<!--", i) -> {
+                    val end = body.indexOf("-->", i)
+                    if (end < 0) return null
+                    builder.append(body, i, end + 3)
+                    i = end + 3
+                }
+
+                body.startsWith("<![CDATA[", i) -> {
+                    val end = body.indexOf("]]>", i)
+                    if (end < 0) return null
+                    builder.append(body, i, end + 3)
+                    i = end + 3
+                }
+
+                body.startsWith("</", i) -> {
+                    val gt = body.indexOf('>', i)
+                    if (gt < 0) return null
+                    builder.append(body, i, gt + 1)
+                    i = gt + 1
+                }
+
+                body.startsWith("<", i) -> {
+                    val match = OPEN_TAG.find(body, i) ?: return null
+                    if (match.range.first != i) return null
+                    if (match.value.endsWith("/>")) {
+                        builder.append(match.value)
+                        i = match.range.last + 1
+                        continue
+                    }
+                    val close = matchClose(body, match.groupValues[1], match.range.last + 1) ?: return null
+                    val children = walkBody(
+                        body.substring(match.range.last + 1, close.first),
+                        minIslandLength,
+                        replacer,
+                    ) ?: return null
+                    builder.append(body, i, match.range.last + 1)
+                    builder.append(children)
+                    builder.append(body, close.first, close.second + 1)
+                    i = close.second + 1
+                }
+
+                else -> {
+                    val lt = body.indexOf('<', i)
+                    val end = if (lt < 0) body.length else lt
+                    val slice = body.substring(i, end)
+                    if (slice.isBlank()) {
+                        builder.append(slice)
+                    } else {
+                        val leadLength = slice.takeWhile { it.isWhitespace() }.length
+                        val trailLength = slice.length - slice.trimEnd().length
+                        val interior = slice.substring(leadLength, slice.length - trailLength)
+                        // Narrowing rule (spec #49 §7, recorded for ADR-0024 / ticket #54): only a
+                        // source-block island — one whose slice already spans a line break, either
+                        // own-line whitespace or a multi-line interior — is masked. An inline
+                        // single-line island stays verbatim: the real XML host decides inline vs.
+                        // own-line partly from leaf width, and a short sentinel would not reproduce
+                        // that margin wrap; keeping the inline leaf byte-identical reproduces the
+                        // host's decision exactly, which is the layout-neutrality requirement of
+                        // issue #53 acceptance 2.
+                        val sourceBlock = slice.contains('\n')
+                        if (!sourceBlock || interior.length < minIslandLength) {
+                            builder.append(slice)
+                        } else {
+                            val leading = slice.substring(0, leadLength)
+                            val trailing = slice.substring(slice.length - trailLength)
+                            builder.append(replacer(leading, interior, trailing) ?: return null)
+                        }
+                    }
+                    i = end
+                }
+            }
+        }
+        return builder.toString()
+    }
+
+    /** Depth-aware close match, same policy as `PureSqlStatementFormatter.matchClose`. */
+    private fun matchClose(text: String, tagName: String, from: Int): Pair<Int, Int>? {
+        var depth = 1
+        var cursor = from
+        val closeRegex = Regex("</" + Regex.escape(tagName) + """\s*>""", RegexOption.IGNORE_CASE)
+        val openRegex = Regex("<" + Regex.escape(tagName) + """\b[^>]*>""", RegexOption.IGNORE_CASE)
+        while (cursor < text.length) {
+            val close = closeRegex.find(text, cursor) ?: return null
+            val open = openRegex.find(text, cursor)
+            if (open == null || close.range.first < open.range.first) {
+                depth--
+                if (depth == 0) return close.range.first to close.range.last
+                cursor = close.range.last + 1
+            } else {
+                depth++
+                cursor = open.range.last + 1
+            }
+        }
+        return null
+    }
+
+    private const val SENTINEL_WIDTH = 4
+
+    private val STATEMENT_OPEN = Regex(
+        """<(select|insert|update|delete|sql)\b[^>]*>""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val OPEN_TAG = Regex(
+        """<([A-Za-z_][\w:.-]*)([^>]*?)(/?)>""",
+        RegexOption.IGNORE_CASE,
+    )
+}
