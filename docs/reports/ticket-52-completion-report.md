@@ -4,7 +4,7 @@
 
 - 分支：`ticket/52-entity-guard`
 - Worktree：`/home/shuora/.cache/msf-agent/wt/52`
-- 基线：`integration/mybatis-sql-formatter` 开工 tip `c035ba2`；review 修复后再次 fetch 并合入最新 integration tip `b1ff94e`（包含任务指定的 `86172b8` 与后续 `0eb1a49`；本地合并提交 `120341b`、`2c7c4d4`）。
+- 基线：`integration/mybatis-sql-formatter` 开工 tip `c035ba2`；review 修复后再次 fetch 并合入最新 integration tip `b2bd907`（包含任务指定的 `86172b8` 与后续 `0eb1a49`、`b1ff94e`；本地合并提交 `120341b`、`2c7c4d4`、`e70bd0d`）。
 - 代码提交：
   - `8ff74f7` — `feat(#52): decode operator entities before the SQL engine and restore original spelling on backfill`
   - `09717c9` — `fix(#52): preserve second-level escapes verbatim and cover the Oracle 988 fixture on IU`
@@ -12,6 +12,7 @@
   - `df30444` — `fix(#52): isolate Guard decode failures and clarify token reuse`
   - `120341b` — merge `integration/mybatis-sql-formatter`（tip `0eb1a49`）into `ticket/52-entity-guard`
   - `2c7c4d4` — merge `integration/mybatis-sql-formatter`（tip `b1ff94e`）into `ticket/52-entity-guard`
+  - `e70bd0d` — merge `integration/mybatis-sql-formatter`（tip `b2bd907`）into `ticket/52-entity-guard`
   - 本报告所在提交是本票最后一个提交；未 push。
 - 状态：SQL engine 前只把可解码运算符实体 `&lt;` / `&gt;` / 裸 `&amp;` 解码为 `<` / `>` / `&`；Guard 先解析 masked 侧用于解码，再解析重建后的 engine-facing island 以产出 `ParsedIsland` 与 per-token 原拼写表；该 `ParsedIsland` 交给 backfill 复用，backfill 不再二次解析 Guard 侧 engine-facing 文本（formatter 输出仍由 backfill 解析锚定）。方言仍来自 IDEA 配置，Guard 不读、不分支任何方言名。
 
@@ -38,8 +39,8 @@ Fresh 命令均使用：
 ./gradlew cleanTest test --no-build-cache --rerun-tasks
 ```
 
-- IC（无 Database Tools，SQL engine 走不可用降级缝）：**404 tests / 0 failures / 0 errors / 75 suites**。
-- IU（`-PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6`，Database Tools 与真实 SQL formatter 可用）：**404 tests / 2 failures / 0 errors / 75 suites**。
+- IC（无 Database Tools，SQL engine 走不可用降级缝）：**405 tests / 0 failures / 0 errors / 75 suites**。
+- IU（`-PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6`，Database Tools 与真实 SQL formatter 可用）：**405 tests / 2 failures / 0 errors / 75 suites**。
 - IU 本轮残留 2 个失败，与第一次交付基线记录中的 Undo / detached XML fragment 布局问题一致，不是 #52 review 修复引入的回归：
   1. `UndoGranularitySpikeTest.testPlatformReformatCode_oneUndoStep_restoresOriginal` — 撤销步数期望 1、实际 2。
   2. `TempXmlFragmentFormatTest.testNestedDynamicTagsMatchRealMapperWithDoctype` — detached XML fragment 与真实 Mapper fragment 的标签换行布局差异。
