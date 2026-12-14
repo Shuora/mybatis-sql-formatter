@@ -83,6 +83,13 @@ class SqlTextMaskerTest {
 
         assertEquals(SqlTextMasker.signature(one), SqlTextMasker.signature(two))
 
+        // The projection covers inline and own-line islands alike; the multi-line mask eligibility
+        // narrowing must not leak single-line SQL through the layout signature.
+        val signature = SqlTextMasker.signature(MAPPER)
+        assertEquals(3, "«SQL_ISLAND»".toRegex().findAll(signature).count())
+        assertFalse(signature.contains("INSERT INTO t"))
+        assertFalse(signature.contains("COL_A"))
+
         val withExtraBlankLine = MAPPER.replace(
             "    <select id=\"find\"",
             "\n    <select id=\"find\"",
@@ -108,6 +115,31 @@ class SqlTextMaskerTest {
         // fragment stay verbatim under the narrowing rule).
         assertFalse(mask.masked.substringBefore("<select").contains("_MsfSql"))
         assertEquals(1, mask.islands.size)
+    }
+
+    @Test
+    fun `nested dynamic labels preserve boundary and restore interiors byte-for-byte`() {
+        val nested = """
+            <mapper namespace="com.example.NestedMapper">
+                <select id="nested" resultType="com.example.User">
+                    SELECT a,
+                           b
+                    <where><if test="x != null">AND a = #{x}</if></where>
+                    ORDER BY a
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val mask = SqlTextMasker.mask(nested)!!
+
+        // Restore must keep every island interior byte-for-byte; tag/comment/CDATA boundaries are
+        // untouched. Only the multi-line SELECT interior is eligible; the inline <if> island and
+        // the single-line ORDER BY island stay verbatim.
+        assertEquals(nested, SqlTextMasker.restore(mask.masked, mask.islands))
+        assertEquals(1, mask.islands.size)
+        assertTrue(mask.masked.contains("AND a = #{x}"))
+        assertTrue(mask.masked.contains("ORDER BY a"))
+        assertEquals(1, mask.boundaries.size)
     }
 
     @Test

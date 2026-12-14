@@ -74,8 +74,8 @@ class WholeFileSqlMaskPerfProbeTest : MybatisPlatformTestBase() {
         val mode = System.getenv("MSF_PERF53_MODE") ?: "probe"
         val lines = original.trimEnd().count { it == '\n' } + 1
         val statements = STATEMENT_OPEN.findAll(original).count()
-        // Issue #53 hit rate: source-block islands captured by the mask on this fixture; inline
-        // single-line islands are deliberately left verbatim (SqlTextMasker narrowing rule).
+        // Issue #53 hit rate: only true multi-line interior islands are captured; inline and
+        // own-line single-line islands stay verbatim (SqlTextMasker narrowing rule).
         val maskedIslands = SqlTextMasker.mask(original)?.islands?.size ?: -1
         val sorted = planMs.sorted()
         val median = sorted[sorted.size / 2]
