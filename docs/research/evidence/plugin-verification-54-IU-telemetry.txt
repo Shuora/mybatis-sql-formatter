@@ -1,9 +1,9 @@
 Plugin ID: io.github.shuora.mybatissqlformatter
 Plugin Version: 0.1.0
-Descriptor parsed in: 223 ms
-Descriptor parsed (raw ms): 223
-Plugin size (bytes): 245986
+Descriptor parsed in: 250 ms
+Descriptor parsed (raw ms): 250
+Plugin size (bytes): 246453
 Verified classes in plugin artifact: 129
-Verification time: 3 m 54 s 868 ms
-Verification time (raw ms): 234868
+Verification time: 4 m 7 s 785 ms
+Verification time (raw ms): 247785
 
