@@ -24,14 +24,15 @@ import io.github.shuora.mybatissqlformatter.selection.FormattingScope
  *    with a short [SqlTextMasker] sentinel before the host sees the body, and restores the captured
  *    interiors after the host laid out the tags; the Regions path never masks.
  *  * **Subtree path** ([FormattingScope.Regions], issue #50): each selected Minimal Complete
- *    Element's block (leading indentation gap included) is handed to the existing host as its own
- *    fragment. Token-anchored backfill adopts the formatter's whitespace only; every anchored
- *    token's text stays verbatim. The backfilled block is spliced back onto its original
+ *    Element's block is de-indented to column 0 before it reaches the existing host, so the
+ *    synthetic wrapper root sees the element as a root child in the same layout level as a
+ *    WholeFile body element. Token-anchored backfill adopts the formatter's relative whitespace
+ *    only; every anchored token's text stays verbatim. The element's original block prefix is then
+ *    restored as a constant indent on every nonblank backfilled line, while the host owns the
+ *    nested relative layout. The backfilled block is spliced back onto its original
  *    `blockStart..blockEnd`, and every byte outside a region is copied untouched. Regions are
  *    processed in document order; replacements are applied to the reassembled text in descending
- *    offset order. The element's original leading gap is preserved by the backfill (it keeps the
- *    original fragment's leading and trailing whitespace), so the subtree path does not reindent
- *    the selected element against the synthetic wrapper root.
+ *    offset order.
  *
  * Pipeline, in order:
  *
@@ -195,11 +196,15 @@ internal class XmlLayerFormatter(
             }
 
             val originalBlock = text.substring(selected.blockStart, selected.blockEnd)
+            val eol = dominantEol(originalBlock)
+            val sourceBlockLf = originalBlock.replace("\r\n", "\n")
+            val sourcePrefix = blockLeadingGap(sourceBlockLf)
+            val bareSource = stripBlockPrefix(sourceBlockLf, sourcePrefix)
 
             var hostThrew = false
             val formattedBlock = FormatPerfTracer.measure("XML_HOST") {
                 try {
-                    host?.formatFragment(originalBlock)
+                    host?.formatFragment(bareSource)
                 } catch (t: Throwable) {
                     hostThrew = true
                     failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
@@ -218,8 +223,11 @@ internal class XmlLayerFormatter(
 
             progress.checkCancelled()
 
+            val formattedLf = formattedBlock.replace("\r\n", "\n")
+            val hostPrefix = blockLeadingGap(formattedLf)
+            val bareFormatted = stripBlockPrefix(formattedLf, hostPrefix)
             val backfill = FormatPerfTracer.measure("XML_BACKFILL") {
-                TokenAnchoredBackfill.backfill(originalBlock, formattedBlock)
+                TokenAnchoredBackfill.backfill(bareSource, bareFormatted)
             }
             if (backfill !is BackfillResult.Success) {
                 val failure = backfill as BackfillResult.Failure
@@ -227,8 +235,10 @@ internal class XmlLayerFormatter(
                 return@forEach
             }
 
-            if (backfill.text != originalBlock) {
-                edits += RegionSlice(selected.blockStart, selected.blockEnd, backfill.text)
+            val restoredLf = restoreBlockPrefix(backfill.text.replace("\r\n", "\n"), sourcePrefix)
+            val restoredBlock = restoredLf.replace("\n", eol)
+            if (restoredBlock != originalBlock) {
+                edits += RegionSlice(selected.blockStart, selected.blockEnd, restoredBlock)
             }
         }
 
@@ -244,6 +254,33 @@ internal class XmlLayerFormatter(
     private data class RegionSlice(val start: Int, val end: Int, val replacement: String)
 
     private fun dominantEol(text: String): String = if (text.contains("\r\n")) "\r\n" else "\n"
+
+    /** Leading indentation on the first nonblank line; any preceding line break belongs to the surrounding document. */
+    private fun blockLeadingGap(block: String): String {
+        val first = block.indexOfFirst { !it.isWhitespace() }
+        if (first < 0) return ""
+        val before = block.substring(0, first)
+        return before.substringAfterLast('\n', before)
+    }
+
+    /** Removes a block's base indentation from every nonblank line, leaving nested relative indentation for the host. */
+    private fun stripBlockPrefix(block: String, prefix: String): String =
+        block.split("\n").joinToString("\n") { line ->
+            when {
+                line.isBlank() -> line
+                prefix.isEmpty() -> line
+                line.startsWith(prefix) -> line.removePrefix(prefix)
+                else -> line.trimStart()
+            }
+        }
+
+    /** Restores the selected block's original base indentation without changing the host-owned nested relative layout. */
+    private fun restoreBlockPrefix(block: String, prefix: String): String {
+        if (prefix.isEmpty()) return block
+        return block.split("\n").joinToString("\n") { line ->
+            if (line.isBlank()) line else prefix + line
+        }
+    }
 
     /**
      * Leading gap between the root open tag and the first formatted unit: one line break plus
