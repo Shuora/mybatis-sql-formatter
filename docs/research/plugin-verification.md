@@ -219,3 +219,28 @@ docs/research/evidence/plugin-verification-54-IU-telemetry.txt
 docs/research/evidence/plugin-verification-54-deprecated-usages.txt
 docs/research/evidence/plugin-verification-54-structure-warnings.txt
 ```
+
+## 12. Issue #57 打包记录（0.3.0，2026-12-15）
+
+本轮只出包，未重跑 `verifyPlugin`（#57 未改动 `plugin.xml` 的描述符、依赖声明或 API 使用面：
+新增的 `xml/XmlTagScan.kt` 是纯 Kotlin 内部对象，`MapperXmlFormatter` 只是多了一个默认参数，
+`ReformatCodeEntryListener` 多传一个构造参数。§11 的 0.1.0 口径 verifier 结论仍然适用，待 0.3.0
+正式发版前再跑一次即可）。
+
+- 版本：`gradle.properties` 的 `version` 与 `pluginVersion` 同时改到 `0.3.0`（前者决定 zip 名，
+  后者写进 `plugin.xml <version>`）；`build.gradle.kts` 的 change-notes 增加 0.3.0 条目。
+- 命令：`./gradlew buildPlugin --no-configuration-cache --rerun-tasks`（配置缓存会让版本串失效，
+  故禁用并强制重跑）。结果 **BUILD SUCCESSFUL**。
+- 产物：`build/distributions/mybatis-sql-formatter-0.3.0.zip`
+  - 字节数 **268,938**
+  - SHA-256 `79e2b40f82424aeb4549b233a0e7a7c3df66d0d29f0863334f466c969a6c76c9`
+  - 结构：`mybatis-sql-formatter/lib/mybatis-sql-formatter-0.3.0.jar`（293,259 字节）+ 目录项，共 3 项
+  - `META-INF/plugin.xml` 内 `<version>0.3.0</version>`、`<idea-version since-build="262" />`，
+    change-notes 首条为 0.3.0；jar 内含新增的 `xml/XmlTagScan.class`、
+    `sql/SqlIslandReformer$BoundaryForm.class`
+- 交付副本：`C:\Users\11098\Doubao\chats\2026-12-14\mybatis-sql-formatter-0.3.0.zip`（与上面同一文件，
+  两侧 SHA-256 一致）。
+- 与 0.2.0 的对比：`259,505` → `268,938` 字节（+9,433），增量来自 `XmlTagScan`、两阶段哨兵与
+  收敛逻辑、新增回归与 golden 测试资源（测试资源不进 jar，jar 内 +~9 KB）。
+- 测试口径：IC 417/0 红、IU 417/2 红（两红均为 #54 tip 既有基线，见
+  `docs/research/issue-57-tag-scan.md` §7 的 A/B 复验）。

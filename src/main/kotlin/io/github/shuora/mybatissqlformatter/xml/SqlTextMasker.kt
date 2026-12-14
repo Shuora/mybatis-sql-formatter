@@ -146,16 +146,16 @@ internal object SqlTextMasker {
         val builder = StringBuilder(text.length)
         var cursor = 0
         while (cursor < text.length) {
-            val open = STATEMENT_OPEN.find(text, cursor) ?: break
-            if (open.value.endsWith("/>")) {
-                cursor = open.range.last + 1
+            val open = XmlTagScan.findStatementOpen(text, cursor) ?: break
+            if (open.selfClosing) {
+                cursor = open.endExclusive
                 continue
             }
-            val tag = open.groupValues[1].lowercase()
-            val close = matchClose(text, tag, open.range.last + 1) ?: return null
-            builder.append(text, cursor, open.range.first)
-            builder.append(text, open.range.first, open.range.last + 1)
-            val body = text.substring(open.range.last + 1, close.first)
+            val tag = open.name.lowercase()
+            val close = matchClose(text, tag, open.endExclusive) ?: return null
+            builder.append(text, cursor, open.start)
+            builder.append(text, open.start, open.endExclusive)
+            val body = text.substring(open.endExclusive, close.first)
             builder.append(walkBody(body, minIslandLength, requireMultiLine, replacer) ?: return null)
             builder.append(text, close.first, close.second + 1)
             cursor = close.second + 1
@@ -196,21 +196,21 @@ internal object SqlTextMasker {
                 }
 
                 body.startsWith("<", i) -> {
-                    val match = OPEN_TAG.find(body, i) ?: return null
-                    if (match.range.first != i) return null
-                    if (match.value.endsWith("/>")) {
-                        builder.append(match.value)
-                        i = match.range.last + 1
+                    // Issue #57: quote-aware — `test="…length > 0"` must not end the tag at the `>`.
+                    val tag = XmlTagScan.openTagAt(body, i) ?: return null
+                    if (tag.selfClosing) {
+                        builder.append(body, i, tag.endExclusive)
+                        i = tag.endExclusive
                         continue
                     }
-                    val close = matchClose(body, match.groupValues[1], match.range.last + 1) ?: return null
+                    val close = matchClose(body, tag.name, tag.endExclusive) ?: return null
                     val children = walkBody(
-                        body.substring(match.range.last + 1, close.first),
+                        body.substring(tag.endExclusive, close.first),
                         minIslandLength,
                         requireMultiLine,
                         replacer,
                     ) ?: return null
-                    builder.append(body, i, match.range.last + 1)
+                    builder.append(body, i, tag.endExclusive)
                     builder.append(children)
                     builder.append(body, close.first, close.second + 1)
                     i = close.second + 1
@@ -260,31 +260,21 @@ internal object SqlTextMasker {
         var depth = 1
         var cursor = from
         val closeRegex = Regex("</" + Regex.escape(tagName) + """\s*>""", RegexOption.IGNORE_CASE)
-        val openRegex = Regex("<" + Regex.escape(tagName) + """\b[^>]*>""", RegexOption.IGNORE_CASE)
         while (cursor < text.length) {
             val close = closeRegex.find(text, cursor) ?: return null
-            val open = openRegex.find(text, cursor)
-            if (open == null || close.range.first < open.range.first) {
+            // Issue #57: the nested open of the same name is recognised with the quote rule too.
+            val openEnd = XmlTagScan.nextOpenEnd(text, tagName, cursor)
+            if (openEnd == null || close.range.first < openEnd) {
                 depth--
                 if (depth == 0) return close.range.first to close.range.last
                 cursor = close.range.last + 1
             } else {
                 depth++
-                cursor = open.range.last + 1
+                cursor = openEnd
             }
         }
         return null
     }
 
     private const val SENTINEL_WIDTH = 4
-
-    private val STATEMENT_OPEN = Regex(
-        """<(select|insert|update|delete|sql)\b[^>]*>""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    private val OPEN_TAG = Regex(
-        """<([A-Za-z_][\w:.-]*)([^>]*?)(/?)>""",
-        RegexOption.IGNORE_CASE,
-    )
 }

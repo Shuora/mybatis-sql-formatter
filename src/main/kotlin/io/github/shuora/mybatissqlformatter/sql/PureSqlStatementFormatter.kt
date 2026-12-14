@@ -8,6 +8,7 @@ import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 import io.github.shuora.mybatissqlformatter.selection.MapperTopLevelElements
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
 import io.github.shuora.mybatissqlformatter.style.XmlCodeStyle
+import io.github.shuora.mybatissqlformatter.xml.XmlTagScan
 
 /**
  * SQL Layer after the XML Layer laid out the final tag layout (ADR-0023 §2, spec #42 §"切分只按 XML 结构").
@@ -553,31 +554,31 @@ class PureSqlStatementFormatter(
         val regions = mutableListOf<Region>()
         var cursor = 0
         while (cursor < text.length) {
-            val match = STATEMENT_OPEN.find(text, cursor) ?: break
+            // Issue #57: quote-aware scan — a raw `>` inside `test="…length > 0"` must not end the tag.
+            val open = XmlTagScan.findStatementOpen(text, cursor) ?: break
 
-            if (match.value.endsWith("/>")) {
-                val next = match.range.last + 1
+            if (open.selfClosing) {
                 regions += Region(
-                    openStart = match.range.first,
-                    bodyStart = next,
-                    bodyEnd = next,
+                    openStart = open.start,
+                    bodyStart = open.endExclusive,
+                    bodyEnd = open.endExclusive,
                     closeValue = "",
-                    closeEnd = next,
+                    closeEnd = open.endExclusive,
                     body = "",
                     selfClosing = true,
-                    tagName = match.groupValues[1].lowercase(),
+                    tagName = open.name.lowercase(),
                 )
-                cursor = next
+                cursor = open.endExclusive
                 continue
             }
 
-            val tagName = match.groupValues[1].lowercase()
-            val closeTag = closeTagRegex(tagName).find(text, match.range.last + 1) ?: break
-            val bodyStart = match.range.last + 1
+            val tagName = open.name.lowercase()
+            val closeTag = closeTagRegex(tagName).find(text, open.endExclusive) ?: break
+            val bodyStart = open.endExclusive
             val bodyEnd = closeTag.range.first
             val body = text.substring(bodyStart, bodyEnd)
             regions += Region(
-                openStart = match.range.first,
+                openStart = open.start,
                 bodyStart = bodyStart,
                 bodyEnd = bodyEnd,
                 closeValue = closeTag.value,
@@ -647,12 +648,12 @@ class PureSqlStatementFormatter(
                 }
 
                 body.startsWith("<", i) -> {
-                    val match = OPEN_TAG.find(body, i) ?: return null
-                    if (match.range.first != i) return null
-                    val tagName = match.groupValues[1]
-                    val openEndRel = match.range.last + 1
-                    if (match.value.endsWith("/>")) {
-                        nodes += SideNode.Markup(IntRange(abs(i), abs(match.range.last)))
+                    // Issue #57: quote-aware — `test="…length > 0"` must not end the tag at the `>`.
+                    val tag = XmlTagScan.openTagAt(body, i) ?: return null
+                    val tagName = tag.name
+                    val openEndRel = tag.endExclusive
+                    if (tag.selfClosing) {
+                        nodes += SideNode.Markup(IntRange(abs(i), abs(openEndRel - 1)))
                         i = openEndRel
                         continue
                     }
@@ -690,17 +691,17 @@ class PureSqlStatementFormatter(
         var depth = 1
         var cursor = from
         val closeRegex = Regex("</" + Regex.escape(tagName) + """\s*>""", RegexOption.IGNORE_CASE)
-        val openRegex = Regex("<" + Regex.escape(tagName) + """\b[^>]*>""", RegexOption.IGNORE_CASE)
         while (cursor < body.length) {
             val close = closeRegex.find(body, cursor) ?: return null
-            val open = openRegex.find(body, cursor)
-            if (open == null || close.range.first < open.range.first) {
+            // Issue #57: the nested open of the same name is recognised with the quote rule too.
+            val openEnd = XmlTagScan.nextOpenEnd(body, tagName, cursor)
+            if (openEnd == null || close.range.first < openEnd) {
                 depth--
                 if (depth == 0) return close.range.first to close.range.last
                 cursor = close.range.last + 1
             } else {
                 depth++
-                cursor = open.range.last + 1
+                cursor = openEnd
             }
         }
         return null
@@ -708,13 +709,6 @@ class PureSqlStatementFormatter(
 
     private companion object {
         private const val PHASE_SQL_ISLANDS = "Formatting SQL islands"
-
-        private val STATEMENT_OPEN = Regex(
-            """<(select|insert|update|delete|sql)\b[^>]*>""",
-            RegexOption.IGNORE_CASE,
-        )
-
-        private val OPEN_TAG = Regex("""<([A-Za-z_][\w:.-]*)([^>]*?)(/?)>""", RegexOption.IGNORE_CASE)
 
         private fun closeTagRegex(name: String): Regex =
             Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)

@@ -191,6 +191,10 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
                     xmlHost = PlatformXmlFragmentHost(project, failureSink),
                     failureSink = failureSink,
                     progress = progress,
+                    // Issue #57: the delivered entry converges, so a second Reformat Code on an
+                    // already-formatted mapper is a no-op even where the platform formatter's
+                    // margin-clamped alignment needs one more pass to settle.
+                    convergeToFixedPoint = true,
                 )
             // The scope-aware six-arg seam receives the resolved [scope]; the legacy four-arg test
             // fakes keep working through the WholeFile delegation inside the stored-progress path.

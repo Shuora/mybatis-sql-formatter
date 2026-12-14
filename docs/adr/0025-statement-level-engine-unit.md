@@ -34,7 +34,7 @@ SQL Layer 先把同一语句元素的岛按**语句边界**分组，每组作为
 ### 2. 多岛语句用边界哨兵组装成一段完整语句
 
 - 岛之间插入 `__MSFSTMTBOUND_<i>__`（`i` 从 1 起），`assemble` 用换行包裹哨兵，拼成一段**以语句关键字开头、结构完整**的文本喂引擎一次。
-- **哨兵必须是标识符形，不能是注释形**：注释形 `/*__MSFSTMTBOUND_n__*/` 会让 `name =   #{name}` 的双空格不再被收敛（实测），标识符形才让 formatter 把它当成一个普通 token 参与排版。代价是理论上可能与真实 SQL 撞名——因此进入组装前先做 `BOUNDARY_PREFIX` 碰撞检查，撞上就降级（§4）。
+- **哨兵默认是标识符形，但标识符形会毒化 formatter 的解析**（issue #57 修订）：注释形 `/*__MSFSTMTBOUND_n__*/` 会让 `name =   #{name}` 的双空格不再被收敛（实测），所以默认仍是标识符形。但标识符落在“需要表达式”的位置（`and h.scr_code in` + `<foreach/>` 提供的 `(`、`… =` + 占位符）本身就是**硬语法错误**，一条长语句因此会被平台 formatter 判为不可解析，**只排一半、剩下一大段原样返回**——真实 1038 行 mapper 的 `<where>` 之后整段（`group by … ) i`、`on …`、5 个 `left join`）就是这样保持源码布局的。修订后的策略（§6）是：默认标识符形；只有当“带结构的岛（>1 行且含 `(`）回来时一点排版都没变”才判定该语句丢失解析，改用注释形重排同一组岛。
 - 组装文本仍走完整的前置管线：`normalizeIslandForEngine`（去本岛公共缩进）→ `PlaceholderGuard.mask`（`#{}` / `${}`）→ `EntityGuard.decode`（可解码运算符实体）。遮罩与实体拼写表仍**按岛**持有。
 
 ### 3. 回填仍按岛、按 token
@@ -54,16 +54,51 @@ SQL Layer 先把同一语句元素的岛按**语句边界**分组，每组作为
 | 任一岛 normalize 为空、Entity Guard 抛异常 | `FAILED`：该语句所有岛返回 `null`，报 `ENTITY_GUARD_FAILED` / 对应类别 |
 | 引擎 `Unavailable` | 该语句所有岛返回 `null`，按 `categoryFor(reason)` 上报 |
 | 哨兵未在格式化结果中存活 | `SQL_PARSE_FAILED` + 整语句保留原文（不做部分切分） |
+| 语句被判为“丢失解析”（§6） | 用注释形哨兵对同一组岛重排一次；仍切不开则退回标识符形结果 |
 
 ### 5. 分块与取消
 
 - 引擎输入按 `ENGINE_BATCH_SIZE = 8`（语句数）分块；`BatchedSqlIslandEngine` 走 `formatBatch`，其余引擎逐条 `formatIsland`。
 - `checkpoint()` 在每块前触发一次，并在每条语句合并回填前再触发一次——语句级单位让 checkpoint 变粗，取消语义靠这两处保住（ADR-0018 的可取消契约不变）。
 
+## 6. 修订（issue #57，0.3.0）
+
+三个洞都在“语句级组装”这件事的边界上，一起补：
+
+**6.1 开口标签扫描不认引号，尾段从未真正进入引擎**
+
+切分岛、找语句开口、深度匹配闭合都用了 `[^>]*>`。属性值里的裸 `>`（`<if test="bsflagList != null and bsflagList.length > 0">`，真实文件 143/212/218/224/268/398/437/443 行）会让标签提前结束，剩余 ` 0">` 被当成 SQL 文本切进岛，装配出的语句不再可解析 —— 平台 formatter 从该点起整段放弃排版。新增 `xml/XmlTagScan.kt`（引号感知扫描：`"`/`'` 都定界，只有引号外的 `>` 结束标签），三处调用改用它，两个正则删除。这是本票的**主因**。
+
+**6.2 标识符哨兵毒化解析 → 退化为注释形哨兵**
+
+即使标签扫描修好，尾段仍平：岛边界落在“需要表达式”的位置时，标识符哨兵本身是硬语法错误。同一段文本用不同哨兵实测（`ext` 派生表体的相对缩进）：
+
+| 哨兵 | 相对缩进 |
+|---|---|
+| 标识符 `__MSFSTMTBOUND_n__` | **0（平）** |
+| 块注释 `/*__MSFB_n__*/` | **+11** |
+| 行注释 `-- __MSFB_n__` | +11 |
+| 空注释 `/**/` | +11 |
+| 无哨兵 | +11 |
+
+因此：默认标识符形（对短片段收敛空白更好，`dynamic-foreach-open-close` 锁定）；当且仅当该语句“整体有变化、但某个带结构的岛（>1 行且含 `(`）回来时一点排版都没变”时，判定 formatter 丢了这条语句，用注释形对同一组岛**再排一次**并采用其结果。已排好的文件（引擎输出 == 组装输入）第一步就返回，不会触发重排；短岛（单行或无括号）不触发。
+重排**只做一轮**：真实文件 160–181 那段里有 5 个 join，逃逸轮把排版机会花在前 4 个上，第 5 个
+（`left join (select oomc…` / `) q on …`）仍然平 —— 已在 `issue-57-tag-scan.md` §5 记为残留。
+多轮重排（每轮以上一轮的回填结果重新组装）会再翻一倍引擎调用，本票未做。
+
+**6.3 平台 formatter 的排版不是不动点 → 交付入口收敛**
+
+本票在真实文件上测到：select 列表撞 margin 时，`as` 的对齐列第二遍移动 6 个字符、第三遍才稳定（`ord568-p1.xml` vs `p2`）。契约要求“已排好文本幂等”，所以 `MapperXmlFormatter.convergeToFixedPoint`（由 `ReformatCodeEntryListener` 打开）在“还在动就再排一遍”上循环，上限 3 遍；干净文件仍只跑一遍。默认关闭，语言层 seam 与记录型 fake 保持单遍语义（它们观察的是“一岛一次引擎调用”，收敛会把计数翻倍）——收敛是**交付入口**的属性。
+
+打开它的地方只有两处：生产入口 `ReformatCodeEntryListener`，以及两个“描述用户实际所见”的平台
+测试（`DynamicStatementPlatformTest`、`IdempotencyPlatformTest` 的 `chainedFormatter()`）。后者原本
+走单遍链路，会让 golden 录到“单遍输出”（`h.mkt_code  =`）而交付给用户的是收敛输出
+（`h.mkt_code =`），二者不一致；改成与生产同参后，golden 与三遍幂等断言描述的是同一个配置。
+
 ## 替代方案
 
 - **继续逐岛喂引擎，靠“片段补全”伪造语句头**（在片段前拼 `select 1 from ...` 之类）：会把不属于源码的 token 带进 token 锚定回填，锚定失败后只能整岛保留，收益不确定；且伪造语句头会改变 formatter 的子句识别。否决。
-- **用注释形哨兵**（`/*...*/`）：不改变 token 流、更“透明”，但实测会让 `name =   #{name}` 的双空格不被收敛，等于把一处压平换成另一处脏输出。否决。
+- **用注释形哨兵**（`/*...*/`）作为唯一形态：不改变 token 流、更“透明”，但实测会让 `name =   #{name}` 的双空格不被收敛，等于把一处压平换成另一处脏输出。改为 #57 的**逃逸形态**（§6），不进默认路径。否决它作默认。
 - **按“一个语句元素 = 一个语句”组装**：`<selectKey>` 场景把两条语句拼成一段，`INSERT` / `INTO ...` 被拆行。否决。
 - **整文件拼成一条语句喂引擎**：跨 `</select>` / `<if>` 边界的多语句会互相影响，且与选区（Regions）路径的“只排 scope 内岛”冲突。否决。
 - **不做（接受压平）**：用户已在真实 988 行 Oracle Mapper 上判定不可接受。否决。
@@ -83,7 +118,9 @@ SQL Layer 先把同一语句元素的岛按**语句边界**分组，每组作为
 
 ## 测试指向
 
-- `dynamic/DynamicStatementPlatformTest`：`CASES` 新增 `dynamic-include-derived-table`（`<include/>` 之后的派生表），断言真实链路 golden、三遍幂等、token/属性守恒、边界标签字节守恒。
+- `dynamic/DynamicStatementPlatformTest`：`CASES` 新增 `dynamic-include-derived-table`（`<include/>` 之后的派生表）与 `dynamic-where-tail-derived-table`（#57：`<where>` 之后的 `group by … ) i` + `on …` + 5 个 `left join`，含属性带裸 `>` 的 `<if>` 与 `<foreach open="(">`），断言真实链路 golden、三遍幂等、token/属性守恒、边界标签字节守恒。
+- `dynamic/TailDerivedTableRegressionTest`（#57）：同一 fixture 的结构断言——派生表体相对缩进、`left join (` 各自成行且不粘在上一行 `) ext` 之后、`) i` 后的 `on` 续行深于 `group by`、二三遍字节稳定。
+- `xml/XmlTagScanTest`（#57）：引号感知扫描的单元锁（裸 `>`、` 0">` 残片不成标签、自闭合、语句标签过滤、深度匹配）。
 - `combination/XmlFirstSegmentFormattingTest`、`sql/PlaceholderPreservationTest`、`progress/FormatProgressPureTest`：记录型测试改用 `SqlIslandReformer.splitStatementInput` 观察岛，保留“按文档序、无标签/OGNL 泄漏、岛首行不落基列”的原意。
 - `progress/FormatProgressCancelPlatformTest`：语句级 checkpoint 后仍可取消。
 - 证据与三段 dump：`docs/research/issue-55-derived-table-indent.md`。

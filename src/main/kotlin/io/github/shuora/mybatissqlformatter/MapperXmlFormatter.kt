@@ -68,6 +68,18 @@ open class MapperXmlFormatter(
     private val failureSink: FailureSink = FailureSink.NONE,
     private val progress: FormatProgress = FormatProgress.NONE,
     private val maskSqlText: Boolean = true,
+    /**
+     * Issue #57: repeat a pass while the text still moves, so the output this class returns is a
+     * fixed point of its own chain. The platform SQL formatter's layout is not always one: a select
+     * list whose `as` column is clamped at the right margin moves that column again once the text it
+     * produced is formatted a second time (measured on a real 1038-line mapper, six columns, stable
+     * on the third pass). A second `Reformat Code` would then edit the document again.
+     *
+     * Only the production entry turns this on. Test seams and recording fakes stay single-pass on
+     * purpose: they observe "one island, one engine call", and a converging chain would double every
+     * count. Convergence is a property of the delivered entry, not of the unit seam.
+     */
+    private val convergeToFixedPoint: Boolean = false,
 ) {
     open fun format(text: String, xmlStyle: XmlCodeStyle, sqlStyle: SqlCodeStyle): String =
         format(text, xmlStyle, sqlStyle, sqlStatementFormatter)
@@ -111,6 +123,24 @@ open class MapperXmlFormatter(
         scope: FormattingScope,
     ): String {
         if (!FormatPerfTracer.measure("DETECT") { MapperXmlDetector.isMapperXml(text) }) return text
+        return converge(
+            { input -> formatOnce(input, xmlStyle, sqlStyle, sqlStatementFormatter, progress, scope) },
+            text,
+            // See [convergeToFixedPoint]: the platform formatter's own layout is not always a fixed
+            // point, so the production entry keeps formatting while the text still moves. A clean
+            // file costs exactly one pass; only text that still moves pays for another.
+            enabled = convergeToFixedPoint && sqlStatementFormatter != null && xmlHost != null,
+        )
+    }
+
+    private fun formatOnce(
+        text: String,
+        xmlStyle: XmlCodeStyle,
+        sqlStyle: SqlCodeStyle,
+        sqlStatementFormatter: PureSqlStatementFormatter?,
+        progress: FormatProgress,
+        scope: FormattingScope,
+    ): String {
         // XML step first (ADR-0023 §2, superseding ADR-0010 §5): the XML Layer produces the final
         // tag, attribute and blank-line layout, keeping SQL token text opaque. The SQL step then
         // runs on that XML-layer result and replaces only the SQL text segment of eligible Pure
@@ -123,5 +153,22 @@ open class MapperXmlFormatter(
         } else {
             sqlStatementFormatter.formatAfterXml(afterXml, text, sqlStyle, xmlStyle, progress, scope)
         }
+    }
+
+    private fun converge(formatPass: (String) -> String, text: String, enabled: Boolean): String {
+        val first = formatPass(text)
+        if (!enabled) return first
+        var current = first
+        repeat(MAX_CONVERGENCE_PASSES - 1) {
+            val next = formatPass(current)
+            if (next == current) return current
+            current = next
+        }
+        return current
+    }
+
+    private companion object {
+        /** Upper bound on the convergence passes; three is the observed bound on real mappers. */
+        const val MAX_CONVERGENCE_PASSES = 3
     }
 }
