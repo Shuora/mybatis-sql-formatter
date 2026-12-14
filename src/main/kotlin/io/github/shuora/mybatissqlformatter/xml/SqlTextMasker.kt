@@ -121,11 +121,16 @@ internal object SqlTextMasker {
      * Layout-neutrality projection: island interiors become [ISLAND_MARKER], everything else —
      * boundary whitespace, tags, attributes, comments, CDATA, placeholders, entities and blank
      * inter-tag lines — stays verbatim.
+     *
+     * @return the projection, or `null` when the structural carve cannot balance an element.
+     *   Callers must treat `null` as an explicit gate failure: silently falling back to the
+     *   original text would compare original against original and hide a carve failure as a green
+     *   neutrality result.
      */
-    fun signature(text: String): String =
+    fun signature(text: String): String? =
         transform(text, 0, requireMultiLine = false) { leading, _, trailing ->
             leading + ISLAND_MARKER + trailing
-        } ?: text
+        }
 
     private fun sentinel(slot: Int): String =
         SENTINEL_PREFIX + slot.toString().padStart(SENTINEL_WIDTH, '0') + SENTINEL_SUFFIX

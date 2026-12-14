@@ -146,11 +146,8 @@ class PureSqlStatementFormatter(
     private fun resolveScopeRanges(xmlText: String, scope: FormattingScope): List<IntRange> {
         if (scope !is FormattingScope.Regions) return emptyList()
         val postElements = MapperTopLevelElements.parse(xmlText) ?: return emptyList()
-        val byId = postElements.filter { it.id != null }.groupBy { it.name to it.id!! }
-        val unnamed = postElements.filter { it.id == null }.groupBy { it.name }
         return scope.elements.mapNotNull { selected ->
-            val match = selected.key.id?.let { byId[selected.key.name to it]?.firstOrNull() }
-                ?: unnamed[selected.key.name]?.getOrNull(selected.key.unnamedOrdinal - 1)
+            val match = MapperTopLevelElements.findByKey(postElements, selected.key)
             if (match == null) {
                 failureSink.onFailure(
                     FailureCategory.BACKFILL_MISMATCH,

@@ -81,11 +81,13 @@ class SqlTextMaskerTest {
         val one = MAPPER
         val two = MAPPER.replace("SELECT id, name", "SELECT id, name /* a completely different comment */")
 
-        assertEquals(SqlTextMasker.signature(one), SqlTextMasker.signature(two))
+        val signatureOne = checkNotNull(SqlTextMasker.signature(one))
+        val signatureTwo = checkNotNull(SqlTextMasker.signature(two))
+        assertEquals(signatureOne, signatureTwo)
 
         // The projection covers inline and own-line islands alike; the multi-line mask eligibility
         // narrowing must not leak single-line SQL through the layout signature.
-        val signature = SqlTextMasker.signature(MAPPER)
+        val signature = checkNotNull(SqlTextMasker.signature(MAPPER))
         assertEquals(3, "«SQL_ISLAND»".toRegex().findAll(signature).count())
         assertFalse(signature.contains("INSERT INTO t"))
         assertFalse(signature.contains("COL_A"))
@@ -94,7 +96,25 @@ class SqlTextMaskerTest {
             "    <select id=\"find\"",
             "\n    <select id=\"find\"",
         )
-        assertTrue(SqlTextMasker.signature(one) != SqlTextMasker.signature(withExtraBlankLine))
+        val signatureExtra = checkNotNull(SqlTextMasker.signature(withExtraBlankLine))
+        assertTrue(signatureOne != signatureExtra)
+    }
+
+    @Test
+    fun `signature returns null on unbalanced nested element instead of falling back to source`() {
+        // A carve failure must be explicit: if signature silently returned the original text, the
+        // neutrality gate could compare original against original and report green despite the
+        // statement/where/if nesting not being balanced.
+        val malformed = """
+            <mapper namespace="com.example.MalformedMapper">
+                <select id="bad">
+                    SELECT a
+                    <where><if test="x != null">AND a = #{x}</if>
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        assertNull(SqlTextMasker.signature(malformed))
     }
 
     @Test
