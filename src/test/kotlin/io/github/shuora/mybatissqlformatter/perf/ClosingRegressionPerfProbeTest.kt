@@ -10,6 +10,7 @@ import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.selection.FormattingScope
+import io.github.shuora.mybatissqlformatter.selection.MapperElement
 import io.github.shuora.mybatissqlformatter.selection.MapperTopLevelElements
 import io.github.shuora.mybatissqlformatter.selection.SelectionResolver
 import io.github.shuora.mybatissqlformatter.spike.SpikeMetrics
@@ -25,7 +26,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
-import java.nio.file.Path
 
 /**
  * Issue #54 closing regression performance probe over the de-sensitized 988-line Oracle-shaped
@@ -43,12 +43,12 @@ import java.nio.file.Path
  *     `XML_HOST` / `XML_REFORMAT` / `XML_PSI_CREATE` / `XML_BACKFILL` cumulative milliseconds and
  *     the plan wall median / worst.
  *
- * Measurement policy follows ADR-0018 §perf-gate: the probe hard-asserts only second-pass stability,
- * the resolved scope shape and the token/placeholder conservation of the selected islands. The
- * outside-selection byte invariant is covered by the #50 / #27 platform and seam tests; this probe
- * does not re-assert raw block offsets. The 1 s / 2 s / 6 s product targets are recorded numbers
- * compared on the same machine and IDE, not a brittle wall-clock gate; any miss is recorded
- * honestly in `docs/research/evidence/perf-54-988-*.txt` with the dominant tracer segment.
+ * Measurement policy follows ADR-0018 §perf-gate: the probe hard-asserts second-pass stability,
+ * the resolved scope shape, token/placeholder conservation of the selected islands, and the
+ * issue #50 outside-selection byte invariant for every other top-level fixture element. The 1 s /
+ * 2 s / 6 s product targets are recorded numbers compared on the same machine and IDE, not a
+ * brittle wall-clock gate; any miss is recorded honestly in
+ * `docs/research/evidence/perf-54-988-*.txt` with the dominant tracer segment.
  */
 class ClosingRegressionPerfProbeTest : MybatisPlatformTestBase() {
 
@@ -86,20 +86,23 @@ class ClosingRegressionPerfProbeTest : MybatisPlatformTestBase() {
         val selection = chained(project, maskSqlText = true, sink = sink)
         val selectionResult = measureScope(selection.first, selection.second, scope, original)
 
-        // Debug dump for the closing report; the outside-byte contract itself lives in the #50 / #27 tests.
-        val outElements = MapperTopLevelElements.parse(selectionResult.output)!!
-        val dump = buildString {
-            appendLine("failureReports=${sink.reports}")
-            outElements.filter { it.name == "select" }.forEach {
-                appendLine("select id=${it.id} open=${it.openStart} end=${it.end}")
-            }
-            appendLine("--- original selSuffix_0 ---")
-            appendLine(blockText(original, "selSuffix_0"))
-            appendLine("--- output selSuffix_0 ---")
-            appendLine(blockText(selectionResult.output, "selSuffix_0"))
+        // Issue #50 / spec #49 §8: every top-level element outside the selected Minimal Complete
+        // Element must survive byte-for-byte. This pins the 988-fixture outside-block invariant on
+        // the real platform host; it does not weaken the probe's existing second-pass or token
+        // conservation assertions.
+        val originalElements = MapperTopLevelElements.parse(original)!!
+        val outputElements = MapperTopLevelElements.parse(selectionResult.output)!!
+        val selectedKey = scope.elements.single().key
+        for (originalElement in originalElements) {
+            if (originalElement.key == selectedKey) continue
+            val outputElement = MapperTopLevelElements.findByKey(outputElements, originalElement.key)
+            requireNotNull(outputElement) { "outside element ${originalElement.key} disappeared" }
+            assertEquals(
+                "outside element ${originalElement.key} must remain byte-for-byte unchanged",
+                blockText(original, originalElement),
+                blockText(selectionResult.output, outputElement),
+            )
         }
-        Files.createDirectories(Path.of("build/reports/debug-54"))
-        Files.writeString(Path.of("build/reports/debug-54/regions.txt"), dump)
 
         SpikeMetrics.record(
             selectionResult.toLine(
@@ -218,10 +221,8 @@ class ClosingRegressionPerfProbeTest : MybatisPlatformTestBase() {
     private fun lineOf(text: String, offset: Int): Int =
         text.substring(0, offset).count { it == '\n' } + 1
 
-    private fun blockText(text: String, id: String): String {
-        val el = MapperTopLevelElements.parse(text)!!.first { it.id == id }
-        return text.substring(SelectionResolver.leadingGapStart(text, el.openStart), el.end)
-    }
+    private fun blockText(text: String, el: MapperElement): String =
+        text.substring(SelectionResolver.leadingGapStart(text, el.openStart), el.end)
 
     private class RecordingSink : FailureSink {
         val reports = mutableListOf<FailureCategory>()
