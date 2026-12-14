@@ -436,12 +436,29 @@ class PureSqlStatementFormatter(
         val continuationRel = rawRelative.drop(1)
             .filter { it.isNotBlank() }
             .map { leadingRun(it) }
+        val sliceContinuationCount = sliceLines.count { it.isNotBlank() } - 1
         var relCursor = 0
+        var fallbackReported = false
         val rebuilt = sliceLines.mapIndexed { index, line ->
             when {
                 line.isBlank() -> line
                 index == headIndex -> line
-                relCursor >= continuationRel.size || relCursor >= rawContent.size -> line
+                relCursor >= continuationRel.size || relCursor >= rawContent.size -> {
+                    // The XML host swallowed or added a blank/non-blank continuation line, so the
+                    // slice and the SQL island no longer align line-by-line. Keep the XML slice line
+                    // verbatim (the conservative degrade must not change the output contract), but
+                    // expose the count mismatch as an observable diagnostic instead of leaving the
+                    // drift invisible (issue #51, N5).
+                    if (!fallbackReported) {
+                        fallbackReported = true
+                        EqualShiftDiagnostics.record(
+                            "MSF-EQUAL-SHIFT fallback=continuation-count-mismatch " +
+                                "sliceContinuation=$sliceContinuationCount " +
+                                "rawContinuation=${continuationRel.size}",
+                        )
+                    }
+                    line
+                }
                 else -> {
                     val rel = continuationRel[relCursor]
                     val content = rawContent[relCursor].trimStart()
