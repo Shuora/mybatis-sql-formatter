@@ -73,6 +73,36 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
                     mismatches += "$caseName: protected inventory differs: ${before.mismatches(after).joinToString("; ")}"
                 }
             }
+
+            // Issue #53 acceptance 2/5: the signature projection intentionally ignores island
+            // interiors, so it cannot catch restore-equality or boundary-first-column drift. Run
+            // the pure mask seam over the same input and assert (b) restored interiors are
+            // byte-for-byte equal to the source, and (a) every island's leading gap and sentinel
+            // first column match the source island's indentation. The dynamic-label case
+            // `dynamic-nested-if-where-foreach` is covered by this loop alongside the rest.
+            val mask = SqlTextMasker.mask(input)
+            if (mask != null) {
+                val restored = SqlTextMasker.restore(mask.masked, mask.islands)
+                if (restored != input) {
+                    mismatches += "$caseName: mask/restore did not round-trip the input byte-for-byte"
+                }
+                mask.islands.forEachIndexed { index, interior ->
+                    val sourceAt = input.indexOf(interior)
+                    if (sourceAt < 0) {
+                        mismatches += "$caseName: island $index interior not found in source"
+                        return@forEachIndexed
+                    }
+                    val sentinel = "_MsfSql" + index.toString().padStart(SENTINEL_SLOT_WIDTH, '0') + "_"
+                    val sentAt = mask.masked.indexOf(sentinel)
+                    if (sentAt < 0) {
+                        mismatches += "$caseName: island $index sentinel missing in masked body"
+                        return@forEachIndexed
+                    }
+                    if (indentBefore(input, sourceAt) != indentBefore(mask.masked, sentAt)) {
+                        mismatches += "$caseName: island $index leading gap / first column changed"
+                    }
+                }
+            }
         }
 
         assertTrue(
@@ -84,6 +114,13 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
     private companion object {
         /** Prefix of an unreplaced [SqlTextMasker] island sentinel; must not appear in output. */
         const val SENTINEL_LEAK_MARKER = "_MsfSql"
+        private const val SENTINEL_SLOT_WIDTH = 4
+
+        /** Leading whitespace between the previous line break and [offset] (the first column). */
+        private fun indentBefore(text: String, offset: Int): String {
+            val lineStart = text.lastIndexOf('\n', offset - 1).let { if (it < 0) 0 else it + 1 }
+            return text.substring(lineStart, offset).takeWhile { it.isWhitespace() }
+        }
 
         fun describeDiff(a: String, b: String): String {
             val n = minOf(a.length, b.length)

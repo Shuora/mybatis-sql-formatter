@@ -111,6 +111,31 @@ class SqlTextMaskerTest {
     }
 
     @Test
+    fun `nested dynamic labels preserve boundary and restore interiors byte-for-byte`() {
+        val nested = """
+            <mapper namespace="com.example.NestedMapper">
+                <select id="nested" resultType="com.example.User">
+                    SELECT a,
+                           b
+                    <where><if test="x != null">AND a = #{x}</if></where>
+                    ORDER BY a
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val mask = SqlTextMasker.mask(nested)!!
+
+        // Restore must keep every island interior byte-for-byte; tag/comment/CDATA boundaries are
+        // untouched. Only the multi-line SELECT interior is eligible; the inline <if> island and
+        // the single-line ORDER BY island stay verbatim.
+        assertEquals(nested, SqlTextMasker.restore(mask.masked, mask.islands))
+        assertEquals(1, mask.islands.size)
+        assertTrue(mask.masked.contains("AND a = #{x}"))
+        assertTrue(mask.masked.contains("ORDER BY a"))
+        assertEquals(1, mask.boundaries.size)
+    }
+
+    @Test
     fun `mask is idempotent over a restored document`() {
         val first = SqlTextMasker.mask(MAPPER)!!
         val restored = SqlTextMasker.restore(first.masked, first.islands)!!

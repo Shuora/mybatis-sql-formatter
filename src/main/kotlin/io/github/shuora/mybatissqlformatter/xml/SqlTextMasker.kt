@@ -7,13 +7,13 @@ package io.github.shuora.mybatissqlformatter.xml
  * **Why a mask.** The platform XML formatter parses and reformats the WholeFile body, and its cost
  * on a dense Mapper is dominated by the long SQL text leaves (spec #49 §Problem Statement: the
  * 988-line Oracle Mapper spent 2.1–3.3 s in the XML Layer). Before the XML host sees the body, each
- * eligible source-block SQL island's *interior* is replaced by a short opaque sentinel; after the
+ * eligible multi-line SQL island's *interior* is replaced by a short opaque sentinel; after the
  * host laid out the tags, the captured interiors are restored verbatim. Tags, attributes, comments,
  * CDATA sections, `#{...}` / `${...}` placeholders and entity references outside an island interior
- * are never touched. Inline single-line islands are deliberately left verbatim (see the narrowing
- * note on [walkBody]); this is the spec #49 §7 sanctioned scope reduction, recorded for ADR-0024 /
- * ticket #54 after the layout-neutrality gate showed short sentinels cannot reproduce the host's
- * leaf-width margin wrap for inline leaves.
+ * are never touched. Single-line islands (inline or own-line) are deliberately left verbatim (see the
+ * narrowing note on [walkBody]); this is the spec #49 §7 sanctioned scope reduction, recorded for
+ * ADR-0024 / ticket #54 after the gate showed a sentinel cannot reproduce the host's leaf-width
+ * margin wrap or its incidental text-leaf whitespace collapse.
  *
  * **Boundary whitespace is preserved.** Only the island interior is masked. The island's leading and
  * trailing boundary whitespace stays in place, so the same gap decides inline vs. own-line layout
@@ -45,10 +45,14 @@ package io.github.shuora.mybatissqlformatter.xml
  */
 internal object SqlTextMasker {
 
-    /** Result of [mask]: the masked body and the captured island interiors in document order. */
+    /** Boundary whitespace preserved around one masked island, in document order. */
+    data class IslandBoundary(val leading: String, val trailing: String)
+
+    /** Result of [mask]: the masked body, captured island interiors and their preserved boundaries. */
     data class MaskedDocument(
         val masked: String,
         val islands: List<String>,
+        val boundaries: List<IslandBoundary> = emptyList(),
     )
 
     private const val SENTINEL_PREFIX = "_MsfSql"
@@ -75,13 +79,15 @@ internal object SqlTextMasker {
     fun mask(text: String, minIslandLength: Int = 0): MaskedDocument? {
         if (SENTINEL.containsMatchIn(text) || PLACEHOLDER_SENTINEL.containsMatchIn(text)) return null
         val islands = mutableListOf<String>()
+        val boundaries = mutableListOf<IslandBoundary>()
         var slot = 0
         val masked = transform(text, minIslandLength) { leading, interior, trailing ->
             val mySlot = slot++
             islands += interior
+            boundaries += IslandBoundary(leading, trailing)
             leading + sentinel(mySlot) + trailing
         } ?: return null
-        return MaskedDocument(masked, islands.toList())
+        return MaskedDocument(masked, islands.toList(), boundaries.toList())
     }
 
     /**
@@ -210,16 +216,20 @@ internal object SqlTextMasker {
                         val leadLength = slice.takeWhile { it.isWhitespace() }.length
                         val trailLength = slice.length - slice.trimEnd().length
                         val interior = slice.substring(leadLength, slice.length - trailLength)
-                        // Narrowing rule (spec #49 §7, recorded for ADR-0024 / ticket #54): only a
-                        // source-block island — one whose slice already spans a line break, either
-                        // own-line whitespace or a multi-line interior — is masked. An inline
-                        // single-line island stays verbatim: the real XML host decides inline vs.
-                        // own-line partly from leaf width, and a short sentinel would not reproduce
-                        // that margin wrap; keeping the inline leaf byte-identical reproduces the
-                        // host's decision exactly, which is the layout-neutrality requirement of
-                        // issue #53 acceptance 2.
-                        val sourceBlock = slice.contains('\n')
-                        if (!sourceBlock || interior.length < minIslandLength) {
+                        // Narrowing rule (spec #49 §7, recorded for ADR-0024 / ticket #54): only an
+                        // island whose interior already spans a line break (a true multi-line island)
+                        // is masked. Single-line islands — whether inline or own-line — stay
+                        // verbatim. Two host-driven decisions cannot be reproduced by a short
+                        // sentinel: the host's leaf-width margin wrap, and the incidental whitespace
+                        // collapse it applies to a text leaf. When the SQL engine considers a
+                        // single-line island already canonical it leaves the island text untouched,
+                        // and rebuilding from the masked target slice would otherwise keep the
+                        // original multi-space spacing instead of the host-collapsed spacing an
+                        // unmasked WholeFile run produces. Keeping single-line leaves byte-identical
+                        // reproduces both decisions exactly (issue #53 acceptance 2, layout
+                        // neutrality).
+                        val multiLineInterior = interior.contains('\n')
+                        if (!multiLineInterior || interior.length < minIslandLength) {
                             builder.append(slice)
                         } else {
                             val leading = slice.substring(0, leadLength)
