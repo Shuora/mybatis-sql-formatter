@@ -1,13 +1,13 @@
 package io.github.shuora.mybatissqlformatter.xml
 
 import io.github.shuora.mybatissqlformatter.MapperXmlDetector
-import io.github.shuora.mybatissqlformatter.golden.GoldenCase
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 import io.github.shuora.mybatissqlformatter.test.TestDataPaths
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.file.Files
 
 /**
  * Issue #53 layout-neutrality gate over the whole golden corpus (spec #49 §7: "遮罩必须布局中性";
@@ -30,12 +30,24 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
 
     @Test
     fun testMaskAndUnmaskProduceEqualLayoutSignatureAcrossGoldenCorpus() {
-        val cases = GoldenCase.discover(TestDataPaths.resolve("golden"))
+        // Every golden directory, including the platform-only cases: the signature comparison only
+        // needs the injected XML host and never runs the SQL island engine, so the platform-only
+        // exclusion used by the pure-JUnit GoldenFormatTest does not apply here.
+        val goldenRoot = TestDataPaths.resolve("golden")
+        val inputs = Files.list(goldenRoot).use { stream ->
+            stream.filter { Files.isDirectory(it) }
+                .map { it.resolve("input.xml") }
+                .filter { Files.exists(it) }
+                .toList()
+                .sortedBy { it.parent.fileName.toString() }
+        }
+        assertTrue("no golden inputs discovered under $goldenRoot", inputs.isNotEmpty())
 
         val mismatches = mutableListOf<String>()
-        cases.forEach { case ->
-            val input = case.input
-            myFixture.configureByText("${case.name}.xml", input)
+        inputs.forEach { inputFile ->
+            val caseName = inputFile.parent.fileName.toString()
+            val input = Files.readString(inputFile)
+            myFixture.configureByText("$caseName.xml", input)
             val project = myFixture.project
 
             val unmasked = XmlLayerFormatter(PlatformXmlFragmentHost(project), maskSqlText = false)
@@ -46,10 +58,10 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
             val signatureUnmasked = SqlTextMasker.signature(unmasked)
             val signatureMasked = SqlTextMasker.signature(masked)
             if (signatureUnmasked != signatureMasked) {
-                mismatches += "${case.name}: layout signature differs: ${describeDiff(signatureUnmasked, signatureMasked)}"
+                mismatches += "$caseName: layout signature differs: ${describeDiff(signatureUnmasked, signatureMasked)}"
             }
             if (masked.contains(SENTINEL_LEAK_MARKER)) {
-                mismatches += "${case.name}: island sentinel leaked into the formatted output"
+                mismatches += "$caseName: island sentinel leaked into the formatted output"
             }
             // Mirror GoldenFormatTest: non-mapper / deliberately malformed cases bypass the token
             // inventory conservation gate; mask neutrality for them is already covered by the
@@ -58,7 +70,7 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
                 val before = TokenInventoryCollector.collect(input)
                 val after = TokenInventoryCollector.collect(masked)
                 if (before != after) {
-                    mismatches += "${case.name}: protected inventory differs: ${before.mismatches(after).joinToString("; ")}"
+                    mismatches += "$caseName: protected inventory differs: ${before.mismatches(after).joinToString("; ")}"
                 }
             }
         }
