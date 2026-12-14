@@ -34,11 +34,12 @@ internal object SqlIslandReformer {
         style: SqlCodeStyle,
         sink: FailureSink,
         restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
+        guard: (maskedText: String) -> EntityGuard.GuardedIsland = EntityGuard::decode,
     ): String? {
         val engineRaw = normalizeIslandForEngine(raw)
         if (engineRaw.isBlank()) return ""
         val masked = FormatPerfTracer.measure("SQL_MASK") { PlaceholderGuard.mask(engineRaw) }
-        val guarded = FormatPerfTracer.measure("SQL_ENTITY_GUARD") { EntityGuard.decode(masked.masked) }
+        val guarded = prepareGuarded(masked, sink, guard) ?: return null
         val outcome = try {
             engine.formatIsland(guarded.engineText)
         } catch (t: Throwable) {
@@ -60,8 +61,11 @@ internal object SqlIslandReformer {
         style: SqlCodeStyle,
         sink: FailureSink,
         restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
+        guard: (maskedText: String) -> EntityGuard.GuardedIsland = EntityGuard::decode,
     ): List<String?> {
-        if (engine !is BatchedSqlIslandEngine) return raws.map { reform(engine, it, style, sink, restore) }
+        if (engine !is BatchedSqlIslandEngine) {
+            return raws.map { reform(engine, it, style, sink, restore, guard) }
+        }
 
         val masked = FormatPerfTracer.measure("SQL_MASK") {
             raws.map { raw ->
@@ -69,9 +73,7 @@ internal object SqlIslandReformer {
                 if (engineRaw.isBlank()) null else PlaceholderGuard.mask(engineRaw)
             }
         }
-        val guarded = FormatPerfTracer.measure("SQL_ENTITY_GUARD") {
-            masked.map { entry -> entry?.let { EntityGuard.decode(it.masked) } }
-        }
+        val guarded = masked.map { entry -> entry?.let { prepareGuarded(it, sink, guard) } }
         val outcomes = try {
             engine.formatBatch(guarded.map { it?.engineText ?: "" })
         } catch (t: Throwable) {
@@ -84,8 +86,20 @@ internal object SqlIslandReformer {
         return raws.indices.map { index ->
             val raw = raws[index]
             if (raw.isBlank()) return@map ""
-            reformOutcome(outcomes[index], raw, masked[index]!!, guarded[index]!!, style, sink, restore)
+            val islandGuarded = guarded[index] ?: return@map null
+            reformOutcome(outcomes[index], raw, masked[index]!!, islandGuarded, style, sink, restore)
         }
+    }
+
+    private fun prepareGuarded(
+        masked: PlaceholderGuard.MaskedIsland,
+        sink: FailureSink,
+        guard: (maskedText: String) -> EntityGuard.GuardedIsland,
+    ): EntityGuard.GuardedIsland? = try {
+        FormatPerfTracer.measure("SQL_ENTITY_GUARD") { guard(masked.masked) }
+    } catch (t: Throwable) {
+        sink.onFailure(FailureCategory.ENTITY_GUARD_FAILED, FailureDescriptions.describe(t))
+        null
     }
 
     private fun reformOutcome(

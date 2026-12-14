@@ -37,6 +37,13 @@ enum class FailureCategory {
     BACKFILL_MISMATCH,
 
     /**
+     * The Entity Guard could not tokenize the masked island or prepare its anchor spelling table
+     * before the platform SQL formatter ran. The original island is kept; a sibling island is
+     * still allowed to reform independently.
+     */
+    ENTITY_GUARD_FAILED,
+
+    /**
      * The detached XML fragment host could not produce a formatted fragment: it threw, or it
      * returned no fragment although a host was supplied. The original mapper region is kept.
      */
