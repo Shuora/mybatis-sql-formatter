@@ -204,36 +204,36 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
                     else FormatSession.Result.Changed { document.setText(formatted) }
                 }
                 is FormattingScope.Regions -> {
-                    // Region edits are offsets into the pre-action source. If the platform
-                    // ReformatCode processor moved offsets before this listener ran, the selected
-                    // blocks cannot be anchored: leave the Document untouched and report. Issue #50
-                    // removes the pre-#27 whole-file fallback, which rewrote bytes outside the
-                    // selection (spec #49 §8, acceptance criterion 4).
-                    if (document.text != original) {
-                        failureReporter.report(
-                            fileKey,
-                            FailureCategory.BACKFILL_MISMATCH,
-                            "selection offsets moved before the format ran; regions cannot be anchored, Document left untouched.",
-                        )
-                        FormatSession.Result.Unchanged
+                    // The platform ReformatCode processor applies its own XML layout before this
+                    // listener runs, so the current Document text and offsets usually differ from the
+                    // pre-action snapshot on a fresh mapper. In that case the selected blocks are
+                    // re-located in the current Document by their stable ElementKey; original
+                    // blockStart/blockEnd offsets are never reused against a moved Document. A key
+                    // that matches neither the current Document nor the formatter output leaves the
+                    // Document untouched and reports a mismatch. Issue #50 removes the pre-#27
+                    // whole-file fallback, which rewrote bytes outside the selection (spec #49 §8,
+                    // acceptance criterion 4).
+                    val current = document.text
+                    val edits = if (current == original) {
+                        RegionReplacement.plan(original, formatted, scope)
                     } else {
-                        val edits = RegionReplacement.plan(original, formatted, scope)
-                        when {
-                            edits == null -> {
-                                // Selected elements could not be matched onto the formatted text:
-                                // keep the Document verbatim and report the anchor mismatch. No
-                                // whole-file replacement is scheduled.
-                                failureReporter.report(
-                                    fileKey,
-                                    FailureCategory.BACKFILL_MISMATCH,
-                                    "selected elements could not be anchored onto the formatted Document; " +
-                                        "Document kept verbatim instead of a whole-file replacement.",
-                                )
-                                FormatSession.Result.Unchanged
-                            }
-                            edits.isEmpty() -> FormatSession.Result.Unchanged
-                            else -> FormatSession.Result.Changed { applyRegionEdits(document, edits) }
+                        RegionReplacement.planForCurrent(current, formatted, scope)
+                    }
+                    when {
+                        edits == null -> {
+                            // Selected elements could not be matched onto the current Document or
+                            // the formatted text: keep the Document verbatim and report the anchor
+                            // mismatch. No whole-file replacement is scheduled.
+                            failureReporter.report(
+                                fileKey,
+                                FailureCategory.BACKFILL_MISMATCH,
+                                "selected elements could not be anchored onto the current Document; " +
+                                    "Document kept verbatim instead of a whole-file replacement.",
+                            )
+                            FormatSession.Result.Unchanged
                         }
+                        edits.isEmpty() -> FormatSession.Result.Unchanged
+                        else -> FormatSession.Result.Changed { applyRegionEdits(document, edits) }
                     }
                 }
             }

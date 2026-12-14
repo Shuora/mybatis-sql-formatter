@@ -94,6 +94,41 @@ class RegionReplacementTest {
         assertEquals(manual.toString(), RegionReplacement.apply(ORIGINAL, edits))
     }
 
+    @Test
+    fun `current-document re-anchor locates blocks by ElementKey without reusing original offsets`() {
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
+        val edits = RegionReplacement.planForCurrent(CURRENT, FORMATTED, scope)
+
+        assertNotNull("selected element must match in both current and formatted text", edits)
+        assertEquals(1, edits!!.size)
+
+        val currentSelect = MapperTopLevelElements.parse(CURRENT)!!.first { it.id == "selectById" }
+        assertEquals(
+            "re-anchored edit must own the current Document block, not the pre-action offsets",
+            SelectionResolver.leadingGapStart(CURRENT, currentSelect.openStart),
+            edits[0].start,
+        )
+        assertEquals(currentSelect.end, edits[0].end)
+        val formattedSelect = MapperTopLevelElements.parse(FORMATTED)!!.first { it.id == "selectById" }
+        val formattedBlock = FORMATTED.substring(SelectionResolver.leadingGapStart(FORMATTED, formattedSelect.openStart), formattedSelect.end)
+        assertEquals(formattedBlock, edits[0].replacement)
+
+        val reassembled = RegionReplacement.apply(CURRENT, edits)
+        assertTrue("unselected insertUser block keeps its current-Document bytes", reassembled.contains(blockById(CURRENT, "insertUser")))
+        assertTrue("unselected resultMap block keeps its current-Document bytes", reassembled.contains(blockById(CURRENT, "userResultMap")))
+    }
+
+    @Test
+    fun `current-document re-anchor returns null when the selected key disappears from the current text`() {
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
+        // The platform Document renamed or replaced the selected element after the pre-action
+        // snapshot: key matching fails closed, so the planner does not splice a formatted slice onto
+        // the wrong block and the entry reports BACKFILL_MISMATCH instead of a whole-file fallback.
+        val drifted = CURRENT.replace("selectById", "selectByIdRenamed")
+
+        assertNull(RegionReplacement.planForCurrent(drifted, FORMATTED, scope))
+    }
+
     private fun islandSelection(): IntRange {
         val island = ORIGINAL.indexOf("SELECT id, name FROM users")
         return island..(island + 6)
@@ -153,6 +188,27 @@ class RegionReplacementTest {
                     INSERT INTO users (name)
                     VALUES (#{name})
                 </insert>
+            </mapper>
+        """.trimIndent()
+
+        // Platform-rewritten Document: tags and SQL text keep their ElementKeys, but indentation and
+        // line offsets differ from the pre-action snapshot, so original block offsets cannot be reused.
+        val CURRENT = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mapper namespace="com.example.Mapper">
+              <resultMap id="userResultMap" type="com.example.User">
+                <id property="id" column="id"/>
+              </resultMap>
+
+              <cache eviction="LRU"/>
+
+              <select id="selectById" resultType="map">
+                SELECT id, name FROM users WHERE id = #{id}
+              </select>
+
+              <insert id="insertUser" parameterType="com.example.User">
+                INSERT INTO users (name) VALUES (#{name})
+              </insert>
             </mapper>
         """.trimIndent()
     }
