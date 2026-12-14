@@ -162,6 +162,29 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
         assertOneUndoUnit(changed, baseline, after)
     }
 
+    /**
+     * Issue #50 blocker regression: an unselected sibling statement keeps every SQL continuation
+     * indent byte. The selected first statement is reformed through the real platform host and SQL
+     * seam; the second statement's `AND` continuation line must not be flattened by the Regions
+     * planner, XML subtree slice or SQL out-of-scope rebuild.
+     */
+    fun testRegions_outsideStatementContinuationIndent_isByteForByteUnchanged() {
+        configure(MAPPER_CONTINUATION)
+        val doc = myFixture.editor.document
+        val original = doc.text
+        val scope = SelectionResolver.resolve(original, statementRange(original, "first"))
+                as FormattingScope.Regions
+
+        val output = formatRegions(original, scope)
+
+        assertEquals(
+            "unselected sibling SQL continuation indent must survive Regions formatting",
+            blockText(original, "second"),
+            blockText(output, "second"),
+        )
+        assertConserved("regions outside continuation", collect(original), collect(output))
+    }
+
     /** No selection: the whole Document is replaced through the whole-file path. */
     fun testNoSelection_wholeFileReplaced_oneUndo() {
         configure(MAPPER)
@@ -329,6 +352,13 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
             chainedFormatter().format(text, xmlStyle, sqlStyle)
         })
 
+    private fun formatRegions(text: String, scope: FormattingScope.Regions): String =
+        WriteCommandAction.runWriteCommandAction(project, Computable {
+            val sql = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
+            val formatter = MapperXmlFormatter(sql, PlatformXmlFragmentHost(project))
+            formatter.format(text, xmlStyle, sqlStyle, sql, FormatProgress.NONE, scope)
+        })
+
     private fun islandRange(text: String, needle: String = "SELECT id, name FROM users"): IntRange {
         val off = text.indexOf(needle)
         check(off >= 0) { "island not found: $needle" }
@@ -473,6 +503,25 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
               <insert id="insertUser" parameterType="com.example.User">
                 INSERT INTO users (name) VALUES (#{name})
               </insert>
+            </mapper>
+        """.trimIndent()
+
+        val MAPPER_CONTINUATION = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mapper namespace="com.example.ContinuationMapper">
+              <select id="first" resultType="map">
+                SELECT A
+                FROM T
+                WHERE 1 = 1
+              </select>
+
+              <select id="second" resultType="map">
+                SELECT C
+                FROM U
+                WHERE D = #{d}
+                  AND E = #{e}
+                ORDER BY C
+              </select>
             </mapper>
         """.trimIndent()
     }

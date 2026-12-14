@@ -9,6 +9,8 @@ import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.selection.FormattingScope
+import io.github.shuora.mybatissqlformatter.selection.MapperTopLevelElements
+import io.github.shuora.mybatissqlformatter.selection.SelectionResolver
 
 /**
  * XML Layer orchestration for issue #13 (`docs/adr/0009-xml-layer.md`; issue #50, spec #49 §2):
@@ -183,19 +185,26 @@ internal class XmlLayerFormatter(
         progress.checkCancelled()
 
         val edits = mutableListOf<RegionSlice>()
+        val currentElements = MapperTopLevelElements.parse(text)
         scope.elements.forEach { selected ->
-            if (selected.blockStart < 0 || selected.blockEnd > text.length ||
-                selected.blockStart >= selected.blockEnd
-            ) {
+            // Issue #50 follow-up: the ElementKey is stable across the XML Layer's own subtree edit,
+            // the SQL Layer's island replacement and a later Document layout pass. The pre-action
+            // blockStart/blockEnd snapshot must not be reused as a current-text offset: when those
+            // offsets have moved, a stale slice can splice the selected replacement into an adjacent
+            // unselected element and rewrite its outside bytes.
+            val currentMatch = currentElements?.let { MapperTopLevelElements.findByKey(it, selected.key) }
+            val blockStart = currentMatch?.let { SelectionResolver.leadingGapStart(text, it.openStart) } ?: -1
+            val blockEnd = currentMatch?.end ?: -1
+            if (currentMatch == null || blockStart < 0 || blockEnd > text.length || blockStart >= blockEnd) {
                 failureSink.onFailure(
                     FailureCategory.BACKFILL_MISMATCH,
-                    "selection region offsets ${selected.blockStart}..${selected.blockEnd} are out of range; " +
+                    "selected element ${selected.key} could not be re-anchored in the current Document; " +
                         "the region is kept verbatim.",
                 )
                 return@forEach
             }
 
-            val originalBlock = text.substring(selected.blockStart, selected.blockEnd)
+            val originalBlock = text.substring(blockStart, blockEnd)
             val eol = dominantEol(originalBlock)
             val sourceBlockLf = originalBlock.replace("\r\n", "\n")
             val sourcePrefix = blockLeadingGap(sourceBlockLf)
@@ -238,7 +247,7 @@ internal class XmlLayerFormatter(
             val restoredLf = restoreBlockPrefix(backfill.text.replace("\r\n", "\n"), sourcePrefix)
             val restoredBlock = restoredLf.replace("\n", eol)
             if (restoredBlock != originalBlock) {
-                edits += RegionSlice(selected.blockStart, selected.blockEnd, restoredBlock)
+                edits += RegionSlice(blockStart, blockEnd, restoredBlock)
             }
         }
 
