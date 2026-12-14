@@ -32,9 +32,12 @@ resolved through `SelectionResolver` before any formatter runs (`FormattingScope
 
 ## Raw probe record (IU, current 988-line fixture)
 
-    MSF-PERF-54 scope=WholeFile sqlSupport=true coldMs=2827 coldSegments=[DETECT=3ms/1calls/max3ms SQL_BACKFILL=4ms/85calls/max1ms SQL_DIALECT=5ms/177calls/max5ms SQL_ENTITY_GUARD=5ms/23calls/max1ms SQL_MASK=2ms/23calls/max0ms SQL_PSI_CREATE=253ms/1calls/max253ms SQL_REASSEMBLY=3ms/1calls/max3ms SQL_REFORMAT=906ms/177calls/max428ms SQL_SCAN=1ms/1calls/max1ms SQL_SCOPE_FILTER=0ms/1calls/max0ms XML_BACKFILL=9ms/1calls/max9ms XML_HOST=952ms/1calls/max952ms XML_MASK=12ms/1calls/max12ms XML_PSI_CREATE=15ms/1calls/max15ms XML_REFORMAT=935ms/1calls/max935ms XML_UNMASK=1ms/1calls/max1ms] planMs=481/383/366/399/362 median=383 worst=481 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/1062calls/max0ms SQL_ENTITY_GUARD=8ms/138calls/max0ms SQL_MASK=6ms/138calls/max0ms SQL_REASSEMBLY=4ms/6calls/max0ms SQL_REFORMAT=807ms/1062calls/max16ms SQL_SCAN=2ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=14ms/6calls/max4ms XML_HOST=216ms/6calls/max44ms XML_MASK=17ms/6calls/max4ms XML_PSI_CREATE=14ms/6calls/max2ms XML_REFORMAT=196ms/6calls/max41ms XML_UNMASK=2ms/6calls/max0ms]
+Recorded against merged HEAD `36a774b6ef1075d64062e86e68d99ab7ec1d988f` (merged integration tip
+`ad7385db9bb30620867a733241337e6ffce521ce`); `ClosingRegressionPerfProbeTest` BUILD SUCCESSFUL on IU.
 
-    MSF-PERF-54 scope=Regions element=selectOrdQueryDao openLine=24 closeLine=260 lines=237 sqlSupport=true failureReports=[] coldMs=204 coldSegments=[DETECT=0ms/1calls/max0ms SQL_BACKFILL=0ms/2calls/max0ms SQL_DIALECT=0ms/37calls/max0ms SQL_ENTITY_GUARD=0ms/5calls/max0ms SQL_MASK=0ms/5calls/max0ms SQL_PSI_CREATE=1ms/1calls/max1ms SQL_REASSEMBLY=0ms/1calls/max0ms SQL_REFORMAT=26ms/37calls/max19ms SQL_SCAN=0ms/1calls/max0ms SQL_SCOPE_FILTER=6ms/1calls/max6ms XML_BACKFILL=0ms/1calls/max0ms XML_HOST=115ms/1calls/max115ms XML_PSI_CREATE=1ms/1calls/max1ms XML_REFORMAT=114ms/1calls/max114ms] planMs=233/205/200/190/183 median=200 worst=233 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/222calls/max0ms SQL_ENTITY_GUARD=3ms/30calls/max0ms SQL_MASK=0ms/30calls/max0ms SQL_REASSEMBLY=2ms/6calls/max0ms SQL_REFORMAT=60ms/222calls/max5ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=16ms/6calls/max2ms XML_BACKFILL=4ms/6calls/max0ms XML_HOST=799ms/6calls/max161ms XML_PSI_CREATE=7ms/6calls/max1ms XML_REFORMAT=790ms/6calls/max160ms]
+    MSF-PERF-54 scope=WholeFile sqlSupport=true coldMs=3209 coldSegments=[DETECT=2ms/1calls/max2ms SQL_BACKFILL=3ms/85calls/max1ms SQL_DIALECT=5ms/177calls/max4ms SQL_ENTITY_GUARD=5ms/177calls/max1ms SQL_MASK=2ms/23calls/max0ms SQL_PSI_CREATE=272ms/1calls/max272ms SQL_REASSEMBLY=3ms/1calls/max3ms SQL_REFORMAT=1004ms/177calls/max507ms SQL_SCAN=1ms/1calls/max1ms SQL_SCOPE_FILTER=0ms/1calls/max0ms XML_BACKFILL=9ms/1calls/max9ms XML_HOST=1237ms/1calls/max1237ms XML_MASK=5ms/1calls/max5ms XML_PSI_CREATE=18ms/1calls/max18ms XML_REFORMAT=1216ms/1calls/max1216ms XML_UNMASK=1ms/1calls/max1ms] planMs=462/390/368/356/402 median=390 worst=462 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/1062calls/max0ms SQL_ENTITY_GUARD=9ms/1062calls/max0ms SQL_MASK=5ms/138calls/max0ms SQL_REASSEMBLY=23ms/6calls/max19ms SQL_REFORMAT=795ms/1062calls/max19ms SQL_SCAN=2ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=15ms/6calls/max5ms XML_HOST=242ms/6calls/max44ms XML_MASK=18ms/6calls/max8ms XML_PSI_CREATE=16ms/6calls/max2ms XML_REFORMAT=223ms/6calls/max41ms XML_UNMASK=2ms/6calls/max0ms]
+
+    MSF-PERF-54 scope=Regions element=selectOrdQueryDao openLine=24 closeLine=260 lines=237 sqlSupport=true failureReports=[] coldMs=208 coldSegments=[DETECT=0ms/1calls/max0ms SQL_BACKFILL=0ms/2calls/max0ms SQL_DIALECT=0ms/37calls/max0ms SQL_ENTITY_GUARD=0ms/37calls/max0ms SQL_MASK=0ms/5calls/max0ms SQL_PSI_CREATE=2ms/1calls/max2ms SQL_REASSEMBLY=0ms/1calls/max0ms SQL_REFORMAT=29ms/37calls/max22ms SQL_SCAN=0ms/1calls/max0ms SQL_SCOPE_FILTER=6ms/1calls/max6ms XML_BACKFILL=0ms/1calls/max0ms XML_HOST=109ms/1calls/max109ms XML_PSI_CREATE=1ms/1calls/max1ms XML_REFORMAT=108ms/1calls/max108ms] planMs=220/219/199/221/212 median=219 worst=221 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/222calls/max0ms SQL_ENTITY_GUARD=2ms/222calls/max0ms SQL_MASK=1ms/30calls/max0ms SQL_REASSEMBLY=1ms/6calls/max0ms SQL_REFORMAT=65ms/222calls/max9ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=16ms/6calls/max2ms XML_BACKFILL=3ms/6calls/max0ms XML_HOST=882ms/6calls/max160ms XML_PSI_CREATE=9ms/6calls/max3ms XML_REFORMAT=871ms/6calls/max158ms]
 
 (`XML_HOST` / `XML_REFORMAT` are nested: `XML_HOST` wraps detached PSI creation + platform reformat,
 so their cumulative millis overlap.)
@@ -43,25 +46,25 @@ so their cumulative millis overlap.)
 
 | Path | Target | Measured | Verdict |
 | --- | --- | --- | --- |
-| WholeFile, cold first pass | whole file ≤ 6 s | 2827 ms | Pass |
-| WholeFile, hot (5 reps) | whole file ≤ 6 s | median 383 ms, worst 481 ms | Pass |
-| Regions 237-line selection, hot median | < 1 s | 200 ms | Pass |
-| Regions 237-line selection, hot worst | < 1 s | 233 ms | Pass |
-| Regions 237-line selection, cold | < 2 s | 204 ms | Pass |
+| WholeFile, cold first pass | whole file ≤ 6 s | 3209 ms | Pass |
+| WholeFile, hot (5 reps) | whole file ≤ 6 s | median 390 ms, worst 462 ms | Pass |
+| Regions 237-line selection, hot median | < 1 s | 219 ms | Pass |
+| Regions 237-line selection, hot worst | < 1 s | 221 ms | Pass |
+| Regions 237-line selection, cold | < 2 s | 208 ms | Pass |
 | Second-pass idempotency | byte-for-byte stable | `idempotent=true` both scopes | Pass |
 
 No target was missed, so no bottleneck segment needs to be reported as a miss. Dominant segments for
 the record:
 
-- WholeFile cold: `SQL_REFORMAT` 906 ms (177 island calls, max 428 ms) + `XML_HOST` 952 ms
-  (nested `XML_REFORMAT` 935 ms, `XML_PSI_CREATE` 15 ms); `SQL_PSI_CREATE` 253 ms on the first SQL
+- WholeFile cold: `SQL_REFORMAT` 1004 ms (177 island calls, max 507 ms) + `XML_HOST` 1237 ms
+  (nested `XML_REFORMAT` 1216 ms, `XML_PSI_CREATE` 18 ms); `SQL_PSI_CREATE` 272 ms on the first SQL
   detached-document pass.
-- WholeFile hot: `SQL_REFORMAT` 807 ms cumulative over 6 reps (1062 island calls) is the dominant
-  plan-wall segment; `XML_HOST` 216 ms cumulative (36.0 ms/call), `XML_REFORMAT` 196 ms
-  (32.7 ms/call), `XML_BACKFILL` 14 ms.
+- WholeFile hot: `SQL_REFORMAT` 795 ms cumulative over 6 reps (1062 island calls) is the dominant
+  plan-wall segment; `XML_HOST` 242 ms cumulative (40.3 ms/call), `XML_REFORMAT` 223 ms
+  (37.2 ms/call), `XML_BACKFILL` 15 ms.
 - Regions hot: only the selected subtree reaches the XML host and only its islands reach the SQL
-  engine; `XML_HOST` 799 ms cumulative over 6 reps (133.2 ms/call, max 161 ms), `SQL_REFORMAT`
-  60 ms cumulative over 222 island calls; plan wall median 200 ms / worst 233 ms. The Regions path
+  engine; `XML_HOST` 882 ms cumulative over 6 reps (147.0 ms/call, max 160 ms), `SQL_REFORMAT`
+  65 ms cumulative over 222 island calls; plan wall median 219 ms / worst 221 ms. The Regions path
   deliberately does not mask SQL text (spec #49 §7), so its XML host sees the selected island text
   intact.
 

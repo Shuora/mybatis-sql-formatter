@@ -1,0 +1,71 @@
+# Issue #54 — full golden recording baseline on final tip ad7385d (IU 2026.2.6, build 262.13037.15)
+# Worktree: /home/shuora/.cache/msf-agent/wt/54 branch ticket/54-closing
+# Merge HEAD: 36a774b6ef1075d64062e86e68d99ab7ec1d988f; merged integration tip: ad7385db9bb30620867a733241337e6ffce521ce
+# Command: gw test --tests "*RecordingBaselinePlatformTest" -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6
+# Result: BUILD SUCCESSFUL; 49 golden cases recorded under build/reports/recording-baseline/
+# Checked-in src/test/testData/golden/**/expected.xml: git diff empty after recording (no bless, no rewrite by #54).
+# Classification: truth==plugin 46; truth!=plugin 3 (do-not-bail structural gaps listed below); expected!=truth 5 (checked-in expected lags truth; prior-scope formatting drift, listed below).
+#
+
+case                                       truth==plugin  expected==truth  hasExpected
+crlf-plain-select                          True           True             True
+dialect-mysql-limit-backticks              True           True             True
+dialect-postgresql-cast-ilike              True           True             True
+dynamic-cdata-inside-if                    True           True             True
+dynamic-cdata-islands-around               True           True             True
+dynamic-cdata-only                         True           True             True
+dynamic-choose-empty-otherwise             True           True             True
+dynamic-choose-surrounding-islands         True           True             True
+dynamic-choose-when-nested-if              True           True             True
+dynamic-choose-when-otherwise              True           True             True
+dynamic-foreach-open-close                 True           True             True
+dynamic-foreach-separator-comma            True           True             True
+dynamic-include-middle                     True           True             True
+dynamic-include-prefix-refid               True           True             True
+dynamic-include-property                   True           True             True
+dynamic-include-self-close                 True           True             True
+dynamic-nested-if-where-foreach            True           True             True
+dynamic-ognl-preserved                     True           True             True
+dynamic-selectkey-after                    True           True             True
+dynamic-selectkey-before                   True           True             True
+dynamic-selectkey-unsupported-nested       True           True             True
+dynamic-set-empty                          True           True             True
+dynamic-set-trailing-comma                 True           True             True
+dynamic-trim-basic                         True           True             True
+dynamic-trim-prefix-overrides              True           True             True
+dynamic-where-leading-and                  True           True             True
+dynamic-where-leading-or                   True           True             True
+mapper-both                                True           True             True
+mapper-doctype-only                        True           True             True
+mapper-namespace-only                      True           True             True
+mbc-coexistence-basic                      True           True             True
+nonmapper-empty                            True           True             True
+nonmapper-malformed-xml                    True           True             True
+nonmapper-mapper-without-namespace         True           True             True
+nonmapper-non-xml-text                     True           True             True
+nonmapper-pom-project                      True           True             True
+nonmapper-spring-beans                     True           True             True
+passthrough-identity                       True           True             True
+placeholders-preserved                     True           False            True
+sql-fragment-column-list                   True           True             True
+sql-fragment-where-fallback                True           True             True
+xml-attributes-wrap                        True           False            True
+xml-blank-lines                            True           False            True
+xml-comment-placement                      True           False            True
+xml-double-escaped-entity                  False          True             True
+xml-entities-preserved                     False          True             True
+xml-nested-dynamic-tags                    True           False            True
+xml-resultmap-cache                        True           True             True
+xml-sql-island-preserved                   False          True             True
+
+=== expected != truth ===
+  placeholders-preserved (truth==plugin=True)
+  xml-attributes-wrap (truth==plugin=True)
+  xml-blank-lines (truth==plugin=True)
+  xml-comment-placement (truth==plugin=True)
+  xml-nested-dynamic-tags (truth==plugin=True)
+
+=== truth != plugin (structural gap, do not bless) ===
+  xml-double-escaped-entity
+  xml-entities-preserved
+  xml-sql-island-preserved

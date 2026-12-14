@@ -20,34 +20,34 @@ reduction percentages below are internally comparable:
 - Segment millis are cumulative over the 6 observed XML Layer calls in the timed window; per-call
   average in parentheses.
 
-## Raw probe records (IU)
+## Raw probe records (IU, merged HEAD `36a774b`, integration tip `ad7385d`)
 
-    MSF-PERF-54-MASK mode=before mask=off sqlSupport=true planMs=429/390/407/382/426 median=407 worst=429 idempotent=true segments=[DETECT=2ms/6calls/max1ms SQL_DIALECT=0ms/1062calls/max0ms SQL_ENTITY_GUARD=6ms/138calls/max0ms SQL_MASK=3ms/138calls/max0ms SQL_REASSEMBLY=4ms/6calls/max1ms SQL_REFORMAT=668ms/1062calls/max7ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=6ms/6calls/max2ms XML_HOST=707ms/6calls/max134ms XML_MASK=0ms/6calls/max0ms XML_PSI_CREATE=17ms/6calls/max3ms XML_REFORMAT=685ms/6calls/max132ms]
+    MSF-PERF-54-MASK mode=before mask=off sqlSupport=true planMs=356/355/374/321/329 median=355 worst=374 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/1062calls/max0ms SQL_ENTITY_GUARD=6ms/1062calls/max0ms SQL_MASK=3ms/138calls/max0ms SQL_REASSEMBLY=3ms/6calls/max0ms SQL_REFORMAT=511ms/1062calls/max6ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=5ms/6calls/max1ms XML_HOST=669ms/6calls/max118ms XML_MASK=0ms/6calls/max0ms XML_PSI_CREATE=15ms/6calls/max2ms XML_REFORMAT=650ms/6calls/max115ms]
 
-    MSF-PERF-54-MASK mode=after mask=on maskedIslands=119 sqlSupport=true planMs=294/268/250/268/245 median=268 worst=294 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=1ms/1062calls/max1ms SQL_ENTITY_GUARD=6ms/138calls/max1ms SQL_MASK=2ms/138calls/max0ms SQL_REASSEMBLY=3ms/6calls/max0ms SQL_REFORMAT=601ms/1062calls/max5ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=5ms/6calls/max1ms XML_HOST=112ms/6calls/max21ms XML_MASK=9ms/6calls/max1ms XML_PSI_CREATE=11ms/6calls/max2ms XML_REFORMAT=98ms/6calls/max19ms XML_UNMASK=2ms/6calls/max0ms]
+    MSF-PERF-54-MASK mode=after mask=on maskedIslands=119 sqlSupport=true planMs=248/219/222/223/217 median=222 worst=248 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/1062calls/max0ms SQL_ENTITY_GUARD=5ms/1062calls/max0ms SQL_MASK=2ms/138calls/max0ms SQL_REASSEMBLY=3ms/6calls/max0ms SQL_REFORMAT=498ms/1062calls/max5ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=5ms/6calls/max1ms XML_HOST=86ms/6calls/max17ms XML_MASK=9ms/6calls/max1ms XML_PSI_CREATE=9ms/6calls/max1ms XML_REFORMAT=71ms/6calls/max12ms XML_UNMASK=2ms/6calls/max0ms]
 
 ## Comparison (cumulative milliseconds over the timed window; per-call average in parens)
 
 | Segment | Before (mask off) | After (mask on) | Reduction |
 | --- | --- | --- | --- |
-| XML_HOST | 707 ms (117.8 ms/call) | 112 ms (18.7 ms/call) | **-84.2%** |
-| XML_REFORMAT | 685 ms (114.2 ms/call) | 98 ms (16.3 ms/call) | **-85.7%** |
-| XML_PSI_CREATE | 17 ms (2.8 ms/call) | 11 ms (1.8 ms/call) | -35.3% |
-| XML_BACKFILL | 6 ms (1.0 ms/call) | 5 ms (0.8 ms/call) | -16.7% |
-| XML_HOST + XML_BACKFILL | 713 ms | 117 ms | **-83.6%** |
-| SQL_REFORMAT (SQL Layer, unaffected by mask) | 668 ms / 1062 island calls | 601 ms / 1062 island calls | -10.0% |
-| Plan wall median | 407 ms | 268 ms | -34.2% |
-| Plan wall worst | 429 ms | 294 ms | -31.5% |
+| XML_HOST | 669 ms (111.5 ms/call) | 86 ms (14.3 ms/call) | **-87.1%** |
+| XML_REFORMAT | 650 ms (108.3 ms/call) | 71 ms (11.8 ms/call) | **-89.1%** |
+| XML_PSI_CREATE | 15 ms (2.5 ms/call) | 9 ms (1.5 ms/call) | -40.0% |
+| XML_BACKFILL | 5 ms (0.8 ms/call) | 5 ms (0.8 ms/call) | 0.0% |
+| XML_HOST + XML_BACKFILL | 674 ms | 91 ms | **-86.5%** |
+| SQL_REFORMAT (SQL Layer, unaffected by mask) | 511 ms / 1062 island calls | 498 ms / 1062 island calls | -2.5% |
+| Plan wall median | 355 ms | 222 ms | -37.5% |
+| Plan wall worst | 374 ms | 248 ms | -33.7% |
 
 Mask overhead on the after path: `XML_MASK` 9 ms cumulative over 6 calls (1.5 ms/call), `XML_UNMASK`
 2 ms cumulative (0.3 ms/call). Total plan wall did not regress: median and worst both improved.
 
 ## Verdict against spec #49 §9 ≥50% XML Layer target
 
-**Met on the IU reference platform.** XML_HOST -84.2% and XML_REFORMAT -85.7% both clear the ≥50%
-XML Layer reduction; XML_HOST+BACKFILL -83.6% likewise. The end-to-end plan wall only drops ~34%
-because the SQL Layer (`SQL_REFORMAT` 601 ms cumulative over 1062 island calls) dominates the plan and
-the XML-host mask does not touch it.
+**Met on the IU reference platform.** XML_HOST -87.1% and XML_REFORMAT -89.1% both clear the ≥50%
+XML Layer reduction; XML_HOST+BACKFILL -86.5% likewise. The end-to-end plan wall drops ~37%
+because the SQL Layer (`SQL_REFORMAT` 498 ms cumulative over 1062 island calls) still dominates the plan
+and the XML-host mask does not touch it.
 
 Hit rate: 119 eligible islands over 141 statement elements; the remaining islands are dynamic-child
 text nodes inside `<if>` / `<foreach>` / `<where>` / `<trim>`. Second pass remained idempotent.
