@@ -5,6 +5,7 @@ import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 import io.github.shuora.mybatissqlformatter.test.TestDataPaths
 import io.github.shuora.mybatissqlformatter.test.TokenInventoryCollector
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -42,6 +43,11 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
                 .sortedBy { it.parent.fileName.toString() }
         }
         assertTrue("no golden inputs discovered under $goldenRoot", inputs.isNotEmpty())
+        val caseNames = inputs.map { it.parent.fileName.toString() }
+        assertTrue(
+            "the nested dynamic-label regression case must be covered by the layout-neutrality gate",
+            caseNames.contains("dynamic-nested-if-where-foreach"),
+        )
 
         val mismatches = mutableListOf<String>()
         inputs.forEach { inputFile ->
@@ -98,8 +104,16 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
                         mismatches += "$caseName: island $index sentinel missing in masked body"
                         return@forEachIndexed
                     }
+                    val sourceLeading = leadingRunBefore(input, sourceAt)
+                    val maskedLeading = leadingRunBefore(mask.masked, sentAt)
+                    if (mask.boundaries.getOrNull(index)?.leading != sourceLeading) {
+                        mismatches += "$caseName: island $index captured leading boundary differs from source"
+                    }
+                    if (maskedLeading != sourceLeading) {
+                        mismatches += "$caseName: island $index leading gap changed"
+                    }
                     if (indentBefore(input, sourceAt) != indentBefore(mask.masked, sentAt)) {
-                        mismatches += "$caseName: island $index leading gap / first column changed"
+                        mismatches += "$caseName: island $index first column changed"
                     }
                 }
             }
@@ -120,6 +134,13 @@ class SqlTextMaskLayoutNeutralityPlatformTest : MybatisPlatformTestBase() {
         private fun indentBefore(text: String, offset: Int): String {
             val lineStart = text.lastIndexOf('\n', offset - 1).let { if (it < 0) 0 else it + 1 }
             return text.substring(lineStart, offset).takeWhile { it.isWhitespace() }
+        }
+
+        /** Immediate whitespace run directly before [offset], including inline gaps after a tag. */
+        private fun leadingRunBefore(text: String, offset: Int): String {
+            var end = offset
+            while (end > 0 && text[end - 1].isWhitespace()) end--
+            return text.substring(end, offset)
         }
 
         fun describeDiff(a: String, b: String): String {
