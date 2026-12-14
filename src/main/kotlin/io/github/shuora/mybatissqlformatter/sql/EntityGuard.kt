@@ -62,8 +62,9 @@ internal object EntityGuard {
 
     /**
      * Decodes the decodable operator entities in [masked] and records their original spellings.
-     * A Guard failure cannot throw across the seam: anything not recognized as a decodable entity
-     * is left byte-for-byte in [GuardedIsland.engineText].
+     * Anything not recognized as a decodable entity is left byte-for-byte in
+     * [GuardedIsland.engineText]; the island failure boundary around this call lives in
+     * [SqlIslandReformer].
      */
     fun decode(masked: String): GuardedIsland {
         val src = AnchorTokenizer.parse(masked)

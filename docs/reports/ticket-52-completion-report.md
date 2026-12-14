@@ -4,10 +4,13 @@
 
 - 分支：`ticket/52-entity-guard`
 - Worktree：`/home/shuora/.cache/msf-agent/wt/52`
-- 基线：`integration/mybatis-sql-formatter` 开工 tip `c035ba2`；收工前已再次 fetch 本地集成分支并合入最新 tip（合并提交 `259404f`，合并时集成分支无未合入提交）。
+- 基线：`integration/mybatis-sql-formatter` 开工 tip `c035ba2`；review 修复后再次 fetch 并合入最新 integration tip `0eb1a49`（包含任务指定的 `86172b8`；本地合并提交 `120341b`）。
 - 代码提交：
   - `8ff74f7` — `feat(#52): decode operator entities before the SQL engine and restore original spelling on backfill`
   - `09717c9` — `fix(#52): preserve second-level escapes verbatim and cover the Oracle 988 fixture on IU`
+  - `bcdfef1` — `docs(#52): record Entity Guard completion decisions; defer ADR-0024 to #54`
+  - `df30444` — `fix(#52): isolate Guard decode failures and clarify token reuse`
+  - `120341b` — merge `integration/mybatis-sql-formatter`（tip `0eb1a49`）into `ticket/52-entity-guard`
   - 本报告所在提交是本票最后一个提交；未 push。
 - 状态：SQL engine 前只把可解码运算符实体 `&lt;` / `&gt;` / 裸 `&amp;` 解码为 `<` / `>` / `&`；Guard 先解析 masked 侧用于解码，再解析重建后的 engine-facing island 以产出 `ParsedIsland` 与 per-token 原拼写表；该 `ParsedIsland` 交给 backfill 复用，backfill 不再二次解析 Guard 侧 engine-facing 文本（formatter 输出仍由 backfill 解析锚定）。方言仍来自 IDEA 配置，Guard 不读、不分支任何方言名。
 
@@ -34,13 +37,13 @@ Fresh 命令均使用：
 ./gradlew cleanTest test --no-build-cache --rerun-tasks
 ```
 
-- IC（无 Database Tools，SQL engine 走不可用降级缝）：**399 tests / 0 failures / 0 errors / 75 suites**。
-- IU（`-PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6`，Database Tools 与真实 SQL formatter 可用）：**399 tests / 3 failures / 0 errors / 75 suites**。
-- IU 残留 3 个失败已在未改代码的 `integration/mybatis-sql-formatter` HEAD 上复跑确认是基线既有问题，不是 #52 回归：
-  1. `DynamicStatementPlatformTest.testDynamicGoldenMatchesRealChain_isIdempotent_inventoryConserved` — golden 中 `ORDER BY id` 被真实 formatter 加上占位符两侧空格。
-  2. `UndoGranularitySpikeTest.testPlatformReformatCode_oneUndoStep_restoresOriginal` — 撤销步数期望 1、实际 2。
-  3. `TempXmlFragmentFormatTest.testNestedDynamicTagsMatchRealMapperWithDoctype` — detached XML fragment 与真实 Mapper fragment 的标签换行布局差异。
-- 基线对照：在集成分支 HEAD 上只跑上述相关六个平台测试，同样是这 3 个失败；`EntityPreservationPlatformTest`、`IdempotencyPlatformTest`、`SelectionFormattingPlatformTest` 在基线通过，本票修复后在 IU 最终全量中也通过。
+- IC（无 Database Tools，SQL engine 走不可用降级缝）：**402 tests / 0 failures / 0 errors / 75 suites**。
+- IU（`-PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6`，Database Tools 与真实 SQL formatter 可用）：**402 tests / 2 failures / 0 errors / 75 suites**。
+- IU 本轮残留 2 个失败，与第一次交付基线记录中的 Undo / detached XML fragment 布局问题一致，不是 #52 review 修复引入的回归：
+  1. `UndoGranularitySpikeTest.testPlatformReformatCode_oneUndoStep_restoresOriginal` — 撤销步数期望 1、实际 2。
+  2. `TempXmlFragmentFormatTest.testNestedDynamicTagsMatchRealMapperWithDoctype` — detached XML fragment 与真实 Mapper fragment 的标签换行布局差异。
+- 第一次交付基线记录过的 `DynamicStatementPlatformTest.testDynamicGoldenMatchesRealChain_isIdempotent_inventoryConserved` 在最新 integration 与本票合并后的 fresh IU 全量中已通过，未再失败。
+- `EntityGuardPureTest` 本轮 **9 tests / 0 failures / 0 errors**；`EntityGuardPlatformTest` 本轮 **2 tests / 0 failures / 0 errors**。`EntityPreservationPlatformTest`、`IdempotencyPlatformTest`、`SelectionFormattingPlatformTest` 在最终 IU 全量中也通过。
 - 方言矩阵落盘：`build/reports/entity-guard-platform/matrix.tsv`，八行均为 `OK`：
 
 ```text
@@ -71,12 +74,15 @@ Oracle NetSuite  OK  snapshot=Oracle NetSuite
   - 不读取方言、Project 或 PSI。
 - `src/main/kotlin/io/github/shuora/mybatissqlformatter/sql/SqlIslandReformer.kt`
   - `reform` 与 `reformBatch` 接入 Guard；phase 名 `SQL_ENTITY_GUARD`。
+  - Guard decode / AnchorTokenizer 准备拼写表与 engine 侧 parse 同属单岛失败保护：抛异常时该岛返回 `null`、记录 `ENTITY_GUARD_FAILED`，batch 中兄弟岛照常进入 engine，不升级为会话级 `INTERNAL_ERROR`。
   - no-op 判定从 `formatted == masked.masked` 改为 `formatted == guarded.engineText`。
   - 第二级转义岛标记 `preserveVerbatim`：backfill 不锚定该岛的 formatter 重排，保留源拼写与源布局；同语句其他岛不受影响。
+- `src/main/kotlin/io/github/shuora/mybatissqlformatter/failure/FailureCategory.kt` 与 `PlatformNotificationFailureReporter.kt`
+  - 新增 `ENTITY_GUARD_FAILED`：语义限定为 Guard/tokenizer 在平台 SQL formatter 前未能准备锚点拼写表；不替代 `INTERNAL_ERROR`，也不并入平台 PSI / command 故障。
 
 测试文件：
 
-- `src/test/kotlin/io/github/shuora/mybatissqlformatter/entities/EntityGuardPureTest.kt`（8 个纯 JUnit 用例）
+- `src/test/kotlin/io/github/shuora/mybatissqlformatter/entities/EntityGuardPureTest.kt`（9 个纯 JUnit 用例）
 - `src/test/kotlin/io/github/shuora/mybatissqlformatter/entities/EntityGuardPlatformTest.kt`（IU 八方言矩阵 + Oracle 988 fixture 真实链路）
 
 ## 5. 决策要点（供收口票 #54 定稿 ADR-0024）
@@ -105,5 +111,5 @@ ADR-0023 第 71 行记录的旧不变量是“实体不解码也不双重转义�
 
 - 原始 988 行 Oracle Mapper 样本不在本环境；`oracle-mapper-988` fixture 是按 spec 结构重建的脱敏样本，README 已说明它不复现原始 1139 / 639 / 329 / 8 精确 token 数。因此本票没有断言字面“639→641 变成 639→639”，而是用 fake splitter 固定 token 膨胀与锚定成功，用 IU 真实 Oracle / NetSuite 链路断言无 `BACKFILL_MISMATCH`、拼写保留、第二遍稳定。
 - Amazon DynamoDB 不在 issue #52 矩阵清单内，未纳入本票方言矩阵。
-- IU 残留 3 个基线既有失败见 §3；本票未修改选区 / scope（#50 / #51）与全文件 SQL 文本遮罩（#53）行为。
+- IU 残留 2 个基线既有失败见 §3；本票未修改选区 / scope（#50 / #51）与全文件 SQL 文本遮罩（#53）行为。
 - 未 push 分支；集成分支保持未合并，等待收口流程。
