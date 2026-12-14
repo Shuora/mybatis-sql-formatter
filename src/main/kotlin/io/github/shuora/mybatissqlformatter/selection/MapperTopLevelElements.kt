@@ -33,6 +33,15 @@ internal data class MapperElement(
 
 internal object MapperTopLevelElements {
 
+    /**
+     * Single ElementKey match rule shared by the SQL Layer's scope ranges and the XML replacement
+     * plan (issue #50, spec #49 §3). Matching is `name` + `id` for identified elements, and document
+     * ordinal among unnamed elements of the same tag for idless elements; callers must not rebuild
+     * this grouping rule in another layer.
+     */
+    fun findByKey(elements: List<MapperElement>, key: ElementKey): MapperElement? =
+        elements.firstOrNull { it.key == key }
+
     // The `/` is excluded from the attribute group so it is reserved for the self-closing group:
     // otherwise a greedy attribute group swallows `/>` and the tag is mistaken for a paired tag.
     private val OPEN_TAG = Regex(

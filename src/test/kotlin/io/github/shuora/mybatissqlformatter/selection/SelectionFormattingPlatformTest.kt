@@ -92,6 +92,11 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
         // anchored token text and SQL islands are conserved by assertConserved below. A whole-file
         // formatted block differs only in that leading indent and is not the selection expectation.
         assertEquals(leadingIndent(blockText(original, "selectById")), leadingIndent(blockText(doc.text, "selectById")))
+        assertEquals(
+            "selected subtree body layout matches the real WholeFile host layout after block-prefix removal",
+            bodyWithoutBlockPrefix(blockText(expected, "selectById")),
+            bodyWithoutBlockPrefix(blockText(doc.text, "selectById")),
+        )
         assertEquals(blockText(original, "insertUser"), blockText(doc.text, "insertUser"))
         assertEquals(blockText(original, "userResultMap"), blockText(doc.text, "userResultMap"))
         assertConserved("selection island", collect(original), collect(doc.text))
@@ -124,6 +129,35 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
         assertEquals(blockText(original, "userResultMap"), blockText(doc.text, "userResultMap"))
         assertTrue("unselected cache block must survive verbatim", doc.text.contains(cacheBlock(original)))
         assertConserved("selection across", collect(original), collect(doc.text))
+
+        assertOneUndoUnit(changed, baseline, after)
+    }
+
+    /** Dynamic nested tags in a selected statement keep their real host layout versus WholeFile. */
+    fun testSelectionWithDynamicTags_selectedBodyLayoutMatchesWholeFile_othersUntouched() {
+        configure(MAPPER_DYNAMIC)
+        val doc = myFixture.editor.document
+        val original = doc.text
+        val expected = formatWhole(original)
+        val baseline = stacks()
+
+        setSelection(islandRange(original, "SELECT id, name FROM users"))
+        dispatch(ReformatCodeEntryListener(taskRunner = ImmediateFormatTaskRunner()))
+        drain()
+        commit()
+
+        val after = stacks()
+        val changed = doc.text != original
+        dump("dynamic-tags", original, expected, doc.text, baseline, after, changed)
+
+        assertEquals(
+            "nested where/if/foreach body layout must match the real WholeFile XML host",
+            bodyWithoutBlockPrefix(blockText(expected, "findUsers")),
+            bodyWithoutBlockPrefix(blockText(doc.text, "findUsers")),
+        )
+        assertEquals(blockText(original, "insertUser"), blockText(doc.text, "insertUser"))
+        assertEquals(blockText(original, "userResultMap"), blockText(doc.text, "userResultMap"))
+        assertConserved("selection dynamic tags", collect(original), collect(doc.text))
 
         assertOneUndoUnit(changed, baseline, after)
     }
@@ -331,6 +365,27 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
     private fun leadingIndent(block: String): String =
         block.takeWhile { it == ' ' || it == '\t' }
 
+    /**
+     * Removes only the selected block's base indentation so a subtree block and the WholeFile host
+     * block can be compared by their nested tag/body layout. Relative nested indentation, blank
+     * lines and token order stay byte-visible; this is stronger than a leading-indent or token-count
+     * check and catches a flattened `<where>/<if>/<foreach>` layout.
+     */
+    private fun bodyWithoutBlockPrefix(block: String): String {
+        val lines = block.replace("\r\n", "\n").split("\n")
+        val firstNonBlank = lines.indexOfFirst { it.isNotBlank() }
+        val prefix = if (firstNonBlank < 0) "" else lines[firstNonBlank].baseIndent()
+        return lines.joinToString("\n") { line ->
+            when {
+                line.isBlank() -> line
+                line.startsWith(prefix) -> line.removePrefix(prefix)
+                else -> line.trimStart()
+            }
+        }
+    }
+
+    private fun String.baseIndent(): String = takeWhile { it == ' ' || it == '\t' }
+
     private fun cacheBlock(text: String): String {
         val el = MapperTopLevelElements.parse(text)!!.first { it.name == "cache" }
         return text.substring(SelectionResolver.leadingGapStart(text, el.openStart), el.end)
@@ -386,6 +441,33 @@ class SelectionFormattingPlatformTest : MybatisPlatformTestBase() {
 
               <select id="selectById" resultType="map">
                 SELECT id, name FROM users WHERE id = #{id}
+              </select>
+
+              <insert id="insertUser" parameterType="com.example.User">
+                INSERT INTO users (name) VALUES (#{name})
+              </insert>
+            </mapper>
+        """.trimIndent()
+
+        val MAPPER_DYNAMIC = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mapper namespace="com.example.Mapper">
+              <resultMap id="userResultMap" type="com.example.User">
+                <id property="id" column="id"/>
+              </resultMap>
+
+              <select id="findUsers" resultType="map">
+                SELECT id, name FROM users
+                <where>
+                  <if test="name != null">
+                    AND name = #{name}
+                  </if>
+                  <foreach collection="ids" item="id" open="(" close=")" separator=",">
+                    <if test="id != null">
+                      AND id = #{id}
+                    </if>
+                  </foreach>
+                </where>
               </select>
 
               <insert id="insertUser" parameterType="com.example.User">
