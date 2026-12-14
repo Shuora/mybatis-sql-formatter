@@ -4,6 +4,6 @@
         select id, name
         from users
         where id = #{id}
-        and status = 'ACTIVE'
+          and status = 'ACTIVE'
     </select>
 </mapper>
