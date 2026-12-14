@@ -98,6 +98,38 @@ class SqlEqualShiftTest {
         assertEquals("second format pass must be byte-for-byte stable", output, second)
     }
 
+    @Test
+    fun `continuation count mismatch records an equal-shift fallback diagnostic while degrading conservatively`() {
+        EqualShiftDiagnostics.reset()
+        // The engine echoes the masked island back, so the reformed island is byte-for-byte the
+        // source island and reaches the engine-untouched preservation branch. The target XML slice
+        // carries one extra non-blank continuation line that the source island does not have; the
+        // helper must fall back to the XML slice line verbatim and record the count mismatch.
+        val engine = SqlIslandEngine { masked ->
+            SqlIslandOutcome.Available(masked, "Generic")
+        }
+        val formatter = PureSqlStatementFormatter(engine)
+
+        val output = formatter.formatAfterXml(
+            TARGET_COUNT_MISMATCH,
+            SOURCE_COUNT_MISMATCH,
+            sqlStyle,
+            XmlCodeStyle(),
+            FormatProgress.NONE,
+        )
+
+        // Conservative degradation: the unmatched slice continuation stays in the output.
+        assertTrue("degraded output must keep the unmatched XML slice line:\n$output", output.contains("AND active = 1"))
+        val records = EqualShiftDiagnostics.snapshot()
+        assertTrue(
+            "expected a continuation-count-mismatch fallback diagnostic, records=$records",
+            records.any { it.startsWith("MSF-EQUAL-SHIFT fallback=continuation-count-mismatch") },
+        )
+
+        val second = formatter.formatAfterXml(output, output, sqlStyle, XmlCodeStyle(), FormatProgress.NONE)
+        assertEquals("second format pass must remain byte-for-byte stable", output, second)
+    }
+
     private fun assertLeading(expectedPrefix: String, output: String) {
         val match = output.lines().singleOrNull { it == expectedPrefix || it.startsWith("$expectedPrefix ") }
         assertTrue("expected a SQL line on '$expectedPrefix' in output:\n$output", match != null)
@@ -133,6 +165,25 @@ class SqlEqualShiftTest {
             <select id="eqShiftTab">
             select u.id from users
             </select>
+            </mapper>
+        """.trimIndent()
+
+        val SOURCE_COUNT_MISMATCH = """
+            <mapper namespace="com.example.Mapper">
+                <select id="countMismatch">
+                    SELECT id
+                    FROM users
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val TARGET_COUNT_MISMATCH = """
+            <mapper namespace="com.example.Mapper">
+                <select id="countMismatch">
+                    SELECT id
+                    FROM users
+                    AND active = 1
+                </select>
             </mapper>
         """.trimIndent()
     }
