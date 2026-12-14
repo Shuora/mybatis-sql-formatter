@@ -4,7 +4,7 @@
 
 - 本票在 headless WSL2 环境收口，**本轮没有执行下面的 GUI 手动点击验证**；平台测试、探针、录制基线与 Plugin Verifier 均已在 headless 跑过（见 `ticket-54-completion-report.md` §3–§5）。
 - 本文件是给人工 QA / 集成前复核的可复现步骤、预期观察点与记录表；不替代自动测试，也不声称 GUI 行为已被人工确认。
-- 验证对象：worktree `/home/shuora/.cache/msf-agent/wt/54`，分支 `ticket/54-closing`，合并 HEAD `36a774b6ef1075d64062e86e68d99ab7ec1d988f`（integration 最终 tip `ad7385db9bb30620867a733241337e6ffce521ce`）。
+- 验证对象：worktree `/home/shuora/.cache/msf-agent/wt/54`，分支 `ticket/54-closing`，最终 integration tip `4c9e4e01c7ddff5cf4dcf1a0f6b8121d32fb70f5`（含 #50 修复 `6019d6a`）。
 
 ## 1. 准备
 
@@ -45,7 +45,7 @@
 | 3.3 | 选区路径不做 SQL 文本遮罩；XML host 直接看到选中岛原始 SQL 文本 |  |  |
 | 3.4 | 无错误通知；取消格式化（后台进度条 Cancel）不向真实 Document 写半个结果 |  |  |
 
-> 已知观察项（本票未断言、未改生产代码）：探针 dump 里选区外一个后缀岛 `selSuffix_0` 的续行缩进相对源文本少一格；完成报告 §7 将其列为后续核查项。人工复核 3.1 时如观察到选区外缩进漂移，请记录语句 id、行号与前后片段，不要在本票顺手改生产代码。
+> 收口后追加修复：早先探针观察到的选区外后缀岛续行缩进漂移，已由 #50 commit `6019d6a` 修复（XML Layer 按 ElementKey 在当前文本重锚，锚不上保留原块 + `BACKFILL_MISMATCH`），回归 `testRegions_outsideStatementContinuationIndent_isByteForByteUnchanged` 与探针外块逐字节断言在最终 tip `4c9e4e0` 绿。人工复核 3.1 如仍观察到选区外缩进漂移，请记录语句 id、行号与前后片段；那将是新的问题，不属于该已修复观察项。
 
 ## 4. 非 Mapper 与降级观察点
 

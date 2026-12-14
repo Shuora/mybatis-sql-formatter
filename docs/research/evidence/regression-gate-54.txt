@@ -2,18 +2,22 @@
 
 ## Commands and platform summaries
 
-Worktree: `/home/shuora/.cache/msf-agent/wt/54`, branch `ticket/54-closing`, merged final integration
-tip `ad7385db9bb30620867a733241337e6ffce521ce`; final branch HEAD `36a774b6ef1075d64062e86e68d99ab7ec1d988f`.
+Worktree: `/home/shuora/.cache/msf-agent/wt/54`, branch `ticket/54-closing`, final integration tip
+`4c9e4e01c7ddff5cf4dcf1a0f6b8121d32fb70f5` (includes #50 XML subtree ElementKey re-anchor, commit `6019d6a`).
 Runner: `/home/shuora/.cache/msf-agent/bin/gw test` (JDK 25.0.5.1+2, Gradle 9.9.2, JVM args `-Xmx2g -Dfile.encoding=UTF-8`).
 
 | Platform | Command | Result |
 | --- | --- | --- |
-| IC (default, `/home/shuora/.local/ide-ic`, no Database Tools; SQL Layer degrades to decidable no-op) | `gw test` | **406 tests / 0 failures / 0 errors** |
-| IU (`-PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6`, DatabaseTools + real SQL formatter) | `gw test -PplatformPath=...IU-2026.2.6` | **406 tests / 2 failures / 0 errors** |
+| IC (default, `/home/shuora/.local/ide-ic`, no Database Tools; SQL Layer degrades to decidable no-op) | `gw test` | **407 tests / 0 failures / 0 errors** |
+| IU (`-PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6`, DatabaseTools + real SQL formatter) | `gw test -PplatformPath=...IU-2026.2.6` | **407 tests / 2 failures / 0 errors** |
 
 Per-class gate results below are read from the JUnit XML under `build/test-results/test/` (gitignored);
 final-tip summaries: `docs/research/evidence/test-final-ic-summary.txt`,
 `docs/research/evidence/test-final-iu-summary.txt`; console logs `/tmp/final-ic.log`, `/tmp/final-iu.log`.
+The +1 test over the previous `ad7385d` 406-count run is the #50 outside-block continuation-indent
+regression `SelectionFormattingPlatformTest.testRegions_outsideStatementContinuationIndent_isByteForByteUnchanged`;
+commit `6019d6a` also strengthened the existing `ClosingRegressionPerfProbeTest` with an outside-element
+byte-invariant assertion (no additional probe test method).
 
 ## Gate → coverage → result
 
@@ -26,7 +30,7 @@ final-tip summaries: `docs/research/evidence/test-final-ic-summary.txt`,
 | Non-Mapper XML zero side effect | `NonMapperScopeGuardPlatformTest` (6), `PlainXmlPlatformUnchangedTest` (4), `MapperXmlDetectorTest` (17), golden `nonmapper-*` / `passthrough-identity` | green | green |
 | Dialect matrix | `DialectGoldenPlatformTest`, `SqlSettingsDialectPlatformTest` (6; project default / per-file mapping / global fallback), `SqlDialectResolverTest` (5), `EntityGuardPlatformTest` (IU eight-dialect leg + Oracle 988 fixture), `PureSqlStatementFormatterPlatformTest` | green | green |
 | Entities / CDATA / DOCTYPE roundtrip | `EntityGuardPureTest` (8), `EntityGuardPlatformTest`, `EntityPreservationPlatformTest` (1), `EntityPreservationTest` (3), `EntitiesCdataDoctypeBackfillTest`, goldens `xml-entities-preserved` / `xml-double-escaped-entity` / `xml-sql-island-preserved` | green | green |
-| Scope / anchor re-guard | `SelectionFormattingPlatformTest`, `PlatformRewrittenDocumentReanchorPlatformTest` (2), `ScopeAnchorGuardPlatformTest` (1), `ScopedFormattingSeamTest` (pure seam) | green | green |
+| Scope / anchor re-guard | `SelectionFormattingPlatformTest` (incl. `testRegions_outsideStatementContinuationIndent_isByteForByteUnchanged`, `6019d6a`), `ClosingRegressionPerfProbeTest` outside-element byte invariant, `PlatformRewrittenDocumentReanchorPlatformTest` (2), `ScopeAnchorGuardPlatformTest` (1), `ScopedFormattingSeamTest` (pure seam) | green | green |
 
 ## Baseline pre-existing failures (NOT #54 regressions)
 

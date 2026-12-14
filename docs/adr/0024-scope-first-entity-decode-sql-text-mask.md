@@ -21,7 +21,7 @@ spec #49 把三件实现决策挂在 XML-first 结构（ADR-0023）之上，分�
 
 - 无选区、caret、零长度选区，或选区只落在元素间空白 / prolog / 尾部等无法锚定的区域 → `WholeFile`；选区相交一个或多个顶层元素 → `Regions`（一组相交 Minimal Complete Element 的稳定 `ElementKey` 与原始 block 范围）。
 - `Regions` 走 XML subtree path：选中元素先按自身 leading 缩进去缩进成 column-zero fragment 交给 host，回填后加回原前缀；SQL Layer 按 owning `ElementKey` 只 reform scope 内岛，scope 外语句保留 XML Layer body 与原始岛文本。
-- ElementKey 在 XML Layer 改变偏移后于当前 Document 重新锚定；选中元素锚不上时**不写文档 + 报 `BACKFILL_MISMATCH`**，不回退整文件替换（spec #49 §8）。
+- ElementKey 在**两处**于当前文本 / 当前 Document 重新锚定：(a) XML Layer subtree 块定位——不再复用 selection 解析时的 pre-action `blockStart/blockEnd` 过期偏移，而是在当前 XML Layer 输入上按 `ElementKey` 重新查找顶层元素；(b) 替换计划——锚定结果落到当前 Document 的当前块区间。XML Layer 按 Key 找不到元素、或重锚区间越界 / 反转时，**保留原块原文 + 报 `BACKFILL_MISMATCH`**，不把替换片段拼到相邻未选元素上，也不回退整文件替换（spec #49 §8；实现修复 `6019d6a`，回归 `SelectionFormattingPlatformTest.testRegions_outsideStatementContinuationIndent_isByteForByteUnchanged` 与探针外块逐字节断言）。
 - 续行缩进 = Base Column + formatter 相对缩进的等量平移，不逐行重算（沿用 ADR-0023 §3 与 #51 equal-shift）。
 
 **显式边界（N1，产品决策而非遗漏）**：`<include>` 不展开的既有不变量（ADR-0016 保留部分）延伸到 scope 判定——scope 只按被选中语句的 `ElementKey` 判定；选中语句通过 `<include>` 引用的未选 `<sql>` 共享片段保持原文，选区不连带补排共享片段。插件不做 MyBatis 运行时片段解析，也不在选区边界外读取或内联被引用片段。
@@ -30,7 +30,7 @@ spec #49 把三件实现决策挂在 XML-first 结构（ADR-0023）之上，分�
 
 - 进入 SQL engine 之前，只把白名单运算符实体 `&lt;` / `&gt;` / 裸 `&amp;` 解码为 `<` / `>` / `&`；backfill 按 Guard 同一次 token 扫描得到的 per-token 原拼写表还原实体拼写，XML 文本层看到的仍是源实体，不会把解码后的 `<` / `>` / `&` 写回 Mapper。
 - **取代边界**：`&quot;` / `&apos;`、数字实体、自定义实体、第二级转义（`&amp;lt;` 这类 `amp` 紧随第二个实体形态）以及字符串字面量 / CDATA / XML 注释内的实体，仍不解码、不双重转义；第二级转义岛整段 `preserveVerbatim`，不参与 formatter 空白锚定，以保住第二遍幂等（ADR-0019）。
-- **失败隔离（#52 落地，最终 tip `ad7385d` 保留）**：Entity Guard 在平台 SQL formatter 之前无法 tokenize 掩码岛、或无法准备锚拼写表时，该岛整段保留并上报 `FailureCategory.ENTITY_GUARD_FAILED`；失败不波及兄弟岛，兄弟岛仍可独立 reform。其余用户可见失败类别沿用闭合枚举：`SQL_UNAVAILABLE`、`SQL_PARSE_FAILED`、`BACKFILL_MISMATCH`、`XML_FRAGMENT_FAILED`、`MALFORMED_DOCUMENT`、`DEFERRED_CONTENT`、`INTERNAL_ERROR`。
+- **失败隔离（#52 落地，最终 tip `4c9e4e0` 保留）**：Entity Guard 在平台 SQL formatter 之前无法 tokenize 掩码岛、或无法准备锚拼写表时，该岛整段保留并上报 `FailureCategory.ENTITY_GUARD_FAILED`；失败不波及兄弟岛，兄弟岛仍可独立 reform。其余用户可见失败类别沿用闭合枚举：`SQL_UNAVAILABLE`、`SQL_PARSE_FAILED`、`BACKFILL_MISMATCH`、`XML_FRAGMENT_FAILED`、`MALFORMED_DOCUMENT`、`DEFERRED_CONTENT`、`INTERNAL_ERROR`。
 - 与 ADR-0023 的关系：ADR-0023 第 71 行“实体不解码也不双重转义：不变”中，**可解码运算符实体**这一部分被本 ADR §2 取代；“不双重转义”与其余实体的原始拼写守恒仍然成立。ADR-0023 已加反向链接注记。
 
 ### 3. WholeFile SQL 文本遮罩：只遮罩内部、保留边界空白、资格收窄到多行岛
@@ -50,7 +50,7 @@ spec #49 把三件实现决策挂在 XML-first 结构（ADR-0023）之上，分�
 
 ## 代价与风险
 
-- **遮罩收益有平台与密度边界**：遮罩只在 XML host 成本由密集 SQL 叶子文本驱动、且 SQL 引擎可用的平台上换回 wall time。SQL 缺席的降级平台上 XML Layer 以标签 / 属性排版为主，遮罩去掉的时间很少；脱敏 fixture 重建了结构、嵌套深度、岛数量与文本密度，但不复现原始 1139 / 639 / 329 / 8 token 库存。#54 在 IU 参考平台复测（最终 tip `ad7385d` 口径）：XML_HOST -87.1%、XML_REFORMAT -89.1%、XML_HOST+BACKFILL -86.5%，端到端 plan wall 中位 -37.5% / 最差 -33.7%（SQL Layer 的 `SQL_REFORMAT` 占主导且不受遮罩影响）；证据：`docs/research/evidence/perf-54-988-mask-comparison.txt`。未为达标放宽遮罩资格。
+- **遮罩收益有平台与密度边界**：遮罩只在 XML host 成本由密集 SQL 叶子文本驱动、且 SQL 引擎可用的平台上换回 wall time。SQL 缺席的降级平台上 XML Layer 以标签 / 属性排版为主，遮罩去掉的时间很少；脱敏 fixture 重建了结构、嵌套深度、岛数量与文本密度，但不复现原始 1139 / 639 / 329 / 8 token 库存。#54 在 IU 参考平台复测（最终 tip `4c9e4e0` 口径）：XML_HOST -83.9%、XML_REFORMAT -84.8%、XML_HOST+BACKFILL -83.2%，端到端 plan wall 中位 -42.5% / 最差 -49.0%（SQL Layer 的 `SQL_REFORMAT` 占主导且不受遮罩影响）；证据：`docs/research/evidence/perf-54-988-mask-comparison.txt`。未为达标放宽遮罩资格。
 - **实体解码的保护面收窄**：白名单只有 `lt` / `gt` / `amp`；其余实体仍是回填保护锚点。第二级转义岛保留源布局而非强行重排，是因为真实 SQL parser 会把 `&amp;lt;` 这类 malformed 片段拆成不稳定 token 序列，两遍之间续行缩进不一致会破坏幂等；保留源布局比重排非法 SQL 片段更安全。
 - **Recording truth 与插件输出的既有结构差异不在本 ADR 收口**：`xml-attributes-wrap`、`xml-comment-placement`、`xml-blank-lines`、`xml-nested-dynamic-tags` 等参考片段与当前真实链路的续行缩进 / 标签布局差异，以及实体 / SQL 岛 preservation 相关 pipeline 偏差，属早前票（#44–#48 / #51）已知缺口；#54 不顺手 bless，清单与归属见 `docs/reports/ticket-54-completion-report.md` §golden。
 - **scope 不连带共享片段是有意边界**：被选中语句引用的未选 `<sql>` 保持原文；若后续验收要求选区连带共享片段，需要先决定 `<include>` 展开与片段作用域规则，本 ADR 不隐含该方向。

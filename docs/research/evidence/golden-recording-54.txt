@@ -1,6 +1,6 @@
-# Issue #54 — full golden recording baseline on final tip ad7385d (IU 2026.2.6, build 262.13037.15)
+# Issue #54 — full golden recording baseline on final integration tip 4c9e4e0 (IU 2026.2.6, build 262.13037.15)
 # Worktree: /home/shuora/.cache/msf-agent/wt/54 branch ticket/54-closing
-# Merge HEAD: 36a774b6ef1075d64062e86e68d99ab7ec1d988f; merged integration tip: ad7385db9bb30620867a733241337e6ffce521ce
+# HEAD: 4c9e4e01c7ddff5cf4dcf1a0f6b8121d32fb70f5; integration tip: 4c9e4e0 (includes #50 XML subtree ElementKey re-anchor, commit 6019d6a)
 # Command: gw test --tests "*RecordingBaselinePlatformTest" -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6
 # Result: BUILD SUCCESSFUL; 49 golden cases recorded under build/reports/recording-baseline/
 # Checked-in src/test/testData/golden/**/expected.xml: git diff empty after recording (no bless, no rewrite by #54).
