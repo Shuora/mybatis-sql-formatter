@@ -118,6 +118,24 @@ class ScopedFormattingSeamTest {
     }
 
     @Test
+    fun `CRLF and CDATA content remain byte-for-byte through subtree de-indent and restore`() {
+        val engine = RecordingEngine()
+        val host = RecordingHost()
+        val sink = RecordingSink()
+        val scope = SelectionResolver.resolve(CDATA_MAPPER, islandRange(CDATA_MAPPER, "SELECT id, name"))
+
+        val output = formatWithScope(CDATA_MAPPER, scope, engine, host, sink)
+
+        assertEquals("the selected CRLF/CDATA block is restored verbatim", blockById(CDATA_MAPPER, "selectById"), blockById(output, "selectById"))
+        assertTrue("Document CRLF line endings survive outside the XML host", output.contains("\r\n"))
+        assertTrue("CDATA wrapper and content are conserved", output.contains(CDATA_CONTENT))
+        assertTrue("unselected insert block survives verbatim", output.contains(blockById(CDATA_MAPPER, "insertUser")))
+        assertEquals(1, host.fragments.size)
+        assertFalse("the host receives the internal LF working copy, not a CRLF block", host.fragments[0].contains("\r\n"))
+        assertTrue("the host still sees the CDATA content verbatim", host.fragments[0].contains(CDATA_CONTENT))
+    }
+
+    @Test
     fun `selection spanning two statements reforms both while resultMap and cache stay verbatim`() {
         val engine = RecordingEngine()
         val host = RecordingHost()
@@ -220,6 +238,20 @@ class ScopedFormattingSeamTest {
     private companion object {
         const val SELECT_ISLAND_NEEDLE = "SELECT  id,  name"
         const val SELECT_NEEDLE = "SELECT id, name"
+        const val CDATA_CONTENT = "<![CDATA[SELECT id, name FROM users WHERE id = #{id}]]>"
+
+        val CDATA_MAPPER = listOf(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+            "<mapper namespace=\"com.example.Mapper\">",
+            "  <select id=\"selectById\" resultType=\"map\">",
+            "    $CDATA_CONTENT",
+            "  </select>",
+            "",
+            "  <insert id=\"insertUser\" parameterType=\"com.example.User\">",
+            "    INSERT INTO users (name) VALUES (#{name})",
+            "  </insert>",
+            "</mapper>",
+        ).joinToString("\r\n")
 
         val INDENT_MAPPER = """
             <?xml version="1.0" encoding="UTF-8"?>
