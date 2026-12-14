@@ -274,11 +274,16 @@ object RecordingPipeline {
             .split("\n")
             .dropWhile { it.isBlank() }
             .dropLastWhile { it.isBlank() }
+        // Mirror the production equal-shift rule (spec #49 §4, ADR-0023 §3, issue #51): only the
+        // head-inline first line is left-trimmed; continuation lines keep the SQL formatter's own
+        // relative indentation on top of the equal Base Column prefix, instead of being trimmed to
+        // the Base Column like the legacy per-line shift did.
         val sql = lines.mapIndexed { index, line ->
             when {
                 line.isBlank() -> ""
                 headInline && index == 0 -> line.trimStart()
-                else -> base + line.trimStart()
+                index == 0 -> base + line.trimStart()
+                else -> base + line
             }
         }.joinToString("\n")
         val trailingIndent = if (segment.followedBySibling) {
