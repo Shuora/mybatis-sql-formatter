@@ -20,7 +20,9 @@ import io.github.shuora.mybatissqlformatter.selection.FormattingScope
  *  * **WholeFile path** ([FormattingScope.WholeFile], unchanged since issue #13): [MapperDocument]
  *    carves prolog / root open tag / body fragment / close tag / trailing tail; the host formats
  *    the whole body fragment; the backfilled body is reassembled between the opaque prolog and
- *    close tag.
+ *    close tag. Issue #53 (spec #49 §7, "Whole-file SQL 文本遮罩（B）") masks each SQL island interior
+ *    with a short [SqlTextMasker] sentinel before the host sees the body, and restores the captured
+ *    interiors after the host laid out the tags; the Regions path never masks.
  *  * **Subtree path** ([FormattingScope.Regions], issue #50): each selected Minimal Complete
  *    Element's block (leading indentation gap included) is handed to the existing host as its own
  *    fragment. Token-anchored backfill adopts the formatter's whitespace only; every anchored
@@ -37,14 +39,23 @@ import io.github.shuora.mybatissqlformatter.selection.FormattingScope
  *     detector negative path is a strict no-op, same characters and line endings.
  *  2. **Document parse.** [MapperDocument] exposes the anchorable `<mapper> ... </mapper>` region; a
  *     document without one keeps the original and reports [FailureCategory.MALFORMED_DOCUMENT].
- *  3. **Platform XML formatting (injected).** A missing host, a `null` host result or any host
+ *  3. **SQL-island mask (WholeFile only).** [SqlTextMasker] replaces island interiors with sentinels,
+ *     keeping boundary whitespace; tags, attributes, comments, CDATA, placeholders and entities are
+ *     untouched. A sentinel-collision or structural mismatch skips masking and leaves the host input
+ *     as the original body.
+ *  4. **Platform XML formatting (injected).** A missing host, a `null` host result or any host
  *     exception means "keep the original block": no partial write.
- *  4. **Token-anchored backfill.** [TokenAnchoredBackfill] aligns trimmed original and formatted
+ *  5. **Sentinel restore.** Captured interiors are substituted back into the host result before the
+ *     backfill runs, so the backfill anchors the original token sequence against a fragment that
+ *     carries original island text; the invariant "token text from the original, whitespace from the
+ *     formatter" is unchanged (issue #53 acceptance #5). A restore round-trip failure leaves the
+ *     sentinel-bearing fragment for the backfill, which fails safe on the token mismatch.
+ *  6. **Token-anchored backfill.** [TokenAnchoredBackfill] aligns trimmed original and formatted
  *     fragment on the ordered token sequence. On any anchor failure the whole region stays
  *     untouched; on success the formatted fragment contributes whitespace only, while every token
  *     text (SQL island words, placeholders, attribute values, CDATA and entities) comes from the
  *     original.
- *  5. **Reassembly.** WholeFile keeps the opaque prolog, root tags and trailing tail; the subtree
+ *  7. **Reassembly.** WholeFile keeps the opaque prolog, root tags and trailing tail; the subtree
  *     path replaces only the selected block slices, leaving all other source bytes in place.
  *
  * Cancellation and progress (issue #30): a [FormatProgress] checkpoint runs before the detached XML
@@ -70,6 +81,7 @@ internal class XmlLayerFormatter(
     private val host: XmlFragmentHost?,
     private val failureSink: FailureSink = FailureSink.NONE,
     private val progress: FormatProgress = FormatProgress.NONE,
+    private val maskSqlText: Boolean = true,
 ) {
 
     fun format(text: String, scope: FormattingScope = FormattingScope.WholeFile): String {
@@ -93,10 +105,19 @@ internal class XmlLayerFormatter(
         progress.setPhase(PHASE_XML_LAYOUT)
         progress.checkCancelled()
 
+        // Issue #53: mask SQL island interiors before the XML host parses the body; boundary
+        // whitespace, tags, attributes, comments, CDATA, placeholders and entities stay as-is.
+        // A null mask (sentinel collision or unbalanced structural carve) leaves the host input
+        // identical to the unmasked WholeFile path.
+        val mask = FormatPerfTracer.measure("XML_MASK") {
+            if (maskSqlText) SqlTextMasker.mask(doc.body) else null
+        }
+        val hostInput = mask?.masked ?: doc.body
+
         var hostThrew = false
         val formattedFragment = FormatPerfTracer.measure("XML_HOST") {
             try {
-                host?.formatFragment(doc.body)
+                host?.formatFragment(hostInput)
             } catch (t: Throwable) {
                 hostThrew = true
                 failureSink.onFailure(FailureCategory.XML_FRAGMENT_FAILED, FailureDescriptions.describe(t))
@@ -118,8 +139,20 @@ internal class XmlLayerFormatter(
 
         progress.checkCancelled()
 
+        // Restore island interiors before anchoring: the backfill then compares the original
+        // token sequence against a fragment that carries original island text, while adopting the
+        // formatter's whitespace only. A failed restore keeps the sentinel-bearing fragment; the
+        // strict token-anchored backfill fails safe instead of writing a half-restored fragment.
+        val fragmentForBackfill = if (mask != null) {
+            FormatPerfTracer.measure("XML_UNMASK") {
+                SqlTextMasker.restore(formattedFragment, mask.islands) ?: formattedFragment
+            }
+        } else {
+            formattedFragment
+        }
+
         val originalTrimmed = doc.body.trim()
-        val formattedTrimmed = formattedFragment.trim()
+        val formattedTrimmed = fragmentForBackfill.trim()
         val backfill = FormatPerfTracer.measure("XML_BACKFILL") {
             TokenAnchoredBackfill.backfill(originalTrimmed, formattedTrimmed)
         }
@@ -140,7 +173,9 @@ internal class XmlLayerFormatter(
     /**
      * Subtree path (issue #50): format each selected element block as its own fragment and splice
      * the backfilled block back onto its original offsets. A region that fails host formatting or
-     * token anchoring keeps its original block; it never blocks another region.
+     * token anchoring keeps its original block; it never blocks another region. The subtree path
+     * deliberately does not mask SQL text (spec #49 §7: the selection path keeps the original SQL
+     * text and runs the subtree host on it).
      */
     private fun formatRegions(text: String, scope: FormattingScope.Regions): String {
         progress.setPhase(PHASE_XML_SUBTREE)
