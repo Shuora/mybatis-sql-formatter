@@ -48,6 +48,10 @@ _Avoid_: 缩进深度、depth、层级、缩进量
 与用户选区相交的最小完整顶层元素（一个 Statement Element 或一个 `resultMap` 等）；有选区时，格式化以它为最小单位扩展。
 _Avoid_: 选区单位
 
+**Formatting Scope**:
+任何 formatter 运行之前由选区解析出的一等排版范围：`WholeFile`，或 `Regions`（一组相交 Minimal Complete Element 的稳定 key 与原始 block 范围）。XML Layer、SQL Layer 与替换计划共用同一个 scope；不再"先排全文、再挑选区"。无选区、caret、零长度选区，或选区只落在元素间空白、prolog、尾部等无法锚定的区域 → `WholeFile`。
+_Avoid_: 选区范围、格式化区域
+
 **Explicit Reformat**:
 用户主动触发的 Reformat Code（快捷键或 Code 菜单），不包含保存时、提交前的自动触发。
 _Avoid_: 手动格式化

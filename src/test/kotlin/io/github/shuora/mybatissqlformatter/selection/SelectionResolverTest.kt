@@ -16,14 +16,14 @@ class SelectionResolverTest {
     @Test
     fun `no selection resolves to whole file`() {
         val scope = SelectionResolver.resolve(MAPPER, selection = null)
-        assertTrue(scope is SelectionScope.WholeFile)
+        assertTrue(scope is FormattingScope.WholeFile)
     }
 
     @Test
     fun `caret-only selection resolves to whole file`() {
         val island = MAPPER.indexOf("SELECT id, name FROM users")
         val scope = SelectionResolver.resolve(MAPPER, island..island)
-        assertTrue(scope is SelectionScope.WholeFile)
+        assertTrue(scope is FormattingScope.WholeFile)
     }
 
     @Test
@@ -84,7 +84,7 @@ class SelectionResolverTest {
     @Test
     fun `selection in the prolog falls back to whole file`() {
         val scope = SelectionResolver.resolve(MAPPER, 1..8)
-        assertTrue(scope is SelectionScope.WholeFile)
+        assertTrue(scope is FormattingScope.WholeFile)
     }
 
     @Test
@@ -94,23 +94,23 @@ class SelectionResolverTest {
         val middle = (gapStart + cacheStart) / 2
 
         val scope = SelectionResolver.resolve(MAPPER, middle..(middle + 1))
-        assertTrue(scope is SelectionScope.WholeFile)
+        assertTrue(scope is FormattingScope.WholeFile)
     }
 
     @Test
     fun `selection outside the text length clamps and does not throw`() {
         val scope = SelectionResolver.resolve(MAPPER, -4..(MAPPER.length + 10))
-        assertTrue(scope is SelectionScope.Regions || scope is SelectionScope.WholeFile)
+        assertTrue(scope is FormattingScope.Regions || scope is FormattingScope.WholeFile)
     }
 
     @Test
     fun `non-anchorable text resolves to whole file`() {
         val scope = SelectionResolver.resolve("<beans><bean/></beans>", 2..20)
-        assertTrue(scope is SelectionScope.WholeFile)
+        assertTrue(scope is FormattingScope.WholeFile)
     }
 
-    private fun assertRegions(scope: SelectionScope): List<SelectedElement> {
-        check(scope is SelectionScope.Regions) { "expected region scope, but was $scope" }
+    private fun assertRegions(scope: FormattingScope): List<SelectedElement> {
+        check(scope is FormattingScope.Regions) { "expected region scope, but was $scope" }
         return scope.elements
     }
 

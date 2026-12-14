@@ -16,10 +16,11 @@ import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.entry.ImmediateFormatTaskRunner
 import io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
+import io.github.shuora.mybatissqlformatter.progress.FormatProgress
 import io.github.shuora.mybatissqlformatter.selection.MapperTopLevelElements
 import io.github.shuora.mybatissqlformatter.selection.RegionReplacement
 import io.github.shuora.mybatissqlformatter.selection.SelectionResolver
-import io.github.shuora.mybatissqlformatter.selection.SelectionScope
+import io.github.shuora.mybatissqlformatter.selection.FormattingScope
 import io.github.shuora.mybatissqlformatter.spike.SpikeMetrics
 import io.github.shuora.mybatissqlformatter.spike.SpikeUndoAccess
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
@@ -153,11 +154,18 @@ class IdempotencyPlatformTest : MybatisPlatformTestBase() {
         // produces no non-empty edits, so the entry's region branch reports Unchanged and schedules
         // no write command. A `null` plan (match failure, whole-file fallback) is equivalent here:
         // the whole-file comparison also resolves Unchanged because the text did not move.
-        val formattedSecond = runInWriteCommand { chainedFormatter().format(afterFirst, xmlStyle, sqlStyle) }
+        // The second detached pass uses the same Regions scope as the entry, not the legacy
+        // whole-file delegation: under issue #50 the subtree path keeps the element's source
+        // leading indentation, so comparing a subtree block against a whole-file pass would report
+        // a phantom replacement that no second entry pass would schedule.
         val range = statementRange(afterFirst, "selectById")
-        val scope = SelectionResolver.resolve(afterFirst, range)
-        val edits = (scope as? SelectionScope.Regions)?.let { RegionReplacement.plan(afterFirst, formattedSecond, it) }
-        SpikeMetrics.record("MSF-IDEMPOTENCY selection: second-pass edits=${edits?.size ?: "null"} scope=$scope")
+        val secondScope = SelectionResolver.resolve(afterFirst, range)
+        val formattedSecond = runInWriteCommand {
+            MapperXmlFormatter(PureSqlStatementFormatter(TempSqlSqlIslandEngine(project)), PlatformXmlFragmentHost(project))
+                .format(afterFirst, xmlStyle, sqlStyle, null, FormatProgress.NONE, secondScope)
+        }
+        val edits = (secondScope as? FormattingScope.Regions)?.let { RegionReplacement.plan(afterFirst, formattedSecond, it) }
+        SpikeMetrics.record("MSF-IDEMPOTENCY selection: second-pass edits=${edits?.size ?: "null"} scope=$secondScope")
         assertTrue(
             "second selection pass must plan no replacement edits",
             edits == null || edits.isEmpty(),

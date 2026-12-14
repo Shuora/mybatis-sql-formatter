@@ -16,7 +16,7 @@ class RegionReplacementTest {
 
     @Test
     fun `one selected statement produces one edit, unselected blocks stay verbatim`() {
-        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
         val edits = RegionReplacement.plan(ORIGINAL, FORMATTED, scope)
 
         assertNotNull("selected elements must match onto the formatted text", edits)
@@ -47,7 +47,7 @@ class RegionReplacementTest {
     fun `two selected statements produce two ordered non-overlapping edits`() {
         val selectIsland = ORIGINAL.indexOf("SELECT id, name FROM users")
         val insertClose = ORIGINAL.indexOf("</insert>") + "</insert>".length
-        val scope = SelectionResolver.resolve(ORIGINAL, selectIsland..insertClose) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(ORIGINAL, selectIsland..insertClose) as FormattingScope.Regions
         val edits = RegionReplacement.plan(ORIGINAL, FORMATTED, scope)
 
         assertNotNull(edits)
@@ -62,7 +62,7 @@ class RegionReplacementTest {
 
     @Test
     fun `formatted identical to original yields no edits and reports unchanged`() {
-        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
         val edits = RegionReplacement.plan(ORIGINAL, ORIGINAL, scope)
 
         assertNotNull(edits)
@@ -70,10 +70,12 @@ class RegionReplacementTest {
     }
 
     @Test
-    fun `unmatched selected element falls back to null so the entry can replace the whole file`() {
-        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as SelectionScope.Regions
-        // The formatted text lost the selectById element id: matching must fail closed rather
-        // than splice a wrong slice into the Document.
+    fun `unmatched selected element plans null and the entry keeps the Document instead of a whole-file fallback`() {
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
+        // The formatted text lost the selectById element id: matching fails closed rather than
+        // splicing a wrong slice into the Document. Under issue #50 a null plan is the anchor
+        // mismatch the entry reports as BACKFILL_MISMATCH; it must not trigger a whole-file
+        // replacement (spec #49 §8, acceptance criterion 4).
         val renamed = FORMATTED.replace("selectById", "selectByIdRenamed")
 
         assertNull(RegionReplacement.plan(ORIGINAL, renamed, scope))
@@ -81,7 +83,7 @@ class RegionReplacementTest {
 
     @Test
     fun `edits apply in descending offset order and reassemble the expected text`() {
-        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as SelectionScope.Regions
+        val scope = SelectionResolver.resolve(ORIGINAL, islandSelection()) as FormattingScope.Regions
         val edits = RegionReplacement.plan(ORIGINAL, FORMATTED, scope)!!
 
         val manual = StringBuilder(ORIGINAL)
