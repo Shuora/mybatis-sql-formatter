@@ -1,0 +1,53 @@
+# Issue #54 — regression gate evidence (idempotency / cancel / undo / MBC / non-Mapper XML / dialect / entities)
+
+## Commands and platform summaries
+
+Worktree: `/home/shuora/.cache/msf-agent/wt/54`, branch `ticket/54-closing`, base `integration/mybatis-sql-formatter` @ `86172b8`.
+Runner: `/home/shuora/.cache/msf-agent/bin/gw test` (JDK 25.0.5.1+2, Gradle 9.9.2, JVM args `-Xmx2g -Dfile.encoding=UTF-8`).
+
+| Platform | Command | Result |
+| --- | --- | --- |
+| IC (default, `/home/shuora/.local/ide-ic`, no Database Tools; SQL Layer degrades to decidable no-op) | `gw test` | **401 tests / 0 failures / 0 errors** |
+| IU (`-PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6`, DatabaseTools + real SQL formatter) | `gw test -PplatformPath=...IU-2026.2.6` | **401 tests / 2 failures / 0 errors** |
+
+The 401 count = 400 baseline + the issue #54 closing perf probe `ClosingRegressionPerfProbeTest`.
+Per-class results below are read from the JUnit XML under `build/test-results/test/` (gitignored);
+console logs: `/tmp/full-ic.log`, `/tmp/full-iu.log` on the WSL host.
+
+## Gate → coverage → result
+
+| Regression gate | Covering tests (class) | IC | IU |
+| --- | --- | --- | --- |
+| Idempotency (second pass byte-for-byte) | `IdempotencyPlatformTest` (3), `IdempotencyPureSeamTest` (23), `IdempotencyCoverageTest` (5), `GoldenFormatTest` second pass (19 cases), `PerformanceIdempotencySpikeTest` (3), `DynamicStatementPlatformTest` (1) | green | green |
+| Cooperative cancel | `FormatProgressCancelPlatformTest` (5), `CancelSemanticsSpikeTest` (4); plan reads detached documents only, post-plan cancel writes nothing to the real Document (ADR-0008) | green | green |
+| One undo unit | `SelectionFormattingPlatformTest` (6; one undo unit on the real Document, fresh-fixture calibration one command = one undoable, two = two) | green | green except the baseline `UndoGranularitySpikeTest` failure below |
+| MBC coexistence | `MbcCoexistencePlatformTest` (3, real MBC 3.7.3 attached on IU), `MapperCoexistencePlatformTest` (3), goldens `mbc-coexistence-basic` / `mapper-both` | green | green |
+| Non-Mapper XML zero side effect | `NonMapperScopeGuardPlatformTest` (6), `PlainXmlPlatformUnchangedTest` (4), `MapperXmlDetectorTest` (17), golden `nonmapper-*` / `passthrough-identity` | green | green |
+| Dialect matrix | `DialectGoldenPlatformTest`, `SqlSettingsDialectPlatformTest` (6; project default / per-file mapping / global fallback), `SqlDialectResolverTest` (5), `EntityGuardPlatformTest` (IU eight-dialect leg + Oracle 988 fixture), `PureSqlStatementFormatterPlatformTest` | green | green |
+| Entities / CDATA / DOCTYPE roundtrip | `EntityGuardPureTest` (8), `EntityGuardPlatformTest`, `EntityPreservationPlatformTest` (1), `EntityPreservationTest` (3), `EntitiesCdataDoctypeBackfillTest`, goldens `xml-entities-preserved` / `xml-double-escaped-entity` / `xml-sql-island-preserved` | green | green |
+| Scope / anchor re-guard | `SelectionFormattingPlatformTest`, `PlatformRewrittenDocumentReanchorPlatformTest` (2), `ScopeAnchorGuardPlatformTest` (1), `ScopedFormattingSeamTest` (pure seam) | green | green |
+
+## Baseline pre-existing failures (NOT #54 regressions)
+
+IU full suite fails exactly two tests. Both were already red on the pre-#49 baseline `a8a7d8c`
+(reference IU comparison supplied with the closing brief; `docs/reports/ticket-52-completion-report.md`
+§3 records the same two persistent failures alongside a then-third, since fixed, DynamicStatement case):
+
+1. `UndoGranularitySpikeTest#testPlatformReformatCode_oneUndoStep_restoresOriginal`
+   Expected 1 undo step, observed 2. Headless undo-manager restoration caveat; the direct-Document
+   undo-restore fixture caveat from ADR-0008 applies. Left unchanged by #54; not counted as a
+   regression.
+2. `TempXmlFragmentFormatTest#testNestedDynamicTagsMatchRealMapperWithDoctype`
+   Detached synthetic `<root>` fragment vs real Mapper fragment line-break layout difference.
+   Earlier-ticket scope (detached XML document behavior, ADR-0023 open item); left unchanged by #54.
+
+No other IU failure appears in the #54 run: `DynamicStatementPlatformTest`, the eight-dialect entity
+matrix, MBC coexistence, non-mapper guard, idempotency and cancel tests are green on IU.
+
+## Pipeline truth vs plugin gaps left unblessed (not test failures)
+
+`RecordingBaselinePlatformTest` on IU reports three cases where recording truth differs from current
+plugin output: `xml-double-escaped-entity`, `xml-entities-preserved`, `xml-sql-island-preserved`.
+These are pre-existing pipeline/chain structural gaps from earlier tickets (#44–#48 / #51); #54 does
+not bless them and does not change their checked-in `expected.xml`. Case-by-case classification and
+ownership are listed in `docs/reports/ticket-54-completion-report.md` §golden.

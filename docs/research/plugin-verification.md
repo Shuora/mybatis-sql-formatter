@@ -183,3 +183,36 @@ docs/research/evidence/plugin-verification-iu-test-summary.txt
 ```
 
 完整 HTML 报告（含逐类问题展开）在 `build/reports/pluginVerifier/.../report.html`；`build/` 已被 `.gitignore` 忽略，不入库。
+
+## 11. Issue #54 收口复验（2026-12-14）
+
+- 命令：`/home/shuora/.cache/msf-agent/bin/gw verifyPlugin --stacktrace`（任务名 `verifyPlugin`；IntelliJ Platform Gradle Plugin 2.20.1，Plugin Verifier 1.411，JDK 25.0.5.1+2）。验证目标 IDE 仍是 `build.gradle.kts` 的 `pluginVerification.ides` 固定的本地 IC + IU 2026.2.6（build 262.13037.15），与测试平台解耦；`failureLevel` 保持 IPGP 默认（COMPATIBILITY_PROBLEMS + INTERNAL_API_USAGES + OVERRIDE_ONLY_API_USAGES），未配置任何 `ignoredProblemsFile` 或忽略开关。
+- 结果：`VERIFY_EXIT=0`，BUILD SUCCESSFUL；两条腿均 **Compatible**，**compatibility problems = 0**；报告目录无 `compatibility-problems`、`internal-api-usages`、`override-only-api-usages`、`non-extendable-api-usages`、`experimental-api-usages`、`scheduled-for-removal-api-usages` 条目文件。
+
+| 目标 IDE | build | Verdict 原文 | Compatibility problems | Deprecated API | Structure warning | Verifier 耗时 | 证据 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| IntelliJ IDEA Community 2026.2.6 | IC 262.13037.15 | `Compatible. 2 usages of deprecated API. 1 plugin configuration defect` | 0 | 2（同 §4.2 D1/D2，处置不变） | 1（同 §4.3 optional-depends config-file，接受为有据偏差） | 2 m 39 s | `evidence/plugin-verification-54-IC-verdict.txt`、`-IC-dependencies-excerpt.txt`、`-IC-telemetry.txt` |
+| IntelliJ IDEA Ultimate 2026.2.6 | IU 262.13037.15 | `Compatible. 2 usages of deprecated API. 1 plugin configuration defect` | 0 | 2（同上） | 1（同上） | 1 m 50 s | `evidence/plugin-verification-54-IU-verdict.txt`、`-IU-dependencies-excerpt.txt`、`-IU-telemetry.txt` |
+
+依赖摘录与 §6 一致：IC 上 `com.intellij.database` 为 optional 且 `Unavailable`（预期内的 SQL 缺席降级腿）；IU 上 `com.intellij.database:262.13037.15` 已解析。Deprecated 两条与 §4.2 相同（`CodeStyleSettingsManager.getCurrentSettings()`，`DefaultCodeStyleSnapshotProvider` / `ReflectiveSqlSettings`），本票未改生产快照代码，处置沿用 §4.2；structure warning 沿用 §4.3 接受理由，未为消告警新增二级描述符。
+
+控制台关键行（剥离 headless 布局噪声后）：
+
+```
+Finished 1 of 2 verifications (in 110.3 s): IU-262.13037.15 against io.github.shuora.mybatissqlformatter:0.1.0: Compatible. 2 usages of deprecated API. 1 plugin configuration defect
+Finished 2 of 2 verifications (in 159.1 s): IC-262.13037.15 against io.github.shuora.mybatissqlformatter:0.1.0: Compatible. 2 usages of deprecated API. 1 plugin configuration defect
+BUILD SUCCESSFUL in 3m
+```
+
+本轮新增证据：
+
+```
+docs/research/evidence/plugin-verification-54-IC-verdict.txt
+docs/research/evidence/plugin-verification-54-IC-dependencies-excerpt.txt
+docs/research/evidence/plugin-verification-54-IC-telemetry.txt
+docs/research/evidence/plugin-verification-54-IU-verdict.txt
+docs/research/evidence/plugin-verification-54-IU-dependencies-excerpt.txt
+docs/research/evidence/plugin-verification-54-IU-telemetry.txt
+docs/research/evidence/plugin-verification-54-deprecated-usages.txt
+docs/research/evidence/plugin-verification-54-structure-warnings.txt
+```

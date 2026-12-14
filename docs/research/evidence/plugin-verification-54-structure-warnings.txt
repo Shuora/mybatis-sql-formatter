@@ -1,0 +1,1 @@
+PluginStructureWarning(problem=Optional dependency declaration on 'com.intellij.database' should specify "config-file". Declare config-file attribute in addition to optional dependency in the plugin.xml file.)
