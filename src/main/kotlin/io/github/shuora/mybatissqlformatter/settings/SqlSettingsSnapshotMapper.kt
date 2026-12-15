@@ -34,11 +34,21 @@ object SqlSettingsSnapshotMapper {
         else -> CommaPosition.UNSPECIFIED
     }
 
-    /** Builds the snapshot; a blank dialect name is normalized to [SqlCodeStyle.DEFAULT_DIALECT]. */
-    fun map(keywordCaseRaw: Int?, commaPositionRaw: Int?, dialect: String): SqlCodeStyle =
+    /**
+     * Builds the snapshot; a blank dialect name is normalized to [SqlCodeStyle.DEFAULT_DIALECT].
+     * A missing or non-positive right margin degrades to [SqlCodeStyle.DEFAULT_MARGIN]: an
+     * unusable margin must not swallow every join line, and 0 would fold all of them.
+     */
+    fun map(
+        keywordCaseRaw: Int?,
+        commaPositionRaw: Int?,
+        dialect: String,
+        marginRaw: Int? = null,
+    ): SqlCodeStyle =
         SqlCodeStyle(
             dialect = dialect.takeIf { it.isNotBlank() } ?: SqlCodeStyle.DEFAULT_DIALECT,
             keywordCase = mapKeywordCase(keywordCaseRaw),
             commaPosition = mapCommaPosition(commaPositionRaw),
+            margin = marginRaw?.takeIf { it > 0 } ?: SqlCodeStyle.DEFAULT_MARGIN,
         )
 }

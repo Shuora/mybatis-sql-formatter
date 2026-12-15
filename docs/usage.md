@@ -14,7 +14,7 @@
 
 | 方式 | 命令 | 产物 / 结果 |
 | --- | --- | --- |
-| 打包插件 | `./gradlew buildPlugin` | `build/distributions/mybatis-sql-formatter-0.3.0.zip`（zip 内仅 `lib/mybatis-sql-formatter-0.3.0.jar`，不捆绑第三方库） |
+| 打包插件 | `./gradlew buildPlugin` | `build/distributions/mybatis-sql-formatter-0.4.0.zip`（zip 内仅 `lib/mybatis-sql-formatter-0.4.0.jar`，不捆绑第三方库） |
 | 磁盘安装 | IDEA `Settings | Plugins` → 齿轮 ⚙ → **Install Plugin from Disk...** | 选择上述 zip，重启 IDE 生效 |
 | 开发预览 | `./gradlew runIde` | 启动装载本插件的临时 IDEA 实例；不影响日常工作 IDE 的配置与插件 |
 
@@ -22,7 +22,7 @@
 
 ### 1.2 尚未覆盖的发布环节
 
-当前 `0.3.0` 是开发构建：未执行 Marketplace 实际上传、审核与兼容性声明页检查；未执行插件签名（`signPlugin` 不在 `verifyPlugin` 依赖链上）；未验证 2026.2 之外的平台版本（`sinceBuild=262` 是声明，更早构建不在支持范围，2026.3+ 未测）。来源：[plugin-verification.md](research/plugin-verification.md) §7、§9。
+当前 `0.4.0` 是开发构建：未执行 Marketplace 实际上传、审核与兼容性声明页检查；未执行插件签名（`signPlugin` 不在 `verifyPlugin` 依赖链上）；未验证 2026.2 之外的平台版本（`sinceBuild=262` 是声明，更早构建不在支持范围，2026.3+ 未测）。来源：[plugin-verification.md](research/plugin-verification.md) §7、§9。
 
 ## 2. 触发条件与识别规则
 
@@ -56,6 +56,7 @@
 
 - SQL 方言解析优先级：**per-file mapping → 上级目录 mapping → 项目缺省方言 → `Generic`**；空白名称按未配置处理；取不到配置时回退 `Generic`，不报错。
 - 快照在每次格式化的边界层读取；纯格式化 seam 不直接读 Project / Code Style（[ADR-0004](adr/0004-test-seams.md)）。
+- **FROM/JOIN 网格（0.4.0 起由插件自己排版，不再继承引擎的参差输出）**：同一语句里所有 `join` / `left join` / `inner join` 行落在同一列（= 语句 `from` 的列）；每个顶层 `on` 落在这列的下一级缩进；派生表体比它的 `left join` 深一级，`)` 回到开括号那一列；会把行推过 SQL Code Style 右边界（`Settings | Editor | Code Style | SQL` 的 *Right margin*，缺省 120）的 `left join (select …` 在 `(` 后断开；函数名与 `(` 之间去空格（`max (` → `max(`，字符串字面量与 `insert into t (` 这类语句语法不动）。只有含 join 的语句套网格，单表语句只做函数空格。归一化只改前导空白，token / 占位符 / 标签字节都不动（[ADR-0025](adr/0025-statement-level-engine-unit.md) §7、实测 [issue-58-statement-layout.md](research/issue-58-statement-layout.md)）。
 - 守恒项：SQL 占位符 `#{}` / `${}`、OGNL 表达式、标签名、每个属性名与属性值、XML 实体、DOCTYPE 均字节守恒；SQL 词文本由 token-anchored backfill 锚定回原始位置（[ADR-0006](adr/0006-token-anchored-backfill.md)、[ADR-0015](adr/0015-placeholder-preservation.md)）。
 
 ## 4. 选区行为
@@ -235,8 +236,8 @@ Gradle 属性（MBC 测试挂载，仅测试运行时生效）：
 
 产物与报告路径：
 
-- 插件 zip：`build/distributions/mybatis-sql-formatter-0.3.0.zip`
-- Verifier 报告：`build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html` 及 `plugins/io.github.shuora.mybatissqlformatter/0.3.0/*.txt`
+- 插件 zip：`build/distributions/mybatis-sql-formatter-0.4.0.zip`
+- Verifier 报告：`build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html` 及 `plugins/io.github.shuora.mybatissqlformatter/0.4.0/*.txt`
 - 测试结果：`build/test-results/test/*.xml`
 
 测试平台约束：平台测试必须继承 `src/test/kotlin/.../platform/MybatisPlatformTestBase.kt`，不要直接继承 `BasePlatformTestCase`（IU 上会被 java 插件的 `Internal.Java` 启动 ERROR 弄挂）。

@@ -88,16 +88,24 @@ class TailDerivedTableRegressionTest : MybatisPlatformTestBase() {
      * The islands between `<where>` and the first parenthesised join are the regression's subject:
      * `group by … ) i` and the `on …` that continues the inner join must not be a flat block at the
      * mapper's base indentation.
+     *
+     * Issue #58 §7 changed the column this lock measures. Before the grid the `on` was asserted to be
+     * *deeper than* `group by`; the grid instead pins it to a stated column — the join column (which
+     * is also the clause column `group by` sits on) plus one indent unit — so the assertion is that
+     * relation, not a ranking between two independently drifting columns.
      */
     private fun assertContinuesAfterWhere(lines: List<String>) {
         val groupAt = lines.indexOfFirst { it.trimStart().startsWith("group by h.ins_sno") }
         assertTrue("`group by … ) i` island not found", groupAt >= 0)
         val onAt = lines.indexOfFirst { it.trimStart().startsWith("on a.ins_sno = i.ins_sno") }
         assertTrue("`on a.ins_sno = i.ins_sno` island not found", onAt >= 0)
-        assertTrue(
-            "the `on` continuation after `) i` must sit deeper than `group by`, got " +
-                "group=${indentOf(lines[groupAt])} on=${indentOf(lines[onAt])}",
-            indentOf(lines[onAt]) > indentOf(lines[groupAt]),
+        val fromAt = lines.indexOfFirst { it.trimStart().startsWith("from oms_instruction a") }
+        assertTrue("`from oms_instruction a` not found", fromAt >= 0)
+        assertEquals(
+            "the `on` that continues `) i` must sit one indent unit right of the join column, got " +
+                "from=${indentOf(lines[fromAt])} on=${indentOf(lines[onAt])}",
+            indentOf(lines[fromAt]) + INDENT_UNIT,
+            indentOf(lines[onAt]),
         )
         val closeWhere = lines.indexOfFirst { it.trim() == "</where>" }
         assertTrue("closing </where> not found", closeWhere >= 0)
@@ -105,6 +113,11 @@ class TailDerivedTableRegressionTest : MybatisPlatformTestBase() {
     }
 
     private fun indentOf(line: String): Int = line.length - line.trimStart().length
+
+    private companion object {
+        /** One XML indent level in the fixtures this lock uses. */
+        const val INDENT_UNIT = 4
+    }
 
     private fun chainedFormatter(): MapperXmlFormatter = MapperXmlFormatter(
         PureSqlStatementFormatter(TempSqlSqlIslandEngine(project)),

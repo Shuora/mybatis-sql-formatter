@@ -18,9 +18,20 @@ data class SqlCodeStyle(
 
     /** Snapshot of Code Style | SQL → SELECT list comma position, resolved at the boundary. */
     val commaPosition: CommaPosition = CommaPosition.UNSPECIFIED,
+
+    /**
+     * Right margin in columns, resolved at the boundary (issue #58, ADR-0025 §7). The statement
+     * layout normaliser folds a join line that would cross it. Kept as a snapshot field so the pure
+     * formatter never reads `CodeStyleSettings`; [DEFAULT_MARGIN] is the conservative fallback used
+     * when the platform value is unreadable.
+     */
+    val margin: Int = DEFAULT_MARGIN,
 ) {
     companion object {
         const val DEFAULT_DIALECT: String = "Generic"
+
+        /** Fallback right margin when the platform value cannot be read. */
+        const val DEFAULT_MARGIN: Int = 120
     }
 }
 

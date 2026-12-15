@@ -244,3 +244,55 @@ docs/research/evidence/plugin-verification-54-structure-warnings.txt
   收敛逻辑、新增回归与 golden 测试资源（测试资源不进 jar，jar 内 +~9 KB）。
 - 测试口径：IC 417/0 红、IU 417/2 红（两红均为 #54 tip 既有基线，见
   `docs/research/issue-57-tag-scan.md` §7 的 A/B 复验）。
+## 13. Issue #58 打包记录（0.4.0，2026-12-15）
+
+本轮**未跳过** `verifyPlugin`（0.3.0 曾以“未改描述符/依赖/API 使用面”为由跳过，用户已提醒）。
+
+### 13.1 版本与命令
+
+- 版本：`gradle.properties` 的 `version` 与 `pluginVersion` 同时改到 `0.4.0`（前者决定 zip 名，后者写进
+  `plugin.xml <version>`）；`build.gradle.kts` 的 `pluginConfiguration.changeNotes` 增加 0.4.0 条目
+  （`patchPluginXml` 以它为唯一来源覆盖 `src/main/resources/META-INF/plugin.xml`，
+  故描述符源文件本身本次不改）。
+- 打包：`./gradlew buildPlugin --no-configuration-cache --rerun-tasks` → **BUILD SUCCESSFUL**。
+- 兼容性：`./gradlew verifyPlugin --no-configuration-cache`（对 `build/distributions` 下的**正式产物**跑，
+  前后 SHA-256 一致，未在验证过程中重建 zip）。
+
+### 13.2 产物
+
+- `build/distributions/mybatis-sql-formatter-0.4.0.zip`
+  - 字节数 **293,965**
+  - SHA-256 `2ead34d206767b23232ce3f365b31c59e5889bca2009cc2bcb462c6c6e6646b8`
+  - 结构：`mybatis-sql-formatter/lib/mybatis-sql-formatter-0.4.0.jar`（319,162 字节）+ 2 个目录项，共 3 项
+  - `META-INF/plugin.xml`：`<version>0.4.0</version>`、`<idea-version since-build="262" />`，
+    change-notes 首条即 0.4.0（`0.4.0 - the FROM/JOIN area` 命中 1 次）
+- 交付副本：`C:\Users\11098\Doubao\chats\2026-12-15\mybatis-sql-formatter-0.4.0.zip`（同一文件，两侧 SHA-256 一致）。
+- 与 0.3.0（268,938 字节 / 293,259 字节 jar）对比：+25,027 字节 / jar +25,903 字节，增量来自
+  `sql/StatementLayoutNormalizer`、`margin` 快照字段、`ownLineBase`/`asIndent`、新增测试与 golden 资源。
+
+### 13.3 Verifier 结论（两条腿都跑，均为正式产物）
+
+| IDE | 构建 | 判定 | Internal / Override-only / Non-extendable / Experimental / Scheduled-removal / Compatibility | Deprecated | 结构告警 |
+| --- | --- | --- | --- | --- | --- |
+| IC（无 Database Tools） | IC 262.13037.15 | `Compatible. 2 usages of deprecated API. 1 plugin configuration defect` | 0 / 0 / 0 / 0 / 0 / 0 | 2 | 1 |
+| IU（含 Database Tools） | IU 262.13037.15 | `Compatible. 2 usages of deprecated API. 1 plugin configuration defect` | 0 / 0 / 0 / 0 / 0 / 0 | 2 | 1 |
+
+两处 deprecated 与一处结构告警**与本票无关、与 0.1.0 / #54 完全同型**（§4.2 D1/D2、§4.3），处置沿用既有结论：
+
+- `CodeStyleSettingsManager.getCurrentSettings()` ×2：`entry/DefaultCodeStyleSnapshotProvider.snapshots`、
+  `entry/ReflectiveSqlSettings.read`（本票新增的 `readRightMargin` 用的是静态 `CodeStyleSettings.getRightMargin(null)`，
+  未新增 deprecated 调用；总条数仍是 2）。
+- `Optional dependency declaration on 'com.intellij.database' should specify "config-file"`：同 §4.3，
+  不补 config-file（descriptor 里没有 database 专属 EP 需要条件注册）。
+
+证据：`evidence/plugin-verification-58-IC-verdict.txt`、`-IC-deprecated-usages.txt`、`-IC-structure-warnings.txt`、
+`evidence/plugin-verification-58-IU-verdict.txt`、`-IU-deprecated-usages.txt`、`-IU-structure-warnings.txt`；
+完整报告 `build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html`。
+
+### 13.4 测试口径（与包同源）
+
+- IC 全量：**80 suites / 425 tests，0 failures**。
+- IU 全量：**80 suites / 425 tests，2 failures** —— 两红均为 #54 遗留基线
+  （`progress/UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、
+  `xml/TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 `8dd86b0` 上同样红。
+- 0.4.0 的排版断言（真实 mapper 列号清单、幂等 md5）：`docs/research/issue-58-statement-layout.md` §2–§4。

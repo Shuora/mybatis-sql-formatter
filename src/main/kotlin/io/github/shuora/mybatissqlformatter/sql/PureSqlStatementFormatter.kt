@@ -111,7 +111,10 @@ class PureSqlStatementFormatter(
 
         progress.setPhase(PHASE_SQL_ISLANDS)
         progress.checkCancelled()
-        reformSegments(plans, segments, reformed, style, progress)
+        // Issue #58 §7: the Base Column of each statement is resolved *before* the engine call,
+        // because the statement layout normaliser needs it as the origin for the column grid.
+        val bases = statementBases(plans, segments, xmlText, xmlStyle)
+        reformSegments(plans, segments, reformed, style, progress, xmlStyle, bases)
 
         return FormatPerfTracer.measure("SQL_REASSEMBLY") {
             val builder = StringBuilder(xmlText.length)
@@ -124,7 +127,7 @@ class PureSqlStatementFormatter(
                 val bodyOut = when {
                     target.selfClosing -> ""
                     plan.nodes == null -> target.body
-                    else -> rebuildBody(plan, segments, reformed, xmlText, xmlStyle)
+                    else -> rebuildBody(plan, segments, reformed, xmlText, xmlStyle, bases)
                 }
 
                 builder.append(bodyOut)
@@ -174,6 +177,10 @@ class PureSqlStatementFormatter(
         val parentOpenT: Int,
         val ownerOpenT: Int,
         val followedBySibling: Boolean,
+        /** Punctuation the container tag supplies before this island at run time (issue #58 §C). */
+        val punctPrefix: String = "",
+        /** Punctuation the container tag supplies after this island at run time. */
+        val punctSuffix: String = "",
     )
 
     private sealed class PlanNode {
@@ -260,6 +267,21 @@ class PureSqlStatementFormatter(
                     ) ?: return null
                     val childSegmentBase = segments.size
                     segments += children.segments
+                    // Issue #58 §C: a container tag can supply SQL punctuation that the text node
+                    // does not contain (`<foreach open="(" close=")">` around an `in` list,
+                    // `<trim prefix="(" suffix=")">`). Hand it to the first / last child island so
+                    // the assembled statement parses; it is stripped again before backfill.
+                    val punct = containerPunctuation(targetText, t.openFirst, t.openEnd)
+                    if (punct != null && children.segments.isNotEmpty()) {
+                        val first = childSegmentBase
+                        val last = childSegmentBase + children.segments.size - 1
+                        if (punct.first.isNotEmpty()) {
+                            segments[first] = segments[first].copy(punctPrefix = punct.first)
+                        }
+                        if (punct.second.isNotEmpty()) {
+                            segments[last] = segments[last].copy(punctSuffix = punct.second)
+                        }
+                    }
                     nodes += PlanNode.Markup(t.openFirst, t.openEnd)
                     nodes += children.nodes.map { node ->
                         if (node is PlanNode.Ref) PlanNode.Ref(childSegmentBase + node.segmentIndex) else node
@@ -284,6 +306,7 @@ class PureSqlStatementFormatter(
         reformed: Array<String?>,
         xmlText: String,
         xmlStyle: XmlCodeStyle,
+        statementBases: Array<String?> = arrayOfNulls(segments.size),
     ): String {
         val builder = StringBuilder()
         plan.nodes!!.forEach { node ->
@@ -304,11 +327,16 @@ class PureSqlStatementFormatter(
                         // island that was reformed on the first pass (issue #51, ADR-0023 §3).
                         isEngineUntouched(segment.sourceRaw, reformedIsland) ->
                             preserveXmlBoundariesWithRelativeContinuation(targetSlice, segment.sourceRaw)
+                        // Issue #58 §7: the statement layout normaliser already de-indented the
+                        // island and rebuilt its leading run against the statement Base Column, so
+                        // the shift must not de-indent it again — that would move the whole grid
+                        // left by the smallest column in the island (the tail joins went 16 → 8).
                         else -> shiftSegment(
-                            SqlIslandReformer.normalizeIslandForEngine(reformedIsland),
+                            reformedIsland,
                             segment,
                             xmlText,
                             xmlStyle,
+                            baseRelativeLayout = statementBases[globalIndex] != null,
                         )
                     }
                     builder.append(replacement)
@@ -340,6 +368,62 @@ class PureSqlStatementFormatter(
     }
 
     /**
+     * Issue #58 §C: the SQL punctuation a container tag supplies at run time but the text node does
+     * not contain. Only pure-punctuation `open` / `close` / `prefix` / `suffix` attribute values are
+     * used (`<foreach open="(" close=")">`, `<trim prefix="(" suffix=")">`); a value carrying words
+     * would change the token stream, which the backfill contract forbids.
+     */
+    private fun containerPunctuation(targetText: String, openFirst: Int, openEnd: Int): Pair<String, String>? {
+        if (openFirst < 0 || openEnd > targetText.length || openEnd <= openFirst) return null
+        val tag = targetText.substring(openFirst, openEnd)
+        if (tag.endsWith("/>")) return null
+        val attributes = ATTRIBUTE.findAll(tag).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+        val prefix = (attributes["open"] ?: attributes["prefix"])?.let { purePunctuation(it) }
+        val suffix = (attributes["close"] ?: attributes["suffix"])?.let { purePunctuation(it) }
+        if (prefix.isNullOrEmpty() && suffix.isNullOrEmpty()) return null
+        return (prefix ?: "") to (suffix ?: "")
+    }
+
+    private fun purePunctuation(value: String): String? {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.any { it.isLetterOrDigit() || it == '"' || it == '\'' || it == '_' }) return null
+        return trimmed
+    }
+
+    /**
+     * Issue #58 §B: one origin per statement. Every island of a statement unit is shifted against
+     * the Base Column of that unit's head island, so the engine's own relative indentation (which is
+     * one coordinate system for the whole assembled statement) lands on one grid. Before this each
+     * island re-derived a base from its own inline head column, which is why the joins of one
+     * statement ended up at 23 / 14 / 18.
+     */
+    private fun statementBases(
+        plans: List<RegionPlan>,
+        segments: List<Segment>,
+        xmlText: String,
+        xmlStyle: XmlCodeStyle,
+    ): Array<String?> {
+        val bases = arrayOfNulls<String>(segments.size)
+        plans.forEach { plan ->
+            statementGroups(plan.segments.indices.map { plan.segmentOffset + it }, segments).forEach { group ->
+                val base = baseFor(segments[group.first()], xmlText, xmlStyle)
+                group.forEach { index -> bases[index] = base }
+            }
+        }
+        return bases
+    }
+
+    private fun baseFor(segment: Segment, xmlText: String, xmlStyle: XmlCodeStyle): String {
+        val parentIndent = lineIndentBefore(xmlText, segment.parentOpenT)
+        return if (sharesLineAtHead(segment.sourceRaw)) {
+            inlineBasePrefix(xmlText, segment.tStart, parentIndent, xmlStyle)
+        } else {
+            parentIndent + xmlStyle.indentUnit()
+        }
+    }
+
+    /**
      * Reform every in-scope statement in document order (issue #30 chunking, issue #55 statement
      * context). The statement — not the island — is the unit handed to the engine: a statement body
      * split by boundary tags (`<include/>` in the select list, `<if>` inside the FROM clause) only
@@ -353,12 +437,23 @@ class PureSqlStatementFormatter(
         reformed: Array<String?>,
         style: SqlCodeStyle,
         progress: FormatProgress,
+        xmlStyle: XmlCodeStyle,
+        bases: Array<String?>,
     ) {
         val statements = plans.flatMap { plan ->
             statementGroups(plan.segments.indices.map { plan.segmentOffset + it }, segments)
         }
         if (statements.isEmpty()) return
-        val statementRaws = statements.map { indexes -> indexes.map { segments[it].sourceRaw } }
+        val statementRaws = statements.map { indexes ->
+            indexes.map { index ->
+                val segment = segments[index]
+                SqlIslandReformer.IslandInput(
+                    raw = segment.sourceRaw,
+                    prefix = segment.punctPrefix,
+                    suffix = segment.punctSuffix,
+                )
+            }
+        }
         val results = SqlIslandReformer.reformStatements(
             engine = engine,
             statements = statementRaws,
@@ -376,10 +471,41 @@ class PureSqlStatementFormatter(
             check(statementResults.size == indexes.size) {
                 "reformer returned ${statementResults.size} islands for a ${indexes.size}-island statement"
             }
-            indexes.forEachIndexed { k, segmentIndex -> reformed[segmentIndex] = statementResults[k] }
+            // Issue #58 §7: statement-level layout normalisation. The engine decided where the
+            // line breaks go, but on a statement it could only partly parse it drifts the columns
+            // of the tail (`left join` 15/15/15/6/10, one derived table on its join's column).
+            // The normaliser re-derives the leading run of every line in the FROM / JOIN region from
+            // its paren depth and the statement's single Base Column, whitespace only, so the
+            // columns become assertable and the result is idempotent by construction.
+            val laidOut = layOutStatement(statementResults, bases[indexes.first()], xmlStyle, style)
+            indexes.forEachIndexed { k, segmentIndex -> reformed[segmentIndex] = laidOut[k] }
             done += indexes.size
             progress.update(done, segments.size)
         }
+    }
+
+    /**
+     * Issue #58 §7: normalise one statement's island texts against its single Base Column.
+     *
+     * [StatementLayoutNormalizer] returns indentation relative to the Base Column (that is what
+     * [shiftSegment] prepends), so the Base Column width is measured here with the same tab rule the
+     * shift uses. The indent unit follows the XML snapshot: the grid is the document's indent, not a
+     * second, SQL-specific one.
+     */
+    private fun layOutStatement(
+        islands: List<String?>,
+        baseText: String?,
+        xmlStyle: XmlCodeStyle,
+        style: SqlCodeStyle,
+    ): List<String?> {
+        val normalized = islands.map { text -> text?.let { SqlIslandReformer.normalizeIslandForEngine(it) } }
+        val baseColumn = baseText?.let { visualColumn(it, xmlStyle.tabSize) } ?: 0
+        val unit = if (xmlStyle.useTab) xmlStyle.tabSize else xmlStyle.indentSize
+        val laidOut = StatementLayoutNormalizer.normalize(normalized, baseColumn, unit, style.margin)
+        // An island the normaliser did not touch is handed back exactly as it arrived: the equal
+        // shift then still recognises an engine no-op and keeps the XML Layer's own boundaries (the
+        // conservative degrade of #51), instead of treating the de-indented copy as a reform.
+        return laidOut.mapIndexed { index, text -> if (text == normalized[index]) islands[index] else text }
     }
 
     /**
@@ -398,14 +524,25 @@ class PureSqlStatementFormatter(
      * slice. The Base Column indent unit comes from the [XmlCodeStyle] snapshot; continuation gaps
      * are the SQL formatter's own bytes and are not converted from tab to space or back.
      */
-    private fun shiftSegment(reformed: String, segment: Segment, xmlText: String, xmlStyle: XmlCodeStyle): String {
+    private fun shiftSegment(
+        reformed: String,
+        segment: Segment,
+        xmlText: String,
+        xmlStyle: XmlCodeStyle,
+        baseRelativeLayout: Boolean = false,
+    ): String {
         val parentIndent = lineIndentBefore(xmlText, segment.parentOpenT)
         val headInline = sharesLineAtHead(segment.sourceRaw)
         val tailInline = sharesLineAtTail(segment.sourceRaw)
-        val base = if (headInline) {
-            inlineBasePrefix(xmlText, segment.tStart, parentIndent, xmlStyle)
-        } else {
-            parentIndent + xmlStyle.indentUnit()
+        // Issue #58 §B: every island of one statement sits on one grid, and that grid's origin is
+        // the column the XML Layer put the island's first line on — the head's own column for an
+        // island that shares the open tag's line (#51), the text node's slot for an own-line island.
+        // Both are read back from [xmlText], so the flat sibling islands of a `<select>` all land on
+        // one column (23 / 14 / 18 before this) and a later pass starts from the same origin, which
+        // an inline / own-line boundary used to break (`f(f(x)) == f(x)`, issue #58 §7).
+        val base = when {
+            headInline -> inlineBasePrefix(xmlText, segment.tStart, parentIndent, xmlStyle)
+            else -> ownLineBase(xmlText, segment, parentIndent, xmlStyle)
         }
         val lines = reformed.replace("\r\n", "\n").split("\n")
             .dropWhile { it.isBlank() }
@@ -414,6 +551,9 @@ class PureSqlStatementFormatter(
             when {
                 line.isBlank() -> ""
                 headInline && index == 0 -> line.trimStart()
+                // An island of a normalised statement already carries its leading runs *relative to the Base
+                // Column*, so it must not be trimmed or re-based here.
+                baseRelativeLayout -> base + line
                 index == 0 -> base + line.trimStart()
                 else -> base + line
             }
@@ -535,6 +675,46 @@ class PureSqlStatementFormatter(
         }
         return column
     }
+
+    /**
+     * Grid origin of an island that sits on its own line (issue #58 §7): one XML unit below its tag,
+     * unless the XML Layer already put the text node deeper than that. The unit comes from the
+     * snapshot (so `Use tab character` reaches the SQL segment), and the XML Layer's own slot is
+     * honoured when it is deeper — both are read from [xmlText], so a later pass starts where the
+     * first one did instead of drifting across an inline / own-line boundary.
+     */
+    private fun ownLineBase(
+        xmlText: String,
+        segment: Segment,
+        parentIndent: String,
+        xmlStyle: XmlCodeStyle,
+    ): String {
+        val slot = firstLineIndent(xmlText.substring(segment.tStart, segment.tEnd))
+        val unit = parentIndent + xmlStyle.indentUnit()
+        val deeper = visualColumn(slot, xmlStyle.tabSize) > visualColumn(unit, xmlStyle.tabSize)
+        return if (deeper) asIndent(slot, xmlStyle) else unit
+    }
+
+    /**
+     * Renders a measured leading run in the snapshot's indent style: when `Use tab character` is on,
+     * a spaces-only run becomes the same visual column in tabs (`    ` → `\t` at tabSize 4), so the
+     * XML snapshot reaches the SQL segment even when the XML Layer kept the source's space indent.
+     */
+    private fun asIndent(leading: String, xmlStyle: XmlCodeStyle): String {
+        if (!xmlStyle.useTab || leading.contains('\t')) return leading
+        val width = visualColumn(leading, xmlStyle.tabSize)
+        val tabSize = xmlStyle.tabSize.coerceAtLeast(1)
+        return "\t".repeat(width / tabSize) + " ".repeat(width % tabSize)
+    }
+
+    /** Leading run of the first non-blank line of a text-node slice: the column the XML Layer put an
+     * own-line island's first line on. Read back from the layer's own output so a first pass and a
+     * later pass start from the same grid origin (issue #58 §7).
+     */
+    private fun firstLineIndent(slice: String): String =
+        slice.replace("\r\n", "\n").split("\n").firstOrNull { it.isNotBlank() }
+            ?.takeWhile { it == ' ' || it == '\t' }
+            ?: ""
 
     private fun lineIndentBefore(text: String, offset: Int): String {
         val safeOffset = offset.coerceIn(0, text.length)
@@ -709,6 +889,9 @@ class PureSqlStatementFormatter(
 
     private companion object {
         private const val PHASE_SQL_ISLANDS = "Formatting SQL islands"
+
+        /** Attribute name/value pairs of one open tag; values may contain `>` (issue #57). */
+        private val ATTRIBUTE = Regex("""([A-Za-z_:][\w:.-]*)\s*=\s*"([^"]*)"""")
 
         private fun closeTagRegex(name: String): Regex =
             Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)

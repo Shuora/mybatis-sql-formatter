@@ -50,14 +50,18 @@ class SqlEqualShiftTest {
         val output = formatter.formatAfterXml(TARGET_SPACES, SOURCE_MAPPER, sqlStyle, spaceStyle, FormatProgress.NONE)
         assertTrue("engine must receive the island once: $islands", islands.isNotEmpty())
 
-        // Parent <select> indent 4 spaces + one 4-space XML unit = Base Column 8 spaces. The
-        // continuation's own relative indent (4 / 8 / 4 spaces from the fake engine) is preserved
-        // on top of that equal Base Column prefix; it must not be trimmed away.
+        // Parent <select> indent 4 spaces + one 4-space XML unit = Base Column 8 spaces, and the
+        // statement has a join, so the FROM / JOIN grid of issue #58 §7 decides the columns: `from`
+        // and every join keyword on the body column (12), a derived-table body one unit deeper (16),
+        // the closing `)` back on the join column (12), and the `on` it carries one unit right of it
+        // (16) — the `on` of `) x on …` is split onto its own line so all top-level `on` share one
+        // column. ADR-0025 §7 replaced the old per-line verbatim continuation with this grid.
         assertLeading("        select u.id, u.name", output)
         assertLeading("            inner join (", output)
         assertLeading("                select d.id", output)
-        assertLeading("            ) x on x.id = u.id", output)
-        assertLeading("        where u.id = 1", output)
+        assertLeading("            ) x", output)
+        assertLeading("                on x.id = u.id", output)
+        assertLeading("            where u.id = 1", output)
 
         val second = formatter.formatAfterXml(output, output, sqlStyle, spaceStyle, FormatProgress.NONE)
         assertEquals("second format pass must be byte-for-byte stable", output, second)
@@ -163,7 +167,7 @@ class SqlEqualShiftTest {
         val TARGET_TAB = """
             <mapper namespace="com.example.Mapper">
             <select id="eqShiftTab">
-            select u.id from users
+            	select u.id from users
             </select>
             </mapper>
         """.trimIndent()

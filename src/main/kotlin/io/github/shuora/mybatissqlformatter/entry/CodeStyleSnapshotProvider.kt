@@ -3,6 +3,7 @@ package io.github.shuora.mybatissqlformatter.entry
 import com.intellij.ide.highlighter.XmlFileType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.codeStyle.CodeStyleSettings
 import com.intellij.psi.codeStyle.CodeStyleSettingsManager
 import io.github.shuora.mybatissqlformatter.settings.SqlDialectResolver
 import io.github.shuora.mybatissqlformatter.settings.SqlSettingsSnapshotMapper
@@ -29,6 +30,13 @@ data class BoundarySnapshots(val xml: XmlCodeStyle, val sql: SqlCodeStyle)
 
 object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
 
+    private fun readRightMargin(settings: CodeStyleSettings?): Int? =
+        try {
+            settings?.getRightMargin(null)?.takeIf { it > 0 }
+        } catch (_: Throwable) {
+            null
+        }
+
     override fun snapshots(project: Project?, file: VirtualFile?): BoundarySnapshots {
         val settings = project?.let { CodeStyleSettingsManager.getInstance(it).currentSettings }
 
@@ -49,9 +57,18 @@ object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
         val rawSql = ReflectiveSqlSettings.read(project)
         val dialect = SqlDialectResolver.resolve(ProjectSqlDialectMappingSource(project, file))
 
+        // The right margin is a generic Code Style value (Code Style | General), not an SQL one; it
+        // is read here so the normaliser folds against the user's setting instead of a constant.
+        val margin = readRightMargin(settings)
+
         return BoundarySnapshots(
             xml = XmlCodeStyle(indentSize = indentSize, useTab = useTab, tabSize = tabSize),
-            sql = SqlSettingsSnapshotMapper.map(rawSql.keywordCase, rawSql.commaPosition, dialect),
+            sql = SqlSettingsSnapshotMapper.map(
+                keywordCaseRaw = rawSql.keywordCase,
+                commaPositionRaw = rawSql.commaPosition,
+                dialect = dialect,
+                marginRaw = margin,
+            ),
         )
     }
 }
