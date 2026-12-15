@@ -201,4 +201,4 @@ Status: Accepted
 
 另外：`shiftSegment` 的网格原点改为“XML 层把该岛首行放在哪一列”（inline 岛用 `inlineBasePrefix`，独立行岛用 `max(XML 槽位, parentIndent + 单位)`，`Use tab character` 时把量到的空格列折成 tab）。§6 的 B（统一原点）仍是归一化的前置（Base Column 决定相对列），但**落列**改用 XML 槽位：首遍与次遍会互转 inline / own-line，固定原点会让两遍给出不同列。
 
-实测（`docs/research/issue-58-statement-layout.md` §2–§4）：真实 `selectOrdQueryDao` 上 `left join` 全 16、顶层 `on` 全 20（7 处）、派生表体全 20、折行 6 处、`max (` 0 处；连跑 4 遍 md5 全等 `364a3fbcdd1d329de6792784d67af311`（80,495 字节）。全量：IC 430/430 绿；IU 428/430，两红为 #54 既有基线（`UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 `8dd86b0` 上同样红。
+实测（`docs/research/issue-58-statement-layout.md` §2–§4）：真实 `selectOrdQueryDao` 上 `left join` 全 16、顶层 `on` 全 20（7 处）、派生表体全 20、折行 6 处、`max (` 0 处；连跑 4 遍 md5 全等 `364a3fbcdd1d329de6792784d67af311`（80,495 字节）。全量（80 suites）：IC 425/425 绿；IU 423/425，两红为 #54 既有基线（`UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 `8dd86b0` 上同样红。

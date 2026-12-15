@@ -106,4 +106,4 @@
 - golden `where-tail-join-grid`：`<where>` 之后 `group by … ) i on …` + 6 个 join（普通 / 单行派生 / 多行派生 / 末尾派生）+ `<foreach open="(">`。
 - `dynamic/TailDerivedTableRegressionTest`：口径改为“`on` = join 列 + 1 unit”（原“`on` 深于 `group by`”在新网格下两者同列，是网格的定义而非回归）。
 - `sql/SqlEqualShiftTest`、`combination/XmlFirstSegmentFormattingTest`、`selection/ScopedFormattingSeamTest`、`entities/EntityPreservationPlatformTest`、`idempotency/IdempotencyPlatformTest`、`combination/WholeFileCombinationPlatformTest`：形状随网格更新或保持原契约（等位移 / 原点）。
-- 全量：IC 430/430 全绿；IU 428/430，两红为 #54 既有基线（`progress/UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`xml/TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 `8dd86b0` 上同样红。
+- 全量（探针目录已删除后的口径，80 suites）：IC 425/425 全绿；IU 423/425，两红为 #54 既有基线（`progress/UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`xml/TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 `8dd86b0` 上同样红。
