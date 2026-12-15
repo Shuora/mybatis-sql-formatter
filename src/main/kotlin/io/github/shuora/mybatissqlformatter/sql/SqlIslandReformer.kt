@@ -28,6 +28,20 @@ import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
  */
 internal object SqlIslandReformer {
 
+    /**
+     * One island as it enters the statement assembly (issue #58). [prefix] / [suffix] are the
+     * punctuation the *container tag* supplies at run time but the text node does not contain —
+     * `<foreach open="(" close=")">` around an `in` list, a `<where>`/`<trim>` body that starts with
+     * a bare conjunction. They are synthesised into the text handed to the engine so the assembled
+     * statement parses, and stripped again before the island is backfilled, so no synthetic token
+     * ever reaches the document.
+     */
+    internal data class IslandInput(
+        val raw: String,
+        val prefix: String = "",
+        val suffix: String = "",
+    )
+
     fun reform(
         engine: SqlIslandEngine,
         raw: String,
@@ -46,7 +60,7 @@ internal object SqlIslandReformer {
             sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
             return null
         }
-        return reformOutcome(outcome, IslandPlan(raw, masked, guarded), sink, restore)
+        return reformOutcome(outcome, IslandPlan(raw, masked, guarded, assemblyText = guarded.engineText), sink, restore)
     }
 
     /**
@@ -87,7 +101,7 @@ internal object SqlIslandReformer {
             val raw = raws[index]
             if (raw.isBlank()) return@map ""
             val islandGuarded = guarded[index] ?: return@map null
-            reformOutcome(outcomes[index], IslandPlan(raw, masked[index]!!, islandGuarded), sink, restore)
+            reformOutcome(outcomes[index], IslandPlan(raw, masked[index]!!, islandGuarded, assemblyText = islandGuarded.engineText), sink, restore)
         }
     }
 
@@ -114,9 +128,34 @@ internal object SqlIslandReformer {
      * @param checkpoint runs before each engine chunk so the caller keeps its cooperative cancel
      *   granularity while the chunk itself stays one write command.
      */
+    @JvmName("reformStatementTexts")
     fun reformStatements(
         engine: SqlIslandEngine,
         statements: List<List<String>>,
+        style: SqlCodeStyle,
+        sink: FailureSink,
+        checkpoint: () -> Unit = {},
+        restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
+        guard: (maskedText: String) -> EntityGuard.GuardedIsland = EntityGuard::decode,
+    ): List<List<String?>> = reformStatements(
+        engine,
+        statements.map { raws -> raws.map { IslandInput(it) } },
+        style,
+        sink,
+        checkpoint,
+        restore,
+        guard,
+    )
+
+    /**
+     * Statement-level reform with per-island container punctuation (issue #58).
+     *
+     * @see IslandInput for what [IslandInput.prefix] / [IslandInput.suffix] are and why they never
+     *   reach the document.
+     */
+    fun reformStatements(
+        engine: SqlIslandEngine,
+        statements: List<List<IslandInput>>,
         style: SqlCodeStyle,
         sink: FailureSink,
         checkpoint: () -> Unit = {},
@@ -141,7 +180,7 @@ internal object SqlIslandReformer {
             }
         } catch (t: Throwable) {
             sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
-            return statements.map { raws -> raws.map { null } }
+            return statements.map { inputs -> inputs.map { null } }
         }
         check(outcomes.size == inputs.size) {
             "engine returned ${outcomes.size} outcomes for ${inputs.size} statement inputs"
@@ -151,7 +190,7 @@ internal object SqlIslandReformer {
         return plans.map { plan ->
             val slice = outcomes.subList(cursor, cursor + plan.engineInputs.size)
             cursor += plan.engineInputs.size
-            val (effectivePlan, effectiveSlice) = retryWithCommentBoundary(engine, plan, slice, sink)
+            val (effectivePlan, effectiveSlice) = settleLayout(engine, plan, slice, sink)
             completeStatement(effectivePlan, effectiveSlice, sink, restore)
         }
     }
@@ -161,12 +200,16 @@ internal object SqlIslandReformer {
         val raw: String,
         val masked: PlaceholderGuard.MaskedIsland,
         val guarded: EntityGuard.GuardedIsland,
+        val prefix: String = "",
+        val suffix: String = "",
+        /** The island's engine text as it enters the assembly, container punctuation included. */
+        val assemblyText: String,
     )
 
     /**
      * Sentinel shape used to split an assembled statement back into its islands. [IDENT] is the
      * issue #55 default; [COMMENT] is the issue #57 escape for a statement whose identifier-shaped
-     * sentinels cost the formatter its parse (see [retryWithCommentBoundary]).
+     * sentinels cost the formatter its parse (see [settleLayout]).
      */
     private enum class BoundaryForm { IDENT, COMMENT }
 
@@ -198,34 +241,57 @@ internal object SqlIslandReformer {
     }
 
     private fun planStatement(
-        raws: List<String>,
+        inputs: List<IslandInput>,
         guard: (maskedText: String) -> EntityGuard.GuardedIsland,
         sink: FailureSink,
     ): StatementPlan {
         val islands = mutableListOf<IslandPlan>()
-        for (raw in raws) {
-            val engineRaw = normalizeIslandForEngine(raw)
-            if (engineRaw.isBlank()) return StatementPlan(emptyList(), emptyList(), StatementMode.FAILED, raws.size)
+        for (input in inputs) {
+            val engineRaw = normalizeIslandForEngine(input.raw)
+            if (engineRaw.isBlank()) return StatementPlan(emptyList(), emptyList(), StatementMode.FAILED, inputs.size)
             val masked = PlaceholderGuard.mask(engineRaw)
             val guarded = prepareGuarded(masked, sink, guard)
-                ?: return StatementPlan(emptyList(), emptyList(), StatementMode.FAILED, raws.size)
-            islands += IslandPlan(raw, masked, guarded)
+                ?: return StatementPlan(emptyList(), emptyList(), StatementMode.FAILED, inputs.size)
+            islands += IslandPlan(
+                raw = input.raw,
+                masked = masked,
+                guarded = guarded,
+                prefix = input.prefix,
+                suffix = input.suffix,
+                assemblyText = assemblyTextOf(guarded.engineText, input.prefix, input.suffix),
+            )
         }
-        if (islands.isEmpty()) return StatementPlan(emptyList(), emptyList(), StatementMode.FAILED, raws.size)
+        if (islands.isEmpty()) return StatementPlan(emptyList(), emptyList(), StatementMode.FAILED, inputs.size)
 
         if (islands.size == 1) {
-            return StatementPlan(islands, listOf(islands[0].guarded.engineText), StatementMode.SINGLE, raws.size)
+            return StatementPlan(
+                islands,
+                listOf(islands[0].assemblyText),
+                StatementMode.SINGLE,
+                inputs.size,
+            )
         }
-        val engineTexts = islands.map { it.guarded.engineText }
+        val engineTexts = islands.map { it.assemblyText }
         val collides = engineTexts.any { text ->
             BOUNDARY_TEXT.containsMatchIn(text)
         }
         if (islands.any { it.guarded.preserveVerbatim } || collides) {
             // A second-level escape is opaque grammar and a sentinel that already occurs in the text
             // cannot be split back; both keep the historical per-island engine calls.
-            return StatementPlan(islands, engineTexts, StatementMode.INDEPENDENT, raws.size)
+            return StatementPlan(islands, engineTexts, StatementMode.INDEPENDENT, inputs.size)
         }
-        return StatementPlan(islands, listOf(assemble(engineTexts)), StatementMode.ASSEMBLED, raws.size)
+        return StatementPlan(islands, listOf(assemble(engineTexts)), StatementMode.ASSEMBLED, inputs.size)
+    }
+
+    /**
+     * The text one island contributes to the assembly (issue #58): its own engine text plus whatever
+     * punctuation its container tag supplies at run time. The synthesised punctuation goes on its own
+     * line so the splitter can find it again and [stripSynthetic] can cut it before backfill.
+     */
+    private fun assemblyTextOf(engineText: String, prefix: String, suffix: String): String = buildString {
+        if (prefix.isNotEmpty()) append(prefix).append('\n')
+        append(engineText)
+        if (suffix.isNotEmpty()) append('\n').append(suffix)
     }
 
     private fun assemble(engineTexts: List<String>, form: BoundaryForm = BoundaryForm.IDENT): String = buildString {
@@ -241,50 +307,91 @@ internal object SqlIslandReformer {
     }
 
     /**
-     * Issue #57 escape hatch: re-run one assembled statement whose identifier-shaped sentinels cost
-     * the formatter its parse.
+     * Issue #57/#58 escape: re-run one assembled statement until every structured island has had a
+     * real layout pass.
      *
      * The platform formatter formats a statement only when it can parse it. An identifier sentinel
      * dropped between two clauses is a hard parse error wherever an expression is expected
      * (`and h.scr_code in __SENT__`, `… = __SENT__`), and a statement the parser rejects comes back
-     * with whole spans byte-identical to the input — measured on a real 1038-line mapper
-     * (`docs/research/issue-57-tag-scan.md`): the select list and the first join were laid out while
-     * the `<where>` tail, `group by … ) i`, `on …` and five `left join`s kept the source's single
-     * flat indentation. A comment-shaped sentinel is parse-transparent and lays those out correctly.
+     * with whole spans byte-identical to the input; a comment-shaped sentinel is parse-transparent.
+     * The comment form is *not* the default: on a short island the formatter then leaves the source
+     * spacing alone (`name =   #{name}`), which `dynamic-foreach-open-close` locks down.
      *
-     * The comment form is *not* the default: on a short island the formatter then leaves the spacing
-     * alone (`name =   #{name}`), which `dynamic-foreach-open-close` locks down, and it needs a
-     * second engine call. So the identifier form stays the default, and the comment form is used only
-     * for a statement that demonstrably lost layout — an island that carries structure
-     * ([lacksLayout]) came back unchanged — which is exactly the #57 shape.
+     * Issue #58 §A: one statement can hold several degraded islands, and the platform formatter's
+     * recovery point is not stable, so a single escape call spends the layout chance on whichever
+     * islands happened to sit before the recovery point — on the real mapper the last `left join`
+     * and its derived table were left flat while the four before it were laid out. The escape is
+     * therefore a *loop with per-island bookkeeping*: islands that came back laid out are frozen,
+     * the rest are re-assembled (with their current text, i.e. the previous round's output for the
+     * ones already laid out) and formatted again, bounded by [MAX_ESCAPE_ROUNDS]. It stops at the
+     * first round that lays nothing new out, so a clean statement never pays for it.
      */
-    private fun retryWithCommentBoundary(
+    private fun settleLayout(
         engine: SqlIslandEngine,
         plan: StatementPlan,
         outcomes: List<SqlIslandOutcome>,
         sink: FailureSink,
     ): Pair<StatementPlan, List<SqlIslandOutcome>> {
         if (plan.mode != StatementMode.ASSEMBLED) return plan to outcomes
-        val outcome = outcomes.single()
+        var outcome = outcomes.single()
         if (outcome !is SqlIslandOutcome.Available) return plan to outcomes
         // An already-formatted statement comes back unchanged; there is nothing to repair.
         if (outcome.formattedText == plan.engineInputs.single()) return plan to outcomes
-        val slices = splitAssembled(outcome.formattedText, plan.islands.size, plan.form) ?: return plan to outcomes
-        if (plan.islands.indices.none { index -> lacksLayout(plan.islands[index], slices[index]) }) {
-            return plan to outcomes
+        var slices = splitAssembled(outcome.formattedText, plan.islands.size, plan.form) ?: return plan to outcomes
+        var pending = pendingIslands(plan, slices)
+        if (pending.isEmpty()) return plan to outcomes
+
+        var current = plan
+        var texts = plan.islands.map { it.assemblyText }
+        repeat(MAX_ESCAPE_ROUNDS) {
+            val form = BoundaryForm.COMMENT
+            val text = assemble(texts, form)
+            val retried = try {
+                engine.formatIsland(text)
+            } catch (t: Throwable) {
+                sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
+                return plan to outcomes
+            }
+            if (retried !is SqlIslandOutcome.Available) return current to listOf(outcome)
+            val retriedSlices = splitAssembled(retried.formattedText, plan.islands.size, form)
+                ?: return current to listOf(outcome)
+            val stillPending = pending.filter { index ->
+                val island = plan.islands[index]
+                lacksLayout(island, retriedSlices[index]) || collapsed(island, retriedSlices[index])
+            }
+            // Freeze what this round laid out: the next round assembles the engine's own text for
+            // those islands, so their layout is not thrown away when another island is retried.
+            texts = plan.islands.indices.map { index ->
+                if (index in stillPending) texts[index] else retriedSlices[index].trim('\n')
+            }
+            current = current.reAssembled(form, text)
+            outcome = retried
+            slices = retriedSlices
+            if (stillPending.size == pending.size) return current to listOf(outcome)
+            pending = stillPending
+            if (pending.isEmpty()) return current to listOf(outcome)
         }
-        val text = assemble(plan.islands.map { it.guarded.engineText }, BoundaryForm.COMMENT)
-        val retried = try {
-            engine.formatIsland(text)
-        } catch (t: Throwable) {
-            sink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
-            return plan to outcomes
+        return current to listOf(outcome)
+    }
+
+    /**
+     * Island indexes the identifier-sentinel round did not serve: either the island came back with
+     * no layout at all ([lacksLayout]) or it came back with *fewer* lines than it went in with, i.e.
+     * the formatter collapsed the fragment's structure onto one line (issue #58: the `<where>` tail
+     * of the real mapper came back as a single joined line, which is damage, not a no-op).
+     */
+    private fun pendingIslands(plan: StatementPlan, slices: List<String>): List<Int> =
+        plan.islands.indices.filter { index ->
+            val island = plan.islands[index]
+            val slice = slices[index]
+            lacksLayout(island, slice) || collapsed(island, slice)
         }
-        if (retried !is SqlIslandOutcome.Available) return plan to outcomes
-        if (splitAssembled(retried.formattedText, plan.islands.size, BoundaryForm.COMMENT) == null) {
-            return plan to outcomes
-        }
-        return plan.reAssembled(BoundaryForm.COMMENT, text) to listOf(retried)
+
+    private fun collapsed(island: IslandPlan, slice: String): Boolean {
+        val engineLines = island.guarded.engineText.lines().count { it.isNotBlank() }
+        if (engineLines < 2) return false
+        val sliceLines = slice.lines().count { it.isNotBlank() }
+        return sliceLines < engineLines
     }
 
     /**
@@ -381,7 +488,19 @@ internal object SqlIslandReformer {
                     )
                     List(plan.islandCount) { null }
                 } else {
-                    plan.islands.mapIndexed { index, island -> backfillInto(slices[index], island, sink, restore) }
+                    plan.islands.mapIndexed { index, island ->
+                        val stripped = stripSynthetic(slices[index], island)
+                        if (stripped == null) {
+                            sink.onFailure(
+                                FailureCategory.BACKFILL_MISMATCH,
+                                "synthesised container punctuation did not survive the engine " +
+                                    "round-trip for one island; that island was kept unchanged.",
+                            )
+                            null
+                        } else {
+                            backfillInto(stripped, island, sink, restore)
+                        }
+                    }
                 }
             }
         }
@@ -408,8 +527,64 @@ internal object SqlIslandReformer {
             sink.onFailure(categoryFor(outcome.reason), outcome.detail)
             return null
         }
-        return backfillInto((outcome as SqlIslandOutcome.Available).formattedText, island, sink, restore)
+        val formatted = (outcome as SqlIslandOutcome.Available).formattedText
+        val stripped = stripSynthetic(formatted, island)
+        if (stripped == null) {
+            sink.onFailure(
+                FailureCategory.BACKFILL_MISMATCH,
+                "synthesised container punctuation did not survive the engine round-trip; the " +
+                    "island was kept unchanged.",
+            )
+            return null
+        }
+        return backfillInto(stripped, island, sink, restore)
     }
+
+    /**
+     * Removes the container punctuation synthesised for the assembly (issue #58) from one island
+     * slice. The punctuation is placed on its own line, but the formatter may join it to its
+     * neighbour, so the *tokens* are matched in order and the slice is cut at the last synthesised
+     * token instead of at a line boundary. Returns `null` when the synthesised tokens are not where
+     * the assembly put them — the caller then keeps that island unchanged rather than mis-anchoring
+     * its own tokens.
+     */
+    private fun stripSynthetic(slice: String, island: IslandPlan): String? {
+        if (island.prefix.isEmpty() && island.suffix.isEmpty()) return slice
+        var text = slice
+        if (island.prefix.isNotEmpty()) text = cutLeadingTokens(text, island.prefix) ?: return null
+        if (island.suffix.isNotEmpty()) text = cutTrailingTokens(text, island.suffix) ?: return null
+        return text
+    }
+
+    private fun cutLeadingTokens(text: String, prefix: String): String? {
+        val expected = synthTokens(prefix)
+        var cursor = 0
+        var lastEnd = 0
+        for (token in expected) {
+            val match = SYNTH_TOKEN.findAll(text, cursor).firstOrNull() ?: return null
+            if (match.value != token) return null
+            lastEnd = match.range.last + 1
+            cursor = lastEnd
+        }
+        return text.substring(lastEnd)
+    }
+
+    private fun cutTrailingTokens(text: String, suffix: String): String? {
+        val expected = synthTokens(suffix)
+        var cursor = text.length
+        var start = text.length
+        for (token in expected.asReversed()) {
+            val match = SYNTH_TOKEN.findAll(text)
+                .lastOrNull { it.range.last < cursor && text.substring(it.range.last + 1, cursor).isBlank() }
+                ?: return null
+            if (match.value != token) return null
+            start = match.range.first
+            cursor = start
+        }
+        return text.substring(0, start)
+    }
+
+    private fun synthTokens(text: String): List<String> = SYNTH_TOKEN.findAll(text).map { it.value }.toList()
 
     /**
      * Apply the engine's layout for one island to that island's own tokens. [formatted] is the
@@ -491,6 +666,16 @@ internal object SqlIslandReformer {
 
     /** Statement inputs per engine write command; unchanged from the per-island chunk size. */
     private const val ENGINE_BATCH_SIZE = 8
+
+    /**
+     * Upper bound on escape rounds per statement (issue #58 §A). One round freezes every island that
+     * came back laid out and re-assembles the rest; the loop also stops as soon as a round lays
+     * nothing new out, so a statement that cannot be laid out costs one round, not the bound.
+     */
+    private const val MAX_ESCAPE_ROUNDS = 3
+
+    /** Token shape used to place and remove synthesised container punctuation (issue #58 §C). */
+    private val SYNTH_TOKEN = Regex("""[A-Za-z_][A-Za-z0-9_$#]*|\d+|[(),.+\-*/=<>!]+""")
 
     /**
      * Statement-boundary sentinel shape. Comment-shaped, not identifier-shaped: the platform SQL

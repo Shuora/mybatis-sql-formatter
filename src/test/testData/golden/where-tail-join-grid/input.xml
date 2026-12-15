@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.OrderGridDao">
+
+    <select id="selectOrderGrid" resultType="map">
+        select a.order_no, a.order_date, i.pay_date, o.settle_status, e.used_qty
+        from t_order a
+        inner join (
+        select h.order_no, h.order_seq, h.order_date
+        from t_order_head h
+        left join t_claim c
+        on h.order_no = c.order_no and h.order_seq = c.order_seq and h.order_date = c.order_date
+        <where>
+            <if test="marketCode != null and marketCode != ''">
+                and h.market_code = #{marketCode}
+            </if>
+            <if test="flagList != null and flagList.length > 0">
+                and h.flag in
+                <foreach item="flag" index="index" collection="flagList" open="(" separator="," close=")">
+                    #{flag}
+                </foreach>
+            </if>
+        </where>
+        group by h.order_no, h.order_seq, h.order_date
+        ) i
+        on a.order_no = i.order_no and a.order_seq = i.order_seq
+        left join (select order_no, order_date, max (settle_status) settle_status from t_settle_record group by order_no, order_date) o on a.order_no = o.order_no and a.order_date = o.order_date
+        left join (
+        select order_no, order_seq, order_date
+        , max (case
+        when field_name = 'usedQty' then field_code
+        end) as used_qty
+        , max (case
+        when field_name = 'restQty' then field_code
+        end) as rest_qty
+        from t_order_ext_field f
+        group by f.order_no, f.order_seq, f.order_date
+        ) ext on ext.order_no = a.order_no and ext.order_seq = a.order_seq
+        left join t_bank_order r on r.order_no = a.order_no
+        left join t_bank_match p on p.bank_seq = r.bank_seq
+        left join (select qm.order_no, qm.order_seq, max (qm.match_status) as match_status
+        from t_match_confirm qm
+        where qm.deal_status != '5'
+        group by qm.order_no, qm.order_seq) q on q.order_no = a.order_no and q.order_seq = a.order_seq
+        <where>
+            <if test="status != null and status != ''">
+                or a.status = #{status}
+            </if>
+        </where>
+        order by a.order_no desc
+    </select>
+</mapper>

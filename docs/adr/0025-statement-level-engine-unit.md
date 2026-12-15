@@ -136,3 +136,69 @@ SQL Layer 先把同一语句元素的岛按**语句边界**分组，每组作为
 - 实现：`sql/SqlIslandReformer.kt`（`reformStatements` / `planStatement` / `assemble` / `splitAssembled` / `backfillInto` / `startsStatement` / `splitStatementInput`）、`sql/PureSqlStatementFormatter.kt`（`statementGroups` / `reformSegments`）。
 - 研究：`docs/research/issue-55-derived-table-indent.md`。
 - 回归：`src/test/testData/golden/dynamic-include-derived-table/`。
+
+## 7. 修订（issue #58，0.4.0）：语句级排版归一化
+
+Issue: #58（parent #49，0.3.0 被真实 mapper 第二次否定的补票）
+Status: Accepted
+日期：2026-12-15 ｜ worktree：`/home/shuora/.cache/msf-agent/wt/fix58` ｜ 分支：`fix/subquery-columns`（基线 `8dd86b0` = 0.3.0 合并点）
+本节只增补，不改写 §1–§6 的既有结论。
+
+### 7.1 前提被证伪：把语句喂饱并不能让它排好
+
+§2 / §6 的前提是“语句完整 → 平台 formatter 就会排”。真实 `selectOrdQueryDao` 上这个前提不成立：`signature` 是**语句**级别的，平台 formatter 会在**语句中途**放弃，且放弃点随输入文本漂移（证据见 `docs/research/issue-58-statement-layout.md` §2：同一语句同一代码，两遍 dump 的 `left join` 列分别是 6/4/4/4/4 与 14/14/14/6/10）。
+
+因此“补标点把引擎喂饱”是无限追尾：`<foreach open="(" close=")">` 的括号合成进去（实验 `in-parens`）确实让 5 个尾段 join 落到同列 31，但**折行与 `max(` 全丢**——只是换成另一种降级形态。
+
+### 7.2 决策：空白由 SQL 层在语句层归一化
+
+新增 `sql/StatementLayoutNormalizer`。输入是**一条语句**的各岛文本（引擎已给出换行）+ 该语句唯一的 Base Column + 缩进单位 + margin；输出是同一批 token、重新排布的**前导空白**。它不碰 token、不碰标签、不做 XML 决策（ADR-0023 §2 不变）。
+
+- **为什么是空白**：token 来自源码（ADR-0006）、换行已由引擎给出，唯一还在“参差”的自由度就是每行前导空格。把它做成纯函数即可断言、可幂等。
+- **为什么在语句层**：网格是语句范围的（`from` 的层级、`on` 的归属都要跨岛看），逐岛做必然漂移——这正是 0.3.0 的 23/14/18。
+- **锚点**：`from` 行取它所在括号层级的 body 列（语句自身层级 = `base + 1 unit`）；join 行取**同层 `from` 的列**；`on` 行 = 该列 + 1 unit；派生表体 = 其 `left join (` 行 + 1 unit；`)` 行回到开括号那一行的列。
+- **折行**：超过 `margin` 的 join 行，在 `(select …` 的 `(` 后断开；join 行内联的 `on …` 先拆成独立行（否则“所有顶层 `on` 同列”不成立）。
+- **函数空格**：`max (` → `max(`（字符串字面量内不动，关键字后跟 `(` 不动）。
+- **不动的地方**：第一条 `from` 之前的行（select 列表的既有布局）、谓词岛的首行（`and …` / `or …` 的缩进属于 `<where>` / `<if>` 标签，ADR-0023 §3）。
+
+### 7.3 margin 成为 snapshot 字段
+
+`SqlCodeStyle` 增 `margin: Int = DEFAULT_MARGIN (120)`，由 `DefaultCodeStyleSnapshotProvider` 在边界读 `CodeStyleSettings.getRightMargin(null)`（读不到即回落到 120），经 `SqlSettingsSnapshotMapper.map(..., marginRaw)` 映射。纯 formatter 仍然不读 `CodeStyleSettings`（ADR-0011 的边界约定不变）。缩进单位沿用 XML snapshot 的 `indentSize` / `useTab`：网格是文档的缩进，不引入第二套。
+
+### 7.4 与 §6（A）和 §6 的 C 的关系
+
+- **A（按岛多轮逃逸）保留**：它负责让引擎**产出换行**（语句被压扁时重排剩余岛）；归一化只负责列。两者职责不重叠，A 不冗余。
+- **C（合成容器标点）保留为可选增强**：归一化不依赖它出效果（`where-tail-join-grid` 的 golden 在 C 打开时生成，列号断言与 C 无关）。
+- **B（统一原点）是归一化的前置**：`statementBases` 仍在 `reformSegments` 之前算好，Base Column 既给 shift 又给归一化。
+- 一处必须成对修改：`rebuildBody` 不再对已归一化的岛再跑 `normalizeIslandForEngine`。归一化输出是**相对 Base Column** 的，二次去缩进会把整块网格左移一个“岛内最小列”（实测 16 → 8）。
+
+### 7.5 代价与风险
+
+- **归一化会改写用户手写的空白**：join 内联的 `on` 会被拆行（每行 +1 行），单行派生表按 margin 折行。这是本票要的效果，但它确实越过“只重排 formatter 已排的部分”。
+- **深度来自括号计数**，标签提供的括号（`<foreach open="(">`）参与计数；一旦某处括号在 XML 边界上不配平，整块会整体偏移一个 unit。当前 golden 与真实 mapper 都未出现，属可观测但未封堵的边界。
+- **`margin` 从通用 Code Style 读取**，不同工程可能给出很小的值，导致大量折行；折行只作用于 join 行，不会扩散到 select 列表。
+
+### 7.6 不变量影响
+
+- token、占位符、OGNL 属性值、标签字节、`<include>` 不展开：不变（归一化只产出空白）。
+- 一次格式化一个撤销单位、后台可取消、非 Mapper XML 零副作用：不变。
+- 幂等：归一化按构造幂等，实测真实 mapper 连续 4 遍 byte-identical（`docs/research/issue-58-statement-layout.md` §5）。
+- 新增一条：**同一语句的 FROM/JOIN 区必须落在同一列网格**，由 `dynamic/WhereTailJoinGridTest` 断言。
+
+### 7.7 测试指向
+
+- `sql/StatementLayoutNormalizerTest`：纯单元，7 例（join 列、`on` 列、派生体 +1 与 `)` 回落、按 margin 折行、`max (` 收敛、幂等、无 `from` 不动）。
+- `dynamic/WhereTailJoinGridTest`：真实链路，列号清单断言（join 同列、`on` 同列且 = join + unit、三个派生体 = join + unit、`max (` 计数 0）+ 4 遍字节稳定。
+- golden `where-tail-join-grid`（platform-only）：`<where>` 之后 `group by … ) i on …` + 6 个 join（普通 / 单行派生 / 多行派生 / 末尾派生）+ `<foreach open="(">`；`DynamicStatementPlatformTest.CASES` 已登记。
+- `dynamic-where-tail-derived-table` 的 `expected.xml` 按新网格重新生成。
+### 7.8 收口（实现细节与全量结果，实测补记）
+
+以下三点是 §7.2 的规则在收口时被迫补充的边界条件，都是实测逼出来的，不是设计偏好：
+
+1. **作用范围只到含 join 的语句。** 把单表语句的 `from` / `where` 也下移一层不会带来任何网格（没有 join 就没有需要对齐的列），却会与 XML 层两遍互搏：XML 层下一遍把语句首行并到开标签上，网格原点随之改变，`f(f(x)) == f(x)` 立即失效（`entry/MapperCoexistencePlatformTest`、`idempotency/IdempotencyPlatformTest` 的实测）。单表语句因此只跑“函数名与 `(` 去空格”这一条与列无关的规则。
+2. **表引用不吃函数空格这条规则。** `INSERT INTO users (a, b)`、`from t (…)` 的空格是语句语法，不是函数调用；`tighten` 对“前文以 `from|join|into|update|table|merge|using` 结尾”的 `名字 (` 不做收敛（`combination/WholeFileCombinationPlatformTest` 的实测）。
+3. **`on` 列取“该 `on` 所属 join 列表”的列 + 1 unit，而不是该行所在层级的 body 列。** 一行可能先关掉一个派生表再写 `on`（`) i on …`、`group by …) i on …`），此时该行仍处内层深度，用内层 body 列会把这些 `on` 排得比同列表的普通 `on` 深一个 unit。`) alias on …` 与 `group by …) alias on …` 都要拆成两行，否则“所有顶层 `on` 同列”不成立。
+
+另外：`shiftSegment` 的网格原点改为“XML 层把该岛首行放在哪一列”（inline 岛用 `inlineBasePrefix`，独立行岛用 `max(XML 槽位, parentIndent + 单位)`，`Use tab character` 时把量到的空格列折成 tab）。§6 的 B（统一原点）仍是归一化的前置（Base Column 决定相对列），但**落列**改用 XML 槽位：首遍与次遍会互转 inline / own-line，固定原点会让两遍给出不同列。
+
+实测（`docs/research/issue-58-statement-layout.md` §2–§4）：真实 `selectOrdQueryDao` 上 `left join` 全 16、顶层 `on` 全 20（7 处）、派生表体全 20、折行 6 处、`max (` 0 处；连跑 4 遍 md5 全等 `364a3fbcdd1d329de6792784d67af311`（80,495 字节）。全量：IC 430/430 绿；IU 428/430，两红为 #54 既有基线（`UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 `8dd86b0` 上同样红。

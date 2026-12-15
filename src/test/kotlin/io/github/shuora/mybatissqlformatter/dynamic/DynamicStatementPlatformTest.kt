@@ -184,6 +184,7 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-cdata-only",
             "dynamic-include-derived-table",
             "dynamic-where-tail-derived-table",
+            "where-tail-join-grid",
         )
 
         val DYNAMIC_OPEN_TAGS = mapOf(

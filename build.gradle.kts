@@ -77,6 +77,15 @@ intellijPlatform {
         """.trimIndent()
         changeNotes = """
             <ul>
+                <li>0.4.0 - the FROM/JOIN area of a statement is laid out on one column grid:
+                    every <i>join</i> of a statement shares a column, each top-level <i>on</i> sits
+                    one indent unit deeper, a derived-table body starts one unit deeper than its
+                    join and its closing parenthesis falls back, a <i>left join (select ...</i> line
+                    that would pass the SQL code style's right margin breaks after the parenthesis,
+                    and <i>max (</i> becomes <i>max(</i>. The layout is now produced by the plugin
+                    itself instead of being inherited from the platform SQL formatter, so it is the
+                    same on the first pass and on every later Reformat Code, and on a statement
+                    whose tail is dynamic (&lt;where&gt; ... group by ... ) alias on ... &lt;foreach&gt;).</li>
                 <li>0.3.0 - the mapper tag scan now respects quotes, so a bare &gt; inside an OGNL
                     test (&lt;if test="list.length &gt; 0"&gt;) no longer truncates the tag and leaks
                     the remainder into the SQL; a statement whose boundary sentinels cost the
