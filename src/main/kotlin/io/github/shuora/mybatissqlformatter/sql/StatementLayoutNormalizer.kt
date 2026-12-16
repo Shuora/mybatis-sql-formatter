@@ -1,7 +1,7 @@
 package io.github.shuora.mybatissqlformatter.sql
 
 /**
- * Statement-level layout normaliser for the FROM / JOIN region (issue #58, ADR-0025 §7).
+ * Statement-level layout normaliser for the FROM / JOIN region (issue #55, ADR-0025 §7).
  *
  * The platform SQL formatter lays a statement out only while it can parse it. On a real mapper with
  * tag-supplied punctuation it formats the head, then — from the first construct it cannot parse —
@@ -17,16 +17,15 @@ package io.github.shuora.mybatissqlformatter.sql
  * `from`, and regroups the lines per island.
  *
  * Only a statement that has a join is normalised at all; a single-table statement keeps the engine's
- * layout (see [normalize] for why). Within a statement that has one:
+ * layout (see [normalize] for why). Within a statement that has one, the one rule is
+ * `level column = base + unit × paren depth`, where `unit` is the **SQL** indent unit (issue #55):
  *
- *  * a `from` line sits on the body column of its paren level: `base + 1 unit` at the statement's
- *    own level, one unit below the opening line at every nested level;
- *  * a join keyword line (`join` / `left` / `right` / `inner` / `outer` / `cross` / `full`) sits on
- *    the same column as the `from` of its level, so all joins of one select line up;
- *  * an `on` line sits one unit right of that join column; an inline `on` clause of a join line is
- *    split onto its own line first, so every top-level `on` really is one column;
- *  * a line that closes a paren returns to the opener's column;
- *  * a join line that crosses [margin] is folded — after the `(` of a `(select …` derived table;
+ *  * a `from` line and every join keyword line of its level (`join` / `left` / `right` / `inner` /
+ *    `outer` / `cross` / `full`) sit on the level column — `from` is *not* pushed one unit deeper;
+ *  * an `on` line sits one unit right of its level column;
+ *  * a line that closes a paren returns to the level of the line that opened it;
+ *  * an inline `on` clause stays on its join line, and a long join line is not folded: whatever
+ *    breakpoints exist are the engine's, the grid only re-columns whole lines it was given;
  *  * a function name loses the gap before its `(` (`max (` → `max(`), outside string literals.
  *
  * Two kinds of line are deliberately left as the engine produced them: everything before the first
@@ -43,15 +42,11 @@ internal object StatementLayoutNormalizer {
     private val ON_START = Regex("""^on\b""", RegexOption.IGNORE_CASE)
     private val PREDICATE_START = Regex("""^(and|or|where)\b""", RegexOption.IGNORE_CASE)
 
-    /** Line heads that start a new clause: they take the body column, never a hanging indent. */
+    /** Line heads that start a new clause: they take the level column, never a hanging indent. */
     private val CLAUSE_START = Regex(
         """^(select|from|join|left|right|inner|outer|cross|full|on|where|group|order|having|limit|union|set|values)\b""",
         RegexOption.IGNORE_CASE,
     )
-    private val DERIVED_SELECT = Regex("""\(\s*select\b""", RegexOption.IGNORE_CASE)
-
-    /** A derived table's closing paren, optionally followed by its alias: `)`, `) i`. */
-    private val CLOSE_WITH_ALIAS = Regex("""\)\s*(?:[A-Za-z_][A-Za-z0-9_$]*)?\s*$""")
 
     /** Presence check for the normaliser's scope: the statement has a join region at all. */
     private val ANY_JOIN = Regex("""\bjoin\b""", RegexOption.IGNORE_CASE)
@@ -79,10 +74,10 @@ internal object StatementLayoutNormalizer {
      *   reformed" and is passed through untouched.
      * @param baseColumn absolute column (0-based) of the statement's Base Column; the returned texts
      *   carry indentation **relative to it**, which is what the equal shift prepends.
-     * @param unit indent width in spaces; `<= 0` disables normalisation.
-     * @param margin right margin column; a join line longer than it is folded.
+     * @param unit indent width in columns: the `Code Style | SQL` unit (issue #55); `<= 0` disables
+     *   normalisation.
      */
-    fun normalize(islands: List<String?>, baseColumn: Int, unit: Int, margin: Int): List<String?> {
+    fun normalize(islands: List<String?>, baseColumn: Int, unit: Int): List<String?> {
         if (unit <= 0) return islands
         if (islands.none { it != null }) return islands
 
@@ -101,7 +96,7 @@ internal object StatementLayoutNormalizer {
         if (fromIndex < 0) return islands
         val statementDepth = records.minOf { it.depth }
 
-        val rendered = layout(records, fromIndex, statementDepth, baseColumn, unit, margin)
+        val rendered = layout(records, fromIndex, statementDepth, baseColumn, unit)
         return islands.mapIndexed { index, text ->
             if (text == null) null else rendered[index]?.joinToString("\n") ?: text
         }
@@ -158,7 +153,6 @@ internal object StatementLayoutNormalizer {
         statementDepth: Int,
         baseColumn: Int,
         unit: Int,
-        margin: Int,
     ): Map<Int, MutableList<String>> {
         val out = mutableMapOf<Int, MutableList<String>>()
         fun emit(island: Int, line: String) {
@@ -189,35 +183,25 @@ internal object StatementLayoutNormalizer {
             }
 
             val depth = (rec.depth - statementDepth).coerceAtLeast(0)
-            val bodyColumn = baseColumn + unit * (depth + 1)
+            val levelColumn = baseColumn + unit * depth
             val leadingCloses = countLeadingCloses(rec.trimmed)
 
+            // Issue #55: every level is `base + unit × depth`, and `from` is a level line like a
+            // join — the +1 that used to be added here is what pushed the whole grid one unit right
+            // of what the user's Code Style | SQL produced.
             val indent: Int = when {
-                // A line that closes a paren returns to the column of the line that opened it.
-                leadingCloses > 0 -> baseColumn + unit * depth
-                FROM_START.containsMatchIn(rec.trimmed) -> bodyColumn
-                JOIN_START.containsMatchIn(rec.trimmed) -> bodyColumn
-                ON_START.containsMatchIn(rec.trimmed) -> bodyColumn + unit
-                CLAUSE_START.containsMatchIn(rec.trimmed) -> bodyColumn
+                // A line that closes a paren returns to the level of the line that opened it.
+                leadingCloses > 0 -> baseColumn + unit * (depth - leadingCloses).coerceAtLeast(0)
+                FROM_START.containsMatchIn(rec.trimmed) -> levelColumn
+                JOIN_START.containsMatchIn(rec.trimmed) -> levelColumn
+                ON_START.containsMatchIn(rec.trimmed) -> levelColumn + unit
+                CLAUSE_START.containsMatchIn(rec.trimmed) -> levelColumn
                 previous != null && previousDepth == depth -> previous!!
-                else -> bodyColumn
+                else -> levelColumn
             }
 
-            val (head, inlineOn) = splitInlineOn(rec.trimmed)
-            // The `on` column is the column of the join list it belongs to plus one unit. A line may
-            // close a derived table before its `on` (`) i on …`, `group by …) i on …`), so the level
-            // the `on` belongs to is the line's depth minus the parens its head closed; using the
-            // line's own (inner) level put those `on`s a unit deeper than the plain ones.
-            val closesBeforeOn = (-parenBalance(head)).coerceAtLeast(0)
-            val onDepth = (depth - closesBeforeOn).coerceAtLeast(0)
-            val onColumn = baseColumn + unit * (onDepth + 2)
-
-            val headLines = fold(head, indent, unit, margin)
-            headLines.forEach { line -> emit(rec.island, pad(line.first, baseColumn) + line.second) }
-            val headColumn = headLines.last().first
-            if (inlineOn != null) emit(rec.island, pad(onColumn, baseColumn) + inlineOn)
-
-            previous = if (inlineOn != null) onColumn else headColumn
+            emit(rec.island, pad(indent, baseColumn) + tighten(rec.trimmed))
+            previous = indent
             previousDepth = depth
         }
 
@@ -225,68 +209,6 @@ internal object StatementLayoutNormalizer {
     }
 
     private fun pad(column: Int, baseColumn: Int): String = " ".repeat((column - baseColumn).coerceAtLeast(0))
-
-    /**
-     * Splits an inline `on` clause off its join head, so every top-level `on` lands on one column.
-     * The head must be a join line (`left join t on …`) or end with a closing paren (`) q on …`,
-     * `group by …) i on …`); anything else is left alone.
-     */
-    private fun splitInlineOn(text: String): Pair<String, String?> {
-        val at = topLevelOn(text) ?: return text to null
-        val head = text.substring(0, at).trimEnd()
-        if (!JOIN_START.containsMatchIn(head) && !CLOSE_WITH_ALIAS.containsMatchIn(head)) return text to null
-        val tail = tighten(text.substring(at).trim())
-        if (head.isEmpty() || tail.isEmpty()) return text to null
-        return head to tail
-    }
-
-    /** Index of the first `on` keyword at paren depth 0, outside string literals. */
-    private fun topLevelOn(text: String): Int? {
-        var depth = 0
-        var index = 0
-        while (index < text.length) {
-            val char = text[index]
-            when {
-                char == '\'' || char == '"' -> index = closingQuote(text, index, char)
-                char == '(' -> {
-                    depth++
-                    index++
-                }
-
-                char == ')' -> {
-                    depth--
-                    index++
-                }
-
-                depth <= 0 && (char == 'o' || char == 'O') &&
-                    (index == 0 || text[index - 1].isWhitespace()) &&
-                    text.regionMatches(index, "on", 0, 2, ignoreCase = true) &&
-                    (index + 2 == text.length || text[index + 2].isWhitespace()) -> return index
-
-                else -> index++
-            }
-        }
-        return null
-    }
-
-    /** Folds a join line that would cross [margin], after the `(` of a `(select …` derived table. */
-    private fun fold(
-        text: String,
-        indent: Int,
-        unit: Int,
-        margin: Int,
-    ): List<Pair<Int, String>> {
-        val tightened = tighten(text)
-        if (indent + tightened.length <= margin) return listOf(indent to tightened)
-        if (!JOIN_START.containsMatchIn(tightened)) return listOf(indent to tightened)
-        val selectAt = DERIVED_SELECT.find(tightened) ?: return listOf(indent to tightened)
-        val cut = tightened.indexOf('(', selectAt.range.first)
-        if (cut < 0) return listOf(indent to tightened)
-        val head = tightened.substring(0, cut + 1).trimEnd()
-        val tail = tightened.substring(cut + 1).trim()
-        if (tail.isEmpty()) return listOf(indent to tightened)
-        return listOf(indent to head, indent + unit to tighten(tail))
-    }
 
     /** `max (` → `max(` outside string literals, never for keywords followed by `(`. */
     private fun tighten(text: String): String {

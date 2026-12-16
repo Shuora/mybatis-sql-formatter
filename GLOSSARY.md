@@ -44,6 +44,10 @@ _Avoid_: 内容层
 一个 SQL Island 首行应有的起始列：其父元素所在行的缩进 + 一个 XML 缩进单位（tab 还是空格、多宽，读 `Code Style | XML` 的 Indent 页）。SQL 层把 SQL formatter 的整段输出等量平移到这一列，不逐行重算，也不改变「哪个标签与哪段 SQL 共享一行」。嵌套沿用 XML 嵌套：`<if>` / `<when>` / `<otherwise>` 的内容同样比其标签深一级，不做特例。
 _Avoid_: 缩进深度、depth、层级、缩进量
 
+**语句网格（FROM/JOIN Grid）**:
+含 join 的语句进入的列关系：每层列 = 语句 Base Column + SQL 缩进单位 × 括号深度。`from` 与同层 join 同列，`on` 深一级，派生表体比它的开括号行深一级，`)` 回到开括号那一层。单位读 `Code Style | SQL` 的 Indent，读不到才回落 XML；只改前导空白，不自造换行（issue #55，ADR-0025 §7.9）。
+_Avoid_: SQL 缩进、对齐缩进、网格缩进
+
 **Minimal Complete Element**:
 与用户选区相交的最小完整顶层元素（一个 Statement Element 或一个 `resultMap` 等）；有选区时，格式化以它为最小单位扩展。
 _Avoid_: 选区单位

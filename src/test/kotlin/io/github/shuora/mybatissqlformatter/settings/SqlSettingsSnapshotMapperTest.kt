@@ -64,4 +64,17 @@ class SqlSettingsSnapshotMapperTest {
         assertEquals(CommaPosition.BEFORE, snapshot.commaPosition)
         assertEquals("PostgreSQL", snapshot.dialect)
     }
+
+    @Test
+    fun `a positive sql indent unit is carried through`() {
+        assertEquals(2, SqlSettingsSnapshotMapper.map(null, null, "MySQL", indentSizeRaw = 2).indentSize)
+        assertEquals(4, SqlSettingsSnapshotMapper.map(null, null, "MySQL", indentSizeRaw = 4).indentSize)
+    }
+
+    @Test
+    fun `a missing or non-positive sql indent unit degrades to the sentinel`() {
+        assertEquals(SqlCodeStyle.DEFAULT_INDENT_SIZE, SqlSettingsSnapshotMapper.map(null, null, "MySQL").indentSize)
+        assertEquals(SqlCodeStyle.DEFAULT_INDENT_SIZE, SqlSettingsSnapshotMapper.map(null, null, "MySQL", indentSizeRaw = 0).indentSize)
+        assertEquals(SqlCodeStyle.DEFAULT_INDENT_SIZE, SqlSettingsSnapshotMapper.map(null, null, "MySQL", indentSizeRaw = -2).indentSize)
+    }
 }

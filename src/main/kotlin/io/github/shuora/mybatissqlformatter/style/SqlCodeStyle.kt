@@ -20,18 +20,19 @@ data class SqlCodeStyle(
     val commaPosition: CommaPosition = CommaPosition.UNSPECIFIED,
 
     /**
-     * Right margin in columns, resolved at the boundary (issue #58, ADR-0025 §7). The statement
-     * layout normaliser folds a join line that would cross it. Kept as a snapshot field so the pure
-     * formatter never reads `CodeStyleSettings`; [DEFAULT_MARGIN] is the conservative fallback used
-     * when the platform value is unreadable.
+     * Indent unit of `Code Style | SQL`, in columns, resolved at the boundary (issue #55, ADR-0025
+     * §7). The statement layout normaliser derives every level of the FROM / JOIN region as
+     * `Base Column + indentSize × paren depth`, so the grid moves by the unit the user configured
+     * for SQL — not by the XML one. [DEFAULT_INDENT_SIZE] means "not resolvable at the boundary";
+     * the SQL Layer then falls back to the XML indent unit instead of collapsing to zero.
      */
-    val margin: Int = DEFAULT_MARGIN,
+    val indentSize: Int = DEFAULT_INDENT_SIZE,
 ) {
     companion object {
         const val DEFAULT_DIALECT: String = "Generic"
 
-        /** Fallback right margin when the platform value cannot be read. */
-        const val DEFAULT_MARGIN: Int = 120
+        /** Sentinel for "the platform did not give a usable SQL indent unit". */
+        const val DEFAULT_INDENT_SIZE: Int = 0
     }
 }
 

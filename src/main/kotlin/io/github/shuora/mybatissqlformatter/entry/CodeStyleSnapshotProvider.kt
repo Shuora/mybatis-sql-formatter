@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.entry
 
 import com.intellij.ide.highlighter.XmlFileType
+import com.intellij.lang.Language
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.codeStyle.CodeStyleSettings
@@ -28,14 +29,23 @@ interface CodeStyleSnapshotProvider {
 /** Immutable pair of style snapshots handed to the pure formatter for one formatting run. */
 data class BoundarySnapshots(val xml: XmlCodeStyle, val sql: SqlCodeStyle)
 
+/** Language ID of the SQL language as registered by the platform SQL plugin. */
+private const val SQL_LANGUAGE_ID: String = "SQL"
+
 object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
 
-    private fun readRightMargin(settings: CodeStyleSettings?): Int? =
-        try {
-            settings?.getRightMargin(null)?.takeIf { it > 0 }
+    // Indent unit of Code Style | SQL (issue #55). It is a language-level value on the common
+    // settings, not an SQL-specific option, so it stays readable even when the SQL plugin exposes
+    // no SqlCodeStyleSettings; an unreadable language or option degrades to null.
+    private fun readSqlIndentSize(settings: CodeStyleSettings?): Int? {
+        if (settings == null) return null
+        return try {
+            val language = Language.findLanguageByID(SQL_LANGUAGE_ID) ?: return null
+            settings.getCommonSettings(language)?.indentOptions?.INDENT_SIZE?.takeIf { it > 0 }
         } catch (_: Throwable) {
             null
         }
+    }
 
     override fun snapshots(project: Project?, file: VirtualFile?): BoundarySnapshots {
         val settings = project?.let { CodeStyleSettingsManager.getInstance(it).currentSettings }
@@ -57,9 +67,9 @@ object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
         val rawSql = ReflectiveSqlSettings.read(project)
         val dialect = SqlDialectResolver.resolve(ProjectSqlDialectMappingSource(project, file))
 
-        // The right margin is a generic Code Style value (Code Style | General), not an SQL one; it
-        // is read here so the normaliser folds against the user's setting instead of a constant.
-        val margin = readRightMargin(settings)
+        // The FROM / JOIN grid moves by the indent unit the user configured for SQL, so that unit is
+        // read here and carried in the snapshot; the pure formatter never touches CodeStyleSettings.
+        val sqlIndentSize = readSqlIndentSize(settings)
 
         return BoundarySnapshots(
             xml = XmlCodeStyle(indentSize = indentSize, useTab = useTab, tabSize = tabSize),
@@ -67,7 +77,7 @@ object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
                 keywordCaseRaw = rawSql.keywordCase,
                 commaPositionRaw = rawSql.commaPosition,
                 dialect = dialect,
-                marginRaw = margin,
+                indentSizeRaw = sqlIndentSize,
             ),
         )
     }

@@ -485,12 +485,13 @@ class PureSqlStatementFormatter(
     }
 
     /**
-     * Issue #58 §7: normalise one statement's island texts against its single Base Column.
+     * Issue #55 §7: normalise one statement's island texts against its single Base Column.
      *
      * [StatementLayoutNormalizer] returns indentation relative to the Base Column (that is what
      * [shiftSegment] prepends), so the Base Column width is measured here with the same tab rule the
-     * shift uses. The indent unit follows the XML snapshot: the grid is the document's indent, not a
-     * second, SQL-specific one.
+     * shift uses. The indent unit is the one `Code Style | SQL` gives for this project: the grid
+     * moves by the SQL unit, so `on` and every nested level step by it. When the boundary could not
+     * resolve that unit ([SqlCodeStyle.DEFAULT_INDENT_SIZE]) the XML unit is the fallback.
      */
     private fun layOutStatement(
         islands: List<String?>,
@@ -500,8 +501,9 @@ class PureSqlStatementFormatter(
     ): List<String?> {
         val normalized = islands.map { text -> text?.let { SqlIslandReformer.normalizeIslandForEngine(it) } }
         val baseColumn = baseText?.let { visualColumn(it, xmlStyle.tabSize) } ?: 0
-        val unit = if (xmlStyle.useTab) xmlStyle.tabSize else xmlStyle.indentSize
-        val laidOut = StatementLayoutNormalizer.normalize(normalized, baseColumn, unit, style.margin)
+        val xmlUnit = if (xmlStyle.useTab) xmlStyle.tabSize else xmlStyle.indentSize
+        val unit = style.indentSize.takeIf { it > 0 } ?: xmlUnit
+        val laidOut = StatementLayoutNormalizer.normalize(normalized, baseColumn, unit)
         // An island the normaliser did not touch is handed back exactly as it arrived: the equal
         // shift then still recognises an engine no-op and keeps the XML Layer's own boundaries (the
         // conservative degrade of #51), instead of treating the de-indented copy as a reform.

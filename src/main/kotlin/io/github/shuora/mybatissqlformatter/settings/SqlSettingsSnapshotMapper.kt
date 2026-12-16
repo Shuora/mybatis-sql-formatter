@@ -36,19 +36,20 @@ object SqlSettingsSnapshotMapper {
 
     /**
      * Builds the snapshot; a blank dialect name is normalized to [SqlCodeStyle.DEFAULT_DIALECT].
-     * A missing or non-positive right margin degrades to [SqlCodeStyle.DEFAULT_MARGIN]: an
-     * unusable margin must not swallow every join line, and 0 would fold all of them.
+     * A missing or non-positive SQL indent unit degrades to [SqlCodeStyle.DEFAULT_INDENT_SIZE],
+     * which the SQL Layer reads as "fall back to the XML unit": a zero-width unit would collapse
+     * every level of the statement onto one column.
      */
     fun map(
         keywordCaseRaw: Int?,
         commaPositionRaw: Int?,
         dialect: String,
-        marginRaw: Int? = null,
+        indentSizeRaw: Int? = null,
     ): SqlCodeStyle =
         SqlCodeStyle(
             dialect = dialect.takeIf { it.isNotBlank() } ?: SqlCodeStyle.DEFAULT_DIALECT,
             keywordCase = mapKeywordCase(keywordCaseRaw),
             commaPosition = mapCommaPosition(commaPositionRaw),
-            margin = marginRaw?.takeIf { it > 0 } ?: SqlCodeStyle.DEFAULT_MARGIN,
+            indentSize = indentSizeRaw?.takeIf { it > 0 } ?: SqlCodeStyle.DEFAULT_INDENT_SIZE,
         )
 }

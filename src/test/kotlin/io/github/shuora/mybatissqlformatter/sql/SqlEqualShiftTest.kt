@@ -51,17 +51,19 @@ class SqlEqualShiftTest {
         assertTrue("engine must receive the island once: $islands", islands.isNotEmpty())
 
         // Parent <select> indent 4 spaces + one 4-space XML unit = Base Column 8 spaces, and the
-        // statement has a join, so the FROM / JOIN grid of issue #58 §7 decides the columns: `from`
-        // and every join keyword on the body column (12), a derived-table body one unit deeper (16),
-        // the closing `)` back on the join column (12), and the `on` it carries one unit right of it
-        // (16) — the `on` of `) x on …` is split onto its own line so all top-level `on` share one
-        // column. ADR-0025 §7 replaced the old per-line verbatim continuation with this grid.
+        // statement has a join, so the FROM / JOIN grid decides the columns (issue #55 §7): every
+        // level is `base + unit × paren depth`, so `from` and every join keyword of the statement
+        // level sit on the Base Column (8), a derived-table body one unit deeper (12), the closing
+        // `)` back on the level of its opener (8), and the inline `on` of `) x on …` stays on that
+        // line instead of being split off. ADR-0025 §7 replaced the old per-line verbatim
+        // continuation with this grid.
         assertLeading("        select u.id, u.name", output)
-        assertLeading("            inner join (", output)
-        assertLeading("                select d.id", output)
-        assertLeading("            ) x", output)
-        assertLeading("                on x.id = u.id", output)
-        assertLeading("            where u.id = 1", output)
+        assertLeading("        from users", output)
+        assertLeading("        inner join (", output)
+        assertLeading("            select d.id", output)
+        assertLeading("            from dept", output)
+        assertLeading("        ) x on x.id = u.id", output)
+        assertLeading("        where u.id = 1", output)
 
         val second = formatter.formatAfterXml(output, output, sqlStyle, spaceStyle, FormatProgress.NONE)
         assertEquals("second format pass must be byte-for-byte stable", output, second)

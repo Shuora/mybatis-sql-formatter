@@ -202,3 +202,15 @@ Status: Accepted
 另外：`shiftSegment` 的网格原点改为“XML 层把该岛首行放在哪一列”（inline 岛用 `inlineBasePrefix`，独立行岛用 `max(XML 槽位, parentIndent + 单位)`，`Use tab character` 时把量到的空格列折成 tab）。§6 的 B（统一原点）仍是归一化的前置（Base Column 决定相对列），但**落列**改用 XML 槽位：首遍与次遍会互转 inline / own-line，固定原点会让两遍给出不同列。
 
 实测（`docs/research/issue-58-statement-layout.md` §2–§4）：真实 `selectOrdQueryDao` 上 `left join` 全 16、顶层 `on` 全 20（7 处）、派生表体全 20、折行 6 处、`max (` 0 处；连跑 4 遍 md5 全等 `364a3fbcdd1d329de6792784d67af311`（80,495 字节）。全量（80 suites）：IC 425/425 绿；IU 423/425，两红为 #54 既有基线（`UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 `8dd86b0` 上同样红。
+
+### 7.9 修订：0.4.1（issue #55）——网格改读 `Code Style | SQL`，`from` 不再下推
+
+0.4.0 的网格有三处与用户实际配置不符。以下三条**取代** §7.2 / §7.3 的对应条款，其余（空白归一化、语句层、只对含 join 的语句生效、函数空格、不动 select 列表与谓词首行）不变。
+
+1. **缩进单位改读 SQL，取代 §7.3 末句。** 单位取 `Code Style | SQL` 的 `IndentOptions.INDENT_SIZE`：边界在 `DefaultCodeStyleSnapshotProvider` 用 `Language.findLanguageByID("SQL")` + `getCommonSettings(language).indentOptions` 读，经 `SqlSettingsSnapshotMapper.map(..., indentSizeRaw)` 落进 `SqlCodeStyle.indentSize`；`0` 是「边界没读到」的哨兵，此时才回落 XML 单位。0.4.0 只用 XML 单位：用户在 SQL 上配 2、XML 上配 4 时，整块网格被放大一倍，这正是「没读 IDE 配置」的实际后果。
+2. **列关系改为 `level = base + unit × 括号深度`，取代 §7.2「锚点」第一条。** `from` 与同层 join 同列（0.4.0 的 `body = base + unit × (depth + 1)` 把 `from` 和所有 join 一起右移一级）、`on = level + unit`、`)` 回到开它的那一层。语句层因此与 `select` 同列，内层每深一级才 +1 unit。
+3. **不自造换行，取代 §7.2「折行」与 §7.5 第一条风险。** 内联 `on` 不再拆成独立行、超 margin 的 join 行不再在 `(` 后折断；`margin` 字段与 `getRightMargin` 读取一并删除。理由是 0.4.0 的拆行/折行把用户「一行一个 join」的语句改成多行，且第二遍再折一次会破坏幂等；引擎排成什么样，网格只负责把它们挪到该在的列。
+
+配套：`sql/StatementLayoutNormalizerTest` 重写为 9 例（join 与 `from` 同列、`on` = +1 unit、派生体 +1 与 `)` 回落、二级派生表逐级 +1、内联 `on` 保留、长 join 行不折、函数空格、幂等、无 join 不动）；新增 `entry/SqlIndentUnitPlatformTest`（把 SQL 单位设成 2，断言 `on` / 派生体 = `from` + 2，且快照里带得动这个值）；三份 SQL-layer golden（`dynamic-include-derived-table`、`dynamic-where-tail-derived-table`、`where-tail-join-grid`）按新列关系重新生成，`sql/SqlEqualShiftTest` 的列断言同步。
+
+全量：IC 全绿；IU 431 例中只剩 #54 既有两红（同 §7.8 末段）。仍未解决的一处观感差异：派生表里的 `<where>` / `<if>` 标签列由 XML 层按标签嵌套决定，不随 SQL 括号深度移动，因此标签可能比它内部的 SQL 体浅一级。

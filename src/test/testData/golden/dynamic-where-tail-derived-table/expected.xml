@@ -3,12 +3,12 @@
 <mapper namespace="com.example.mapper.OrdQueryDao">
     <select id="selectOrdQueryDao" resultType="map">
         select distinct a.ins_sno, a.ins_mod_sno, i.pay_date, o.sett_status
-            from oms_instruction a
-            inner join (select h.ins_sno, h.ins_mod_sno, h.ins_date
-                from oms_instructstock h
-                left join oms_inq_ins_claim b
-                    on h.ins_sno = b.ins_sno and h.ins_mod_sno = b.ins_mod_sno and
-                    h.ins_scr_sno = b.ins_scr_sno
+        from oms_instruction a
+        inner join (select h.ins_sno, h.ins_mod_sno, h.ins_date
+            from oms_instructstock h
+            left join oms_inq_ins_claim b
+                on h.ins_sno = b.ins_sno and h.ins_mod_sno = b.ins_mod_sno and
+                h.ins_scr_sno = b.ins_scr_sno
         <where>
             <if test="mktCode  !=  null and mktCode  !=  ''">
                 and h.mkt_code = #{mktCode}
@@ -20,35 +20,32 @@
                 </foreach>
             </if>
         </where>
-                group by h.ins_sno, h.ins_mod_sno, h.ins_date) i
-                on a.ins_sno = i.ins_sno and a.ins_mod_sno = i.ins_mod_sno
-            left join (select ins_sno, ins_date, max(sett_status) sett_status
-                from oms_out_sett_record
-                group by ins_sno, ins_date) o
-                on a.ins_sno = o.ins_sno and a.ins_date = o.ins_date
-            left join (select ins_sno
-                , ins_mod_sno
-                , ins_date
-                , max(case
-                    when field_name = 'usedBonddebQty' then field_code
-                    end) as used_bonddeb_qty
-                from oms_ins_busi_ext_field f
-                group by f.ins_sno, f.ins_mod_sno, f.ins_date) ext
-                on ext.ins_sno = a.ins_sno and ext.ins_mod_sno = a.ins_mod_sno
-            left join oms_bank_ord r
-                on r.ins_sno = a.ins_sno
-            left join oms_bank_match p
-                on p.ord_sno = r.ord_sno
-            left join (select oomc.ins_sno, oomc.ins_mod_sno, max(oomc.out_status) as out_status
-                from oms_otc_match_confirm oomc
-                where oomc.deal_status != '5'
-                group by oomc.ins_sno, oomc.ins_mod_sno) q
-                on q.ins_sno = a.ins_sno and q.ins_mod_sno = a.ins_mod_sno
+            group by h.ins_sno, h.ins_mod_sno, h.ins_date) i
+            on a.ins_sno = i.ins_sno and a.ins_mod_sno = i.ins_mod_sno
+        left join (select ins_sno, ins_date, max(sett_status) sett_status
+            from oms_out_sett_record
+            group by ins_sno, ins_date) o on a.ins_sno = o.ins_sno and a.ins_date = o.ins_date
+        left join (select ins_sno
+            , ins_mod_sno
+            , ins_date
+            , max(case
+                when field_name = 'usedBonddebQty' then field_code
+                end) as used_bonddeb_qty
+            from oms_ins_busi_ext_field f
+            group by f.ins_sno, f.ins_mod_sno, f.ins_date) ext
+            on ext.ins_sno = a.ins_sno and ext.ins_mod_sno = a.ins_mod_sno
+        left join oms_bank_ord r on r.ins_sno = a.ins_sno
+        left join oms_bank_match p on p.ord_sno = r.ord_sno
+        left join (select oomc.ins_sno, oomc.ins_mod_sno, max(oomc.out_status) as out_status
+            from oms_otc_match_confirm oomc
+            where oomc.deal_status != '5'
+            group by oomc.ins_sno, oomc.ins_mod_sno) q
+            on q.ins_sno = a.ins_sno and q.ins_mod_sno = a.ins_mod_sno
         <where>
             <if test="insStatus  !=  null and insStatus  !=  ''">
                 or a.ins_status = #{insStatus}
             </if>
         </where>
-            order by a.ins_sno desc
+        order by a.ins_sno desc
     </select>
 </mapper>

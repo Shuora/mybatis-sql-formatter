@@ -56,11 +56,13 @@
 
 ## 3. 网格关系（0.4.0，语句 Base Column = 12）
 
+> **0.4.1（issue #55）作废本节的关系。** 这张表记的是 0.4.0 的网格：单位取 XML（4）、`from` 与 join 都取 `base + 1 unit`、内联 `on` 被拆行。用户实际的 `Code Style | SQL` 缩进是 2，且 `from` 不该比语句深一级，所以 0.4.1 改为 `level = base + unit × 括号深度`（`from` 与同层 join 同列、`on = level + unit`）、单位读 SQL、不再自造换行。新的口径见 [ADR-0025 §7.9](../adr/0025-statement-level-engine-unit.md) 与 golden `where-tail-join-grid/expected.xml`：Base Column 8 时 `from` / join = 8、派生体 = 12、`on` = 12。
+
 | 关系 | 实测 | 判定 |
 |---|---|---|
-| join 列 = base + 1 unit | 16 = 12 + 4 | ✔ |
-| `on` 列 = join 列 + 1 unit | 20 = 16 + 4 | ✔ |
-| 派生表体 = 其 join 列 + 1 unit | 20 = 16 + 4 | ✔ |
+| join 列 = base + 1 unit | 16 = 12 + 4 | ✔（0.4.0） |
+| `on` 列 = join 列 + 1 unit | 20 = 16 + 4 | ✔（0.4.0） |
+| 派生表体 = 其 join 列 + 1 unit | 20 = 16 + 4 | ✔（0.4.0） |
 | 所有 join 同列 | {16} | ✔ |
 | 所有顶层 `on` 同列 | {20} | ✔ |
 | `max (` | 0 处 | ✔ |

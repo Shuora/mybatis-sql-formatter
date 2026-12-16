@@ -56,7 +56,7 @@
 
 - SQL 方言解析优先级：**per-file mapping → 上级目录 mapping → 项目缺省方言 → `Generic`**；空白名称按未配置处理；取不到配置时回退 `Generic`，不报错。
 - 快照在每次格式化的边界层读取；纯格式化 seam 不直接读 Project / Code Style（[ADR-0004](adr/0004-test-seams.md)）。
-- **FROM/JOIN 网格（0.4.0 起由插件自己排版，不再继承引擎的参差输出）**：同一语句里所有 `join` / `left join` / `inner join` 行落在同一列（= 语句 `from` 的列）；每个顶层 `on` 落在这列的下一级缩进；派生表体比它的 `left join` 深一级，`)` 回到开括号那一列；会把行推过 SQL Code Style 右边界（`Settings | Editor | Code Style | SQL` 的 *Right margin*，缺省 120）的 `left join (select …` 在 `(` 后断开；函数名与 `(` 之间去空格（`max (` → `max(`，字符串字面量与 `insert into t (` 这类语句语法不动）。只有含 join 的语句套网格，单表语句只做函数空格。归一化只改前导空白，token / 占位符 / 标签字节都不动（[ADR-0025](adr/0025-statement-level-engine-unit.md) §7、实测 [issue-58-statement-layout.md](research/issue-58-statement-layout.md)）。
+- **FROM/JOIN 网格（0.4.0 起由插件自己排版，不再继承引擎的参差输出；0.4.1 起跟随 SQL 缩进）**：每层的列 = 语句基列 + `Code Style | SQL` 的缩进宽度 × 括号深度。所以语句层的 `from` 与所有 `join` / `left join` / `inner join` 同列；`on` 比它所属的 join 深一级；派生表体比它的 `left join` 深一级，`)` 回到开括号那一层；派生表再套派生表时每层各 +1 级。缩进宽度只读 SQL 的，XML 的缩进宽度不参与（SQL 上读不到时才回落到 XML 的值）。换行完全交给引擎：内联的 `on` 不会被拆行，超长 join 行也不会被按右边界折断；函数名与 `(` 之间去空格（`max (` → `max(`，字符串字面量与 `insert into t (` 这类语句语法不动）。只有含 join 的语句套网格，单表语句只做函数空格。归一化只改前导空白，token / 占位符 / 标签字节都不动；`<where>` / `<if>` 这类标签自身的列仍由 XML 层按标签嵌套决定，不随 SQL 括号深度移动（[ADR-0025](adr/0025-statement-level-engine-unit.md) §7.9、实测 [issue-58-statement-layout.md](research/issue-58-statement-layout.md)）。
 - 守恒项：SQL 占位符 `#{}` / `${}`、OGNL 表达式、标签名、每个属性名与属性值、XML 实体、DOCTYPE 均字节守恒；SQL 词文本由 token-anchored backfill 锚定回原始位置（[ADR-0006](adr/0006-token-anchored-backfill.md)、[ADR-0015](adr/0015-placeholder-preservation.md)）。
 
 ## 4. 选区行为
