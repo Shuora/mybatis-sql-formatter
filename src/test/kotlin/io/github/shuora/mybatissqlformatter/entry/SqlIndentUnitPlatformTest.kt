@@ -125,6 +125,46 @@ class SqlIndentUnitPlatformTest : MybatisPlatformTestBase() {
         assertEquals("</where> returns to its open tag's column", derivedColumn, columnOf(out, "</where>"))
     }
 
+    /**
+     * Issue #62: a leaf boundary tag (`<include/>` / `<bind/>`) past the first `from` sits on the
+     * previous SQL line's column (the continuation column), not on the level column.
+     */
+    fun testLeafBoundaryTagFollowsThePreviousSqlLine() {
+        if (!TempSqlDocumentFormatter.isSqlSupportPresent()) return
+        setSqlIndent(2)
+        val snapshots = DefaultCodeStyleSnapshotProvider.snapshots(project, null)
+
+        val input = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mapper namespace="com.example.mapper.IncludeLeafDao">
+                <select id="selectIncludeLeaf" resultType="map">
+                    select a.ins_sno
+                    from oms_ins a
+                    inner join oms_instrstksum g
+                    on a.ins_sno = g.ins_sno
+                    and a.ins_mod_sno = g.ins_mod_sno
+                    <include refid="insAlgorRunStatusJoin"/>
+                    left join oms_bank_ord r on r.ins_sno = a.ins_sno
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val out = runInWriteCommand {
+            MapperXmlFormatter(
+                PureSqlStatementFormatter(TempSqlSqlIslandEngine(project)),
+                PlatformXmlFragmentHost(project),
+                convergeToFixedPoint = true,
+            ).format(input, snapshots.xml, snapshots.sql)
+        }
+
+        val fromColumn = columnOf(out, "from oms_ins a")
+        val onColumn = columnOf(out, "on a.ins_sno = g.ins_sno")
+        assertEquals("`on` sits one SQL unit below its join", fromColumn + 2, onColumn)
+        assertEquals("the continuation line keeps the `on` column", onColumn, columnOf(out, "and a.ins_mod_sno"))
+        assertEquals("the leaf tag follows the previous SQL line", onColumn, columnOf(out, "<include "))
+        assertEquals("the join after the leaf keeps the level column", fromColumn, columnOf(out, "left join oms_bank_ord r"))
+    }
+
     private fun columnOf(text: String, prefix: String): Int {
         val line = text.lines().firstOrNull { it.trimStart().startsWith(prefix) }
         checkNotNull(line) { "no line starts with `$prefix` in:\n$text" }

@@ -201,6 +201,61 @@ class BoundaryTagAlignerTest {
     }
 
     @Test
+    fun `a leaf root lands on the previous SQL line column instead of the level column`() {
+        val body = bodyOf(
+            l(8, "select a.ins_sno"),
+            l(8, "from oms_ins a"),
+            l(8, "left join oms_instrstksum g"),
+            l(12, "on a.ins_sno = g.ins_sno"),
+            l(12, "and a.ins_mod_sno = g.ins_mod_sno"),
+            l(8, "<include refid=\"insAlgorRunStatusJoin\"/>"),
+            l(8, "left join oms_bank_ord r on r.ins_sno = a.ins_sno"),
+        )
+
+        val out = align(body)
+
+        assertEquals(12, columnOf(out, "<include "))
+        assertEquals("the join after the leaf keeps the level column", 8, columnOf(out, "left join oms_bank_ord r"))
+    }
+
+    @Test
+    fun `a top-level bind root follows the same continuation rule`() {
+        val body = bodyOf(
+            l(8, "select a.ins_sno"),
+            l(8, "from oms_ins a"),
+            l(8, "left join oms_instrstksum g"),
+            l(12, "on a.ins_sno = g.ins_sno"),
+            l(12, "and a.ins_mod_sno = g.ins_mod_sno"),
+            l(8, "<bind name=\"rowid\" value=\"'1'\"/>"),
+            l(8, "left join oms_bank_ord r on r.ins_sno = a.ins_sno"),
+        )
+
+        val out = align(body)
+
+        assertEquals(12, columnOf(out, "<bind "))
+    }
+
+    @Test
+    fun `a leaf inside a derived table follows the shifted SQL line above it`() {
+        val body = bodyOf(
+            l(8, "select a.ins_sno"),
+            l(8, "from oms_ins a"),
+            l(8, "inner join ("),
+            l(12, "select h.ins_sno"),
+            l(12, "from oms_ins_head h"),
+            l(16, "left join oms_claim c"),
+            l(16, "on h.ins_sno = c.ins_sno"),
+            l(16, "and h.ins_mod_sno = c.ins_mod_sno"),
+            l(12, "<include refid=\"claimExtra\"/>"),
+            l(16, ") i on a.ins_sno = i.ins_sno"),
+        )
+
+        val out = align(body)
+
+        assertEquals(16, columnOf(out, "<include "))
+    }
+
+    @Test
     fun `a zero unit disables alignment`() {
         val body = bodyOf(l(8, "from oms_ins a"), l(8, "<where>"), l(8, "</where>"))
 
