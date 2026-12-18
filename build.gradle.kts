@@ -77,6 +77,13 @@ intellijPlatform {
         """.trimIndent()
         changeNotes = """
             <ul>
+                <li>0.4.2 - boundary tags inside a gridded statement follow the SQL grid:
+                    container tags (<i>where</i>, <i>if</i>, <i>foreach</i>, ...) land on the
+                    level column of their bracket depth, leaf tags (<i>include</i>, <i>bind</i>)
+                    follow the previous SQL line, and the whole subtree shifts as one block.</li>
+                <li>0.4.1 - the FROM/JOIN grid now follows <i>Code Style | SQL</i>: the indent unit
+                    is read from SQL IndentOptions, <i>from</i> and joins share one column per level,
+                    and inline <i>on</i> / long join lines are no longer forcibly wrapped.</li>
                 <li>0.4.0 - the FROM/JOIN area of a statement is laid out on one column grid:
                     every <i>join</i> of a statement shares a column, each top-level <i>on</i> sits
                     one indent unit deeper, a derived-table body starts one unit deeper than its
