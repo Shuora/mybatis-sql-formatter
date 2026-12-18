@@ -19,6 +19,7 @@
 
     <change-notes><![CDATA[
         <ul>
+            <li>0.4.2 - Boundary tags inside a gridded statement follow the SQL grid: container tags (`where`/`if`/`foreach`/...) land on the level column of their bracket depth, leaf tags (`include`/`bind`) follow the previous SQL line; the whole subtree shifts as one block.</li>
             <li>0.4.1 - FROM/JOIN grid follows Code Style | SQL: indent unit read from SQL IndentOptions, `from` and joins share one column per level, no forced wrapping of inline `on` or long join lines.</li>
             <li>0.1.0 - initial development build.</li>
         </ul>

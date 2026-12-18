@@ -48,6 +48,10 @@ _Avoid_: 缩进深度、depth、层级、缩进量
 含 join 的语句进入的列关系：每层列 = 语句 Base Column + SQL 缩进单位 × 括号深度。`from` 与同层 join 同列，`on` 深一级，派生表体比它的开括号行深一级，`)` 回到开括号那一层。单位读 `Code Style | SQL` 的 Indent，读不到才回落 XML；只改前导空白，不自造换行（issue #55，ADR-0025 §7.9）。
 _Avoid_: SQL 缩进、对齐缩进、网格缩进
 
+**Boundary Tag 网格对齐（Boundary Tag Aligner）**:
+含 join 的语句里，第一条 `from` 之后的顶层 Boundary Tag 当成 SQL 流里的一行来取列：容器类（`<where>` / `<set>` / `<trim>` / `<choose>` / `<if>` / `<foreach>` / `<when>` / `<otherwise>`）落层列 = Base Column + SQL 缩进单位 × 括号深度（与同层 `from` / join 同列）；叶子类（`<include>` / `<bind>`）跟上一行 SQL 文本的列。整棵子树（标签、注释、SQL 正文、闭合标签）按差值整体平移，内部相对列不变，标签间每级宽度读 `Code Style | XML`。与 SQL 同行的标签不拆行；首 `from` 前、单表语句、顶层注释不动；幂等（issue #61 / #62，ADR-0025 §7.10）。
+_Avoid_: 标签对齐、XML 缩进对齐
+
 **Minimal Complete Element**:
 与用户选区相交的最小完整顶层元素（一个 Statement Element 或一个 `resultMap` 等）；有选区时，格式化以它为最小单位扩展。
 _Avoid_: 选区单位

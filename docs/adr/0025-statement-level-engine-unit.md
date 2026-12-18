@@ -213,4 +213,29 @@ Status: Accepted
 
 配套：`sql/StatementLayoutNormalizerTest` 重写为 9 例（join 与 `from` 同列、`on` = +1 unit、派生体 +1 与 `)` 回落、二级派生表逐级 +1、内联 `on` 保留、长 join 行不折、函数空格、幂等、无 join 不动）；新增 `entry/SqlIndentUnitPlatformTest`（把 SQL 单位设成 2，断言 `on` / 派生体 = `from` + 2，且快照里带得动这个值）；三份 SQL-layer golden（`dynamic-include-derived-table`、`dynamic-where-tail-derived-table`、`where-tail-join-grid`）按新列关系重新生成，`sql/SqlEqualShiftTest` 的列断言同步。
 
-全量：IC 全绿；IU 431 例中只剩 #54 既有两红（同 §7.8 末段）。仍未解决的一处观感差异：派生表里的 `<where>` / `<if>` 标签列由 XML 层按标签嵌套决定，不随 SQL 括号深度移动，因此标签可能比它内部的 SQL 体浅一级。
+全量：IC 全绿；IU 431 例中只剩 #54 既有两红（同 §7.8 末段）。
+
+> 7.9 末尾记的「派生表里的 `<where>` / `<if>` 标签列不随 SQL 括号深度移动」这一处观感差异，已由 §7.10（0.4.2）解决。
+
+### 7.10 修订：0.4.2（issue #61 / #62）——Boundary Tag 的列跟随 SQL 网格
+
+Issue: #61、#62（parent #49；spec #60「SQL 里的 XML 标签跟随 SQL 网格」）
+Status: Accepted
+日期：2026-12-16 ｜ 分支：`integration/mybatis-sql-formatter`
+本节只增补，不改写 §1–§7.9 的既有结论（仅取代 §7.9 末段那句口径）。
+
+§7.9 的网格把 SQL 行摆齐了，但包着 SQL 的标签仍由 XML 层按标签嵌套落列：派生表里的 `<where>` / `<if>` / `<foreach>` 停在派生表外层的 XML 深度，而它内部的 `from` / `on` / 正文已按 SQL 括号深度下沉了 1–2 级，整棵子树比它自己的 SQL 浅一级。0.4.2 把这条口径反过来：**含 join 且走了网格的语句，第一条 `from` 之后的顶层 Boundary Tag 当成 SQL 流里的一行来取列，整棵子树随它平移。**
+
+规则（实现：`sql/BoundaryTagAligner`，纯函数，在 SQL 层对每条语句重建完 body 之后调用；grill Q1–Q8 定稿）：
+
+1. **容器类 Boundary Tag（`where` / `set` / `trim` / `choose` / `if` / `foreach` / `when` / `otherwise`）落层列**：目标列 = 语句 Base Column + SQL 缩进单位 × 当前括号深度——和同层的 `from` / `join` 同列（issue #61）。
+2. **叶子类 Boundary Tag（`include` / `bind`）落续行列**：目标列 = 上一行 SQL 文本的列；前面没有 SQL 行就不动（issue #62）。
+3. **整棵子树整体平移**：差值 = 目标列 − 标签原列；标签、内部 Boundary Tag、内部注释、SQL 正文、闭合标签一起平移，子树内部的相对列不变，闭合标签自然回到开标签列。每级宽度即 `Code Style | XML` 的缩进宽度（标签之间的嵌套仍由 XML 层决定）。
+4. **只作用于有网格的语句**：含 join（`StatementLayoutNormalizer.hasGrid`：出现 `\bjoin\b` 且存在以 `from` 开头的行）且标签在第一条 `from` 之后；`select` 列表里的 `<include/>` 等标签、单表语句（无 join）一律不动——否则与 XML 层两遍互搏（§7.8 第 1 条）。
+5. **与 SQL 同处一行的标签不拆行**：标签行首有非空白（与 SQL 共行、或 `and x = 1` 之类续写）时不做列平移；标签独占一行而正文内联时整行随标签平移，不拆成多行。
+6. **注释**：顶层 `<!-- -->`（不在 Boundary Tag 子树里的）不动；子树里的注释随子树平移。
+7. **幂等**：`align` 对已对齐的 body 返回原文（delta = 0）；收敛循环里 XML 层下一遍即使把列拉回 XML 嵌套列，SQL 层再次对齐回同一列。
+
+配套：新增纯测 `sql/BoundaryTagAlignerTest`（容器落层、叶子跟续行、子树整体平移、内联不拆、首 `from` 前不动、顶层注释不动 / 子树内注释平移、单表不动、幂等）；`StatementLayoutNormalizer` 增 `hasGrid`；`PureSqlStatementFormatter` 的 `StatementLayout` 带出 `GridAxis(baseColumn, unit)`，`reformSegments` 对每条走了网格的语句 body 调 `align`。`entry/SqlIndentUnitPlatformTest` 新增两例（SQL 单位 2 / XML 单位 4：派生 `from` = 10，`<where>` = 10、`<if>` = 14、正文 18、`</if>` = 14、`</where>` = 10；`<include>` 跟 `on` / `and` 列 = `from` + 2，后续 join 回层列）；`dynamic/WhereTailJoinGridTest` 增内层 `<where>` / `<if>` / 正文 / `<foreach>` / `</where>` 的列断言；golden `where-tail-join-grid`、`dynamic-where-tail-derived-table` 按新列重新生成（派生表内 `<where>` 8→12、`<if>` 12→16、正文 16→20，顶层 `<where>` 8 不动）。
+
+全量：IC 全绿；IU 445 例中只剩 #54 既有两红（`UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`）。性能门 `FormatPerformancePlatformTest` 在本机 load ≈ 18（另有多个 node 进程吃满 CPU）的那轮全量里超了 4000 ms 回归上限（同一次全量在负载正常时通过；段耗时 `SQL_REASSEMBLY` 288 ms / 6 calls，本次新增的 `BoundaryTagAligner` 随重建一起跑，不在关键路径上）。

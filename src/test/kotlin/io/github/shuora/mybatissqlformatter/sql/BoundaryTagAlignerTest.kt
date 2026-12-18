@@ -103,6 +103,22 @@ class BoundaryTagAlignerTest {
     }
 
     @Test
+    fun `a tag sharing its line with SQL stays inline and the line is not split`() {
+        val body = bodyOf(
+            l(8, "select a.ins_sno"),
+            l(8, "from oms_ins a"),
+            l(8, "left join oms_instrstksum g <include refid=\"extra\"/>"),
+            l(12, "on a.ins_sno = g.ins_sno"),
+            l(8, "left join oms_bank_ord r on r.ins_sno = g.ins_sno"),
+        )
+
+        val out = align(body)
+
+        assertEquals("a tag on a SQL line is not split onto its own line", body, out)
+        assertEquals(1, out.lines().count { it.contains("<include ") })
+    }
+
+    @Test
     fun `a top-level comment stays while a comment inside the subtree moves with it`() {
         val body = bodyOf(
             l(8, "select a.ins_sno"),
