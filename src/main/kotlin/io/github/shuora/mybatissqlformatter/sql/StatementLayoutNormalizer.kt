@@ -102,6 +102,18 @@ internal object StatementLayoutNormalizer {
         }
     }
 
+    /**
+     * True when [normalize] lays these islands out on the FROM / JOIN grid: the statement has a join
+     * and a `from` (the same scope test [normalize] applies). Used to decide whether the boundary
+     * tags of the statement follow the grid too (issue #61).
+     */
+    fun hasGrid(islands: List<String?>): Boolean {
+        if (islands.none { it != null }) return false
+        val records = flatten(islands)
+        if (records.none { ANY_JOIN.containsMatchIn(it.trimmed) }) return false
+        return records.any { FROM_START.containsMatchIn(it.trimmed) }
+    }
+
     /** Applies only the `max (` → `max(` rule, keeping every line's own leading run. */
     private fun tightenFunctionGaps(islands: List<String?>): List<String?> = islands.map { text ->
         if (text == null) {

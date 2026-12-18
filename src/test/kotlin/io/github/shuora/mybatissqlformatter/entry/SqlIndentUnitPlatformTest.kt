@@ -77,6 +77,54 @@ class SqlIndentUnitPlatformTest : MybatisPlatformTestBase() {
         assertEquals("the derived table's own `on` keeps the same column", fromColumn + 2, columnOf(out, "on a.ins_sno = o.ins_sno"))
     }
 
+    /**
+     * Issue #61: in a derived table the container boundary tag takes its level's SQL column (the
+     * column of the derived `from`), and its subtree steps by the XML indent unit from there.
+     */
+    fun testDerivedTableBoundaryTagsFollowTheSqlGrid() {
+        if (!TempSqlDocumentFormatter.isSqlSupportPresent()) return
+        setSqlIndent(2)
+        val snapshots = DefaultCodeStyleSnapshotProvider.snapshots(project, null)
+        val xmlUnit = snapshots.xml.indentSize
+
+        val input = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <mapper namespace="com.example.mapper.IndentTagDao">
+                <select id="selectIndentTags" resultType="map">
+                    select a.ins_sno
+                    from oms_ins a
+                    inner join (
+                    select h.ins_sno
+                    from oms_ins_head h
+                    <where>
+                        <if test="x != null">
+                            and h.x = #{x}
+                        </if>
+                    </where>
+                    group by h.ins_sno) i
+                    on a.ins_sno = i.ins_sno
+                </select>
+            </mapper>
+        """.trimIndent()
+
+        val out = runInWriteCommand {
+            MapperXmlFormatter(
+                PureSqlStatementFormatter(TempSqlSqlIslandEngine(project)),
+                PlatformXmlFragmentHost(project),
+                convergeToFixedPoint = true,
+            ).format(input, snapshots.xml, snapshots.sql)
+        }
+
+        val fromColumn = columnOf(out, "from oms_ins a")
+        val derivedColumn = columnOf(out, "from oms_ins_head h")
+        assertEquals("the derived body sits one SQL unit below the statement body", fromColumn + 2, derivedColumn)
+        assertEquals("the derived table's <where> lands on its level's SQL column", derivedColumn, columnOf(out, "<where>"))
+        assertEquals("its <if> sits one XML unit deeper", derivedColumn + xmlUnit, columnOf(out, "<if "))
+        assertEquals("its body sits one XML unit under the <if>", derivedColumn + 2 * xmlUnit, columnOf(out, "and h.x = #{x}"))
+        assertEquals("</if> returns to its open tag's column", derivedColumn + xmlUnit, columnOf(out, "</if>"))
+        assertEquals("</where> returns to its open tag's column", derivedColumn, columnOf(out, "</where>"))
+    }
+
     private fun columnOf(text: String, prefix: String): Int {
         val line = text.lines().firstOrNull { it.trimStart().startsWith(prefix) }
         checkNotNull(line) { "no line starts with `$prefix` in:\n$text" }

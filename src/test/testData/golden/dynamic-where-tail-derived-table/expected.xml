@@ -9,17 +9,17 @@
             left join oms_inq_ins_claim b
                 on h.ins_sno = b.ins_sno and h.ins_mod_sno = b.ins_mod_sno and
                 h.ins_scr_sno = b.ins_scr_sno
-        <where>
-            <if test="mktCode  !=  null and mktCode  !=  ''">
-                and h.mkt_code = #{mktCode}
-            </if>
-            <if test="bsflagList != null and bsflagList.length > 0">
-                and h.bsflag in
-                <foreach item="bsflagList" index="index" collection="bsflagList" open="(" separator="," close=")">
-                    #{bsflagList}
-                </foreach>
-            </if>
-        </where>
+            <where>
+                <if test="mktCode  !=  null and mktCode  !=  ''">
+                    and h.mkt_code = #{mktCode}
+                </if>
+                <if test="bsflagList != null and bsflagList.length > 0">
+                    and h.bsflag in
+                    <foreach item="bsflagList" index="index" collection="bsflagList" open="(" separator="," close=")">
+                        #{bsflagList}
+                    </foreach>
+                </if>
+            </where>
             group by h.ins_sno, h.ins_mod_sno, h.ins_date) i
             on a.ins_sno = i.ins_sno and a.ins_mod_sno = i.ins_mod_sno
         left join (select ins_sno, ins_date, max(sett_status) sett_status

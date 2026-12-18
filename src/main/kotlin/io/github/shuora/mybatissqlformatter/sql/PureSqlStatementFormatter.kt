@@ -114,7 +114,10 @@ class PureSqlStatementFormatter(
         // Issue #58 §7: the Base Column of each statement is resolved *before* the engine call,
         // because the statement layout normaliser needs it as the origin for the column grid.
         val bases = statementBases(plans, segments, xmlText, xmlStyle)
-        reformSegments(plans, segments, reformed, style, progress, xmlStyle, bases)
+        // Issue #61: per-region grid axis (Base Column + SQL unit) of the statements that were
+        // actually laid out on the FROM / JOIN grid; null means the region keeps the XML columns.
+        val regionGrids = arrayOfNulls<GridAxis>(plans.size)
+        reformSegments(plans, segments, reformed, style, progress, xmlStyle, bases, regionGrids)
 
         return FormatPerfTracer.measure("SQL_REASSEMBLY") {
             val builder = StringBuilder(xmlText.length)
@@ -127,7 +130,15 @@ class PureSqlStatementFormatter(
                 val bodyOut = when {
                     target.selfClosing -> ""
                     plan.nodes == null -> target.body
-                    else -> rebuildBody(plan, segments, reformed, xmlText, xmlStyle, bases)
+                    else -> {
+                        val rebuilt = rebuildBody(plan, segments, reformed, xmlText, xmlStyle, bases)
+                        val grid = regionGrids[index]
+                        if (grid == null) {
+                            rebuilt
+                        } else {
+                            BoundaryTagAligner.align(rebuilt, grid.baseColumn, grid.unit, xmlStyle.tabSize)
+                        }
+                    }
                 }
 
                 builder.append(bodyOut)
@@ -439,12 +450,14 @@ class PureSqlStatementFormatter(
         progress: FormatProgress,
         xmlStyle: XmlCodeStyle,
         bases: Array<String?>,
+        regionGrids: Array<GridAxis?>,
     ) {
-        val statements = plans.flatMap { plan ->
+        val statements = plans.flatMapIndexed { planIndex, plan ->
             statementGroups(plan.segments.indices.map { plan.segmentOffset + it }, segments)
+                .map { planIndex to it }
         }
         if (statements.isEmpty()) return
-        val statementRaws = statements.map { indexes ->
+        val statementRaws = statements.map { (_, indexes) ->
             indexes.map { index ->
                 val segment = segments[index]
                 SqlIslandReformer.IslandInput(
@@ -462,7 +475,7 @@ class PureSqlStatementFormatter(
             checkpoint = { progress.checkCancelled() },
         )
         var done = 0
-        statements.forEachIndexed { index, indexes ->
+        statements.forEachIndexed { index, (planIndex, indexes) ->
             // Issue #55: the statement is the engine unit, so cancellation is observed once per
             // statement after its engine call — the platform batch inside the call cannot be
             // interrupted, and the checkpoint keeps a cancel-during-format run from writing.
@@ -478,7 +491,8 @@ class PureSqlStatementFormatter(
             // its paren depth and the statement's single Base Column, whitespace only, so the
             // columns become assertable and the result is idempotent by construction.
             val laidOut = layOutStatement(statementResults, bases[indexes.first()], xmlStyle, style)
-            indexes.forEachIndexed { k, segmentIndex -> reformed[segmentIndex] = laidOut[k] }
+            indexes.forEachIndexed { k, segmentIndex -> reformed[segmentIndex] = laidOut.islands[k] }
+            if (laidOut.grid != null && regionGrids[planIndex] == null) regionGrids[planIndex] = laidOut.grid
             done += indexes.size
             progress.update(done, segments.size)
         }
@@ -493,21 +507,28 @@ class PureSqlStatementFormatter(
      * moves by the SQL unit, so `on` and every nested level step by it. When the boundary could not
      * resolve that unit ([SqlCodeStyle.DEFAULT_INDENT_SIZE]) the XML unit is the fallback.
      */
+    /** Column axis of one grid-laid-out statement: Base Column and the SQL indent unit (issue #61). */
+    private data class GridAxis(val baseColumn: Int, val unit: Int)
+
+    private class StatementLayout(val islands: List<String?>, val grid: GridAxis?)
+
     private fun layOutStatement(
         islands: List<String?>,
         baseText: String?,
         xmlStyle: XmlCodeStyle,
         style: SqlCodeStyle,
-    ): List<String?> {
+    ): StatementLayout {
         val normalized = islands.map { text -> text?.let { SqlIslandReformer.normalizeIslandForEngine(it) } }
         val baseColumn = baseText?.let { visualColumn(it, xmlStyle.tabSize) } ?: 0
         val xmlUnit = if (xmlStyle.useTab) xmlStyle.tabSize else xmlStyle.indentSize
         val unit = style.indentSize.takeIf { it > 0 } ?: xmlUnit
+        val grid = if (unit > 0 && StatementLayoutNormalizer.hasGrid(normalized)) GridAxis(baseColumn, unit) else null
         val laidOut = StatementLayoutNormalizer.normalize(normalized, baseColumn, unit)
         // An island the normaliser did not touch is handed back exactly as it arrived: the equal
         // shift then still recognises an engine no-op and keeps the XML Layer's own boundaries (the
         // conservative degrade of #51), instead of treating the de-indented copy as a reform.
-        return laidOut.mapIndexed { index, text -> if (text == normalized[index]) islands[index] else text }
+        val result = laidOut.mapIndexed { index, text -> if (text == normalized[index]) islands[index] else text }
+        return StatementLayout(result, grid)
     }
 
     /**

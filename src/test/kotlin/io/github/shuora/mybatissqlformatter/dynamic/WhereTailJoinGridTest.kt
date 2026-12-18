@@ -77,6 +77,33 @@ class WhereTailJoinGridTest : MybatisPlatformTestBase() {
         }
 
         assertEquals("`max (` must be normalised to `max(`", 0, Regex("""\bmax\s+\(""").findAll(first).count())
+
+        // Issue #61: boundary tags inside the derived table follow the SQL grid instead of the XML
+        // depth — the <where> sits on the derived `from` column, its subtree steps by the XML unit.
+        val innerFrom = indentOf(lines.first { it.trim() == "from t_order_head h" })
+        val innerWhereOpen = indentOf(lines.first { it.trim() == "<where>" })
+        assertEquals("the derived table's <where> sits on its level's SQL column", innerFrom, innerWhereOpen)
+        assertEquals(
+            "its <if> sits one XML unit deeper",
+            innerFrom + unit,
+            indentOf(lines.first { it.trimStart().startsWith("<if test=\"marketCode") }),
+        )
+        assertEquals(
+            "its body sits one XML unit under the <if>",
+            innerFrom + 2 * unit,
+            indentOf(lines.first { it.trim() == "and h.market_code = #{marketCode}" }),
+        )
+        assertEquals(
+            "its <foreach> sits one XML unit under the <if>",
+            innerFrom + 2 * unit,
+            indentOf(lines.first { it.trimStart().startsWith("<foreach ") }),
+        )
+        assertEquals(
+            "</where> returns to its open tag's column",
+            innerWhereOpen,
+            indentOf(lines[lines.indexOfFirst { it.trim() == "</where>" }]),
+        )
+        assertEquals("the top-level <where> keeps the statement body column", 8, indentOf(lines.last { it.trim() == "<where>" }))
     }
 
     private fun columnsOf(lines: List<String>, prefix: String): List<Int> =

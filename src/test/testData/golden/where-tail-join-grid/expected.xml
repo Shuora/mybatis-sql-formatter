@@ -9,17 +9,17 @@
             left join t_claim c
                 on h.order_no = c.order_no and h.order_seq = c.order_seq and
                 h.order_date = c.order_date
-        <where>
-            <if test="marketCode != null and marketCode != ''">
-                and h.market_code = #{marketCode}
-            </if>
-            <if test="flagList != null and flagList.length > 0">
-                and h.flag in
-                <foreach item="flag" index="index" collection="flagList" open="(" separator="," close=")">
-                    #{flag}
-                </foreach>
-            </if>
-        </where>
+            <where>
+                <if test="marketCode != null and marketCode != ''">
+                    and h.market_code = #{marketCode}
+                </if>
+                <if test="flagList != null and flagList.length > 0">
+                    and h.flag in
+                    <foreach item="flag" index="index" collection="flagList" open="(" separator="," close=")">
+                        #{flag}
+                    </foreach>
+                </if>
+            </where>
             group by h.order_no, h.order_seq, h.order_date) i
             on a.order_no = i.order_no and a.order_seq = i.order_seq
         left join (select order_no, order_date, max(settle_status) settle_status
