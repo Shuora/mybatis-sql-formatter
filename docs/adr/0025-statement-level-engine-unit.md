@@ -152,6 +152,8 @@ Status: Accepted
 
 ### 7.2 决策：空白由 SQL 层在语句层归一化
 
+> **状态（0.5.0 起，见 §8）：** 从本节到 §7.10 把 FROM/JOIN 网格与 Boundary Tag 网格对齐当作**主路径**的条款已作废；它们只在整句平台排版不可用或被拒绝时作为**兜底路径**保留（`OWN_RULE_FALLBACK`），主路径改由平台 SQL formatter 对整句排版、插件只做标签焊接（spec #64）。
+
 新增 `sql/StatementLayoutNormalizer`。输入是**一条语句**的各岛文本（引擎已给出换行）+ 该语句唯一的 Base Column + 缩进单位 + margin；输出是同一批 token、重新排布的**前导空白**。它不碰 token、不碰标签、不做 XML 决策（ADR-0023 §2 不变）。
 
 - **为什么是空白**：token 来自源码（ADR-0006）、换行已由引擎给出，唯一还在“参差”的自由度就是每行前导空格。把它做成纯函数即可断言、可幂等。
@@ -239,3 +241,39 @@ Status: Accepted
 配套：新增纯测 `sql/BoundaryTagAlignerTest`（容器落层、叶子跟续行、子树整体平移、内联不拆、首 `from` 前不动、顶层注释不动 / 子树内注释平移、单表不动、幂等）；`StatementLayoutNormalizer` 增 `hasGrid`；`PureSqlStatementFormatter` 的 `StatementLayout` 带出 `GridAxis(baseColumn, unit)`，`reformSegments` 对每条走了网格的语句 body 调 `align`。`entry/SqlIndentUnitPlatformTest` 新增两例（SQL 单位 2 / XML 单位 4：派生 `from` = 10，`<where>` = 10、`<if>` = 14、正文 18、`</if>` = 14、`</where>` = 10；`<include>` 跟 `on` / `and` 列 = `from` + 2，后续 join 回层列）；`dynamic/WhereTailJoinGridTest` 增内层 `<where>` / `<if>` / 正文 / `<foreach>` / `</where>` 的列断言；golden `where-tail-join-grid`、`dynamic-where-tail-derived-table` 按新列重新生成（派生表内 `<where>` 8→12、`<if>` 12→16、正文 16→20，顶层 `<where>` 8 不动）。
 
 全量：IC 全绿；IU 445 例中只剩 #54 既有两红（`UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`）。性能门 `FormatPerformancePlatformTest` 在本机 load ≈ 18（另有多个 node 进程吃满 CPU）的那轮全量里超了 4000 ms 回归上限（同一次全量在负载正常时通过；段耗时 `SQL_REASSEMBLY` 288 ms / 6 calls，本次新增的 `BoundaryTagAligner` 随重建一起跑，不在关键路径上）。
+
+## 8. 修订（spec #64，0.5.0）：整句交给平台 SQL formatter，插件只做标签焊接
+
+Issue: #64（tickets #65 / #66 / #67 / #68）
+Status: Accepted
+日期：2026-12-21 ｜ 分支：`integration/mybatis-sql-formatter` ｜ 基线 `df0bf22`
+本节取代 §7.2–§7.10 中把 FROM/JOIN 网格与 Boundary Tag 对齐当作主路径的条款；网格与对齐代码保留，仅在兜底分支运行。
+
+### 8.1 背景：自造网格在真实语句上被再次否决
+
+0.4.x 的 `StatementLayoutNormalizer` + `BoundaryTagAligner` 仍不是 IntelliJ 的 SQL Code Style：`selectOrdQueryDaoExt` 上派生表 `<where>` / `<if>` 列与正文不一致，`inner join` 后的子查询没按平台输出换行，`<trim>` / `<foreach>` 的括号与 `or` / `and` 覆盖词没进入排版。用户的三条原话（「换行也不对」「inner join 之后的子查询无论是 () 还是子查询语句，都要换行」「没有复刻 idea 的 code style」）在 grill 两轮（q1–q4 均确认，q3 兜底用自有规则）后收敛为：**整句送给平台 SQL formatter，插件不再决定 SQL 列。**
+
+### 8.2 决策：整句送平台 + 标记哨兵 + 幽灵片段
+
+新增 `sql/PlatformStatementLayout`（IDE-free 纯文本）与 `PureSqlStatementFormatter.formatWholeStatement` 主路径：
+
+1. **整句输入**：一条 Statement Element 的 body 整句作为一个文本送进 `WholeStatementSqlEngine.formatIsland`（`TempSqlSqlIslandEngine` 实现该接口）；`<select>` / `<insert>` / `<update>` / `<delete>` / `<sql>` 以及无 join 的单表语句全部生效，不再有「含 join」门槛。平台输出决定换行与列，XML Layer 给的标签列不再参与。
+2. **Boundary Tag 哨兵**：每个 Boundary Tag 替换为唯一块注释 `/*__MSFTAG_n__*/`；若原文已含同形注释，命名空间退避到 `/*__MSFTAG1_n__*/`、`/*__MSFTAG2_n__*/`……，避免与手写注释冲突。输出中哨兵必须恰好一次且顺序一致，否则整句拒绝并兜底。
+3. **幽灵片段（ticket #66）**：`<where>` → `where`，`<set>` → `set`，`<trim prefix suffix>` → `prefix` / `suffix` 属性值，`<foreach open close>` → `open` / `close` 属性值；平台按真实子句排版后、焊回标签前删掉 ghost；分支标签（`if` / `choose` / `when` / `otherwise`）与叶子标签（`include` / `bind` / `selectKey`）不贡献 ghost；缺少属性不补 token。
+4. **前缀覆盖回插**：`<where>` 剥离开头 `AND` / `OR`，`<trim prefixOverrides>` 剥离配置列表，平台看到合法 SQL 后把原始关键字插回第一条内容前（同列同行）；`Reinsert` 记录锚点哨兵与原始 token。
+5. **标签焊接**：`weld` 校验哨兵清单后删 ghost、还原 XML 实体（`&lt;` / `&gt;` / `&amp;` 按字符来源）、还原 `#{}` / `${}` 占位符与链式实体（`&amp;&lt;`），再按平台给哨兵的列焊回标签：独立行标签落该列，嵌套容器按 `root 列 + depth × XML 缩进单位` 对齐，闭合标签对齐开标签；与 SQL 同行的哨兵保持 inline 不拆行。CDATA / XML 注释续行按源字节原样保留（sentinel 防 `applyBaseIndent` 挪动）；`<selectKey>` 作为不透明叶子随外层整句移动，焊回后再用同一整句平台路径排版其内层 SQL（避免无分号双语句送进平台）。
+6. **XML Layer 布局与 SQL 源文本分离**：`composeLayoutBody` 递归对齐 source / target `SideNode` 树，取 XML Layer 标签布局与源 SQL 文本，避免 XML Layer 对单行长 SQL 的 margin 回绕污染整句排版；多行标签换行后的续行由 XML Layer 统一按目标标签布局对齐，保证首遍与后续遍收敛（fixture #68 实测）。
+7. **兜底（ticket #67，`OWN_RULE_FALLBACK`）**：整句不可用或被拒绝时，仅触发语句退回 0.4.2 自有规则（§7.2–§7.10 的语句网格 + Boundary Tag 对齐，仍只处理含 join 语句）。触发条件：SQL 支持 / formatter 不可用（`Unavailable` / `ENGINE_NOT_WHOLE_STATEMENT` / `ENGINE_THREW`）、哨兵丢失 / 重复 / 乱序（`MARKER_INVENTORY`）、ghost 丢失（`GHOST_TOKEN_LOST`）、输出与送入文本逐字节相同（`OUTPUT_UNCHANGED`）、不支持的 body（`UNSUPPORTED_BODY`）。兜底只作用于该语句，同文件其他语句仍走主路径。
+8. **还原失败（`RestoreFailed` → `ISLAND_PRESERVED`）**：占位符 / 实体 / 链式实体 / 前缀覆盖回插失败时保留该语句 XML slice 原样，记 `BACKFILL_MISMATCH`，**不进入**旧规则兜底。
+9. **可观测**：`PureSqlStatementFormatter` 增 `statementOutcomeSink`，每条语句报告 `PLATFORM_WHOLE_STATEMENT` / `OWN_RULE_FALLBACK(reason)` / `ISLAND_PRESERVED(reason)`。
+10. **兜底边界**：§7.2–§7.10 中「网格是主路径」「Boundary Tag 跟随网格」的所有条款仅作为兜底规则保留；主路径不再读 XML Layer 给出的标签列，也不再调用 `StatementLayoutNormalizer` / `BoundaryTagAligner` 决定主路径结果。
+
+### 8.3 测试与收口
+
+- 纯测 `sql/PlatformStatementLayoutTest`（15 例）：哨兵编码 / 唯一 / 命名空间退避、哨兵丢失重复乱序与输出未变拒绝、ghost 覆盖、缺属性、ghost 丢失、前缀覆盖剥离 / 回插 / 回插失败、嵌套列与 inline 标记、CDATA / 注释续行、占位符 / 实体 / 链式实体往返及失败、`selectKey` 叶子与未知标签拒绝、canonical base。
+- 纯测 `sql/WholeStatementLayoutPathTest`（6 例）：unavailable / marker 破坏 / 输出未变三触发兜底并与旧路径逐字节比较、兄弟语句隔离、占位符还原失败保留 XML slice 不进兜底、主路径 sink。
+- 平台测 `dynamic/WholeStatementPlatformTest`（8 例）：无 join 单表、派生表 `<where>/<if>/<foreach>` 列、ghost `<set>/<trim>/<foreach>`、全部 Statement Element（含 `<selectKey>`）、不可用 formatter / 哨兵破坏 / 输出未变三种兜底与旧路径比较、占位符还原失败。
+- 平台测 `dynamic/SelectOrdQueryDaoExtFixturePlatformTest`：`fixtures/select-ord-query-dao-ext/input.xml` 为改动前完整 mapper XML；期望值由 XML-only 层 + 平台 SQL 直排 + 标签焊接在运行时逐轮生成至固定点，不手写金标；逐字节相等、token / 属性守恒、多遍幂等。
+- 受新主路径影响的 0.4.x 网格相关 SQL-layer golden 重新生成（`where-tail-join-grid`、`dynamic-where-tail-derived-table`、`dynamic-include-derived-table`、`mbc-coexistence-basic`、`sql-fragment-column-list`、`sql-fragment-where-fallback` 等动态 / MBC / SQL fragment 共 25 份），多遍稳定断言保留；`SqlIndentUnitPlatformTest` / `WhereTailJoinGridTest` / `TailDerivedTableRegressionTest` 按平台实际列与新路径更新，旧规则列断言只保留在兜底场景。
+- 文档：`GLOSSARY.md` 新增整句平台排版 / Boundary Tag 哨兵 / 幽灵片段 / 前缀覆盖回插 / 整句兜底词条，并把语句网格 / Boundary Tag 对齐标注为兜底；`docs/usage.md` 同步说明；版本 `gradle.properties` 0.5.0，`plugin.xml` 与 `build.gradle.kts` 的 change-notes 同步 0.5.0。
+- 全量（0.5.0）：IC 全绿；IU 475 例中只剩 #54 既有两红（`UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`）。

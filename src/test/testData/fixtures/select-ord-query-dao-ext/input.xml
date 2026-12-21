@@ -1,0 +1,190 @@
+<?xml version = "1.0" encoding = "UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//koca-jdbc-mybatis//DTD Mapper" "koca-jdbc-mybatis-mapper.dtd">
+<mapper namespace = "com.szkingdom.oms.assist.qry.dao.OrdQueryDao" >
+    <select id = "selectOrdQueryDaoExt" parameterType = "com.szkingdom.oms.assist.qry.base.req.OrdQueryReq"
+            resultType = "com.szkingdom.oms.assist.qry.base.resp.OrdQueryResp" >
+        select distinct m.node_id as root_node,m.sub_node_id as node,
+        DB_IF_NULL(m.td_ord_qty, 0) + DB_IF_NULL(m.total_ord_qty, 0)
+            - DB_IF_NULL(m.td_match_qty, 0) - DB_IF_NULL(m.total_match_qty, 0) as hang_qty,
+        m.algor_run_status,
+        m.ins_sno,m.ins_mod_sno,m.product_id,m.project_id,m.comb_id,
+        m.product_name,m.mkt_code,m.scr_code,m.scr_name,m.scr_type,m.project_name,m.comb_name,
+        m.bsflag,m.ins_price,m.price_limit_type,m.ins_target_type,
+        m.ins_scr_ctrl_type,m.sys_quote_id,m.target_value,m.ins_qty,m.agent_director_name,
+        m.ins_amt,m.td_ord_qty,m.td_ord_amt,m.total_ord_qty,m.ins_direct_oper_name,
+        m.total_ord_amt,m.td_match_qty,m.td_match_amt,m.total_match_qty,m.exe_desc,
+        m.total_match_amt,m.ins_type,m.pause_status,m.remark, m.ins_scr_sno,m.ins_trd_status,m.read_status,m.ins_name,m.inner_ins_call_sno,
+        m.ins_status,m.fnc_tool_class,m.trd_position_direct,m.trd_position_type,m.dispatch_oper_name,m.call_channel,
+        m.ord_finish_status,m.match_finish_status,m.busi_class_code,m.exe_oper_name,m.ins_date,m.ins_src,m.fst_deliv_mtd,m.fst_deliv_date,m.due_deliv_mtd,m.due_deliv_date,
+        m.ins_valid_begindate,m.ins_valid_enddate,m.ins_valid_begin_time,m.ins_valid_end_time,m.clear_spd,m.due_yld,m.rival_name,m.rival_id,m.bb_days,
+        m.ins_time,m.dispatch_time,m.secuid,m.ctdn_seat_no,m.dispatch_date,m.claim_sno,m.claim_amt,m.claim_qty,m.claim_oper,m.avgordprice,m.match_avgprice,
+        m.exe_grp, m.ins_oper_id, m.exe_oper exe_oper_id, m.price_unit, m.algord_unord_part, m.dispatch_oper_id, m.has_dispatch
+        from (select g.node_id,g.sub_node_id,a.ins_sno,a.ins_mod_sno,a.ins_target_type,i.ins_scr_ctrl_type,a.sys_quote_id,a.ins_type,
+        a.pause_status,a.ins_status,a.busi_class_code,a.exe_oper_name,a.agent_director_name,a.ins_direct_oper_name,a.call_channel,
+        g.ord_finish_status, g.match_finish_status,g.product_name,a.scr_num,g.project_name,g.comb_name,
+        g.ins_price, g.price_limit_type,g.mkt_code, g.scr_code, g.scr_name, g.scr_type, g.bsflag,
+        case when i.ins_scr_ctrl_type  =  '2' then g.ins_qty else g.ins_amt end target_value,
+        g.ins_qty, g.ins_amt, g.td_ord_qty, g.td_ord_amt,g.product_id,g.project_id,g.comb_id,
+        g.total_ord_qty, g.total_ord_amt, g.td_match_qty, g.td_match_amt,g.ins_scr_sno,
+        g.total_match_qty, g.total_match_amt, g.fnc_tool_class, g.trd_position_direct,
+        g.trd_position_type,a.ins_date,a.ins_src,a.dispatch_oper_name,a.remark,a.exe_desc,a.ins_trd_status,
+        a.ins_valid_begindate,a.ins_valid_enddate,a.ins_valid_begin_time,a.ins_valid_end_time,a.read_status,a.ins_name,a.inner_ins_call_sno,
+        a.ins_time,a.dispatch_time,g.secuid,g.ctdn_seat_no,a.dispatch_date,i.due_deliv_mtd,i.due_deliv_date,
+        i.claim_sno,i.claim_amt,i.claim_qty,i.claim_oper,g.clear_spd,i.due_yld,i.rival_name,i.rival_id,i.fst_deliv_mtd,i.fst_deliv_date,i.bb_days,i.exec_yld,
+        g.avgordprice,g.match_avgprice,i.exe_grp, a.ins_oper ins_oper_id, i.exe_oper, i.price_unit, i.dispatch_oper_id, i.has_dispatch, i.algord_unord_part,
+        c.sett_status, c.data_src_desc, algor.algor_run_status
+        from oms_instruction a
+        left join oms_instrstksum g
+        on a.ins_sno  =  g.ins_sno
+        and a.ins_mod_sno  =  g.ins_mod_sno
+        and a.ins_date  =  g.ins_date
+        <include refid="insAlgorRunStatusJoin"/>
+        left join (select ins_sno, ins_date, max(sett_status) sett_status, max(data_src) data_src, max(data_src_desc) data_src_desc from oms_out_sett_record group by ins_sno, ins_date) c
+        on a.ins_sno  =  c.ins_sno
+        and a.ins_date  =  c.ins_date
+        and c.data_src = '1'
+        inner join oms_insqryparam n on a.ins_sno  =  n.ins_sno and a.ins_mod_sno  =  n.ins_mod_sno and a.ins_date  =  n.ins_date
+        inner join (
+            select
+                h.ins_sno, h.ins_mod_sno, h.ins_date, product_id, project_id, comb_id,h.rival_name,
+                case when count(distinct h.ins_scr_ctrl_type) > 1 then '-1' else max(h.ins_scr_ctrl_type) end as ins_scr_ctrl_type,
+                case when count(distinct h.single_limit_qty) > 1 then -1 else max(h.single_limit_qty) end as single_limit_qty,
+                case when count(distinct h.due_deliv_mtd) > 1 then '-1' else max(h.due_deliv_mtd) end as due_deliv_mtd,
+                case when count(distinct h.due_deliv_date) > 1 then -1 else max(h.due_deliv_date) end as due_deliv_date,
+                case when count(distinct h.due_yld) > 1 then -1 else max(h.due_yld) end as due_yld,
+                case when count(distinct h.exec_yld) > 1 then -1 else max(h.exec_yld) end as exec_yld,
+                case when count(distinct h.rival_id) > 1 then -1 else max(h.rival_id) end as rival_id,
+                case when count(distinct h.fst_deliv_mtd) > 1 then '-1' else max(h.fst_deliv_mtd) end as fst_deliv_mtd,
+                case when count(distinct h.fst_deliv_date) > 1 then -1 else max(h.fst_deliv_date) end as fst_deliv_date,
+                case when count(distinct h.bb_days) > 1 then -1 else max(h.bb_days) end as bb_days,
+                case when count(distinct h.exe_grp) > 1 then -1 else max(h.exe_grp) end as exe_grp,
+                case when count(distinct h.exe_oper) > 1 then -1 else max(h.exe_oper) end as exe_oper,
+                case when count(distinct h.price_unit) > 1 then -1 else max(h.price_unit) end as price_unit,
+                case when count(distinct h.algord_unord_part) > 1 then -1 else max(h.algord_unord_part) end as algord_unord_part,
+                case when count(distinct h.dispatch_oper_id) > 1 then -1 else max(h.dispatch_oper_id) end as dispatch_oper_id,
+                max(case when DB_IF_NULL(h.dispatch_oper_id, 0) &lt;&gt; 0 then 1 else 0 end) as has_dispatch,
+                case when count(distinct b.claim_sno) > 1 then -1 else max(b.claim_sno) end as claim_sno,
+                case when count(distinct b.claim_amt) > 1 then -1 else max(b.claim_amt) end as claim_amt,
+                case when count(distinct b.claim_qty) > 1 then -1 else max(b.claim_qty) end as claim_qty,
+                case when count(distinct b.claim_oper) > 1 then -1 else max(b.claim_oper) end as claim_oper
+            from oms_instructstock h
+            left join oms_inq_ins_claim b
+            on h.ins_sno = b.ins_sno and h.ins_mod_sno = b.ins_mod_sno and h.ins_date = b.ins_date and
+            h.ins_scr_sno = b.ins_scr_sno and b.claim_oper = #{userId, jdbcType = INTEGER}
+        <where>
+            <if test = "mktCode  !=  null and mktCode  != ''" >
+                and h.mkt_code  =  #{mktCode,jdbcType = VARCHAR}
+            </if>
+            <if test = "filterOverseaIns  !=  null and filterOverseaIns  == '0'.toString()" >
+                and h.mkt_code not in ('005','119','122')
+            </if>
+            <if test = "scrCode  !=  null and scrCode  != ''" >
+                and h.scr_code in
+                <foreach item = "scrCodeList" index = "index" collection = "scrCodeList" open = "(" separator = "," close = ")" >
+                    #{scrCodeList}
+                </foreach>
+            </if>
+            <if test = "bsflagList != null and bsflagList.length > 0" >
+                and h.bsflag  in
+                <foreach item = "bsflagList" index = "index" collection = "bsflagList" open = "(" separator = "," close = ")" >
+                    #{bsflagList}
+                </foreach>
+            </if>
+        </where>
+            group by h.ins_sno, h.ins_mod_sno, h.ins_date, product_id, project_id, comb_id, h.rival_name
+        ) i on a.ins_sno  =  i.ins_sno and a.ins_mod_sno  =  i.ins_mod_sno and a.ins_date  =  i.ins_date
+        <where>
+            <trim prefix="(" suffix=")" prefixOverrides="or">
+            <if test = "insStatus  !=  null and insStatus  !=  ''" >
+                or a.ins_status = #{insStatus}
+            </if>
+            <if test = "insModStatus  !=  null and insModStatus  !=  ''" >
+                or a.ins_status = #{insModStatus}
+            </if>
+            <if test = "insSuspendStatus  !=  null and insSuspendStatus  !=  ''" >
+                or a.ins_status = #{insSuspendStatus}
+            </if>
+                <if test = "ordFinishStatus  !=  null and ordFinishStatus  !=  ''" >
+                    or g.ord_finish_status  in
+                    <foreach item = "ordFinishStatusList" index = "index" collection = "ordFinishStatusList" open = "(" separator = "," close = ")" >
+                        #{ordFinishStatusList}
+                    </foreach>
+                </if>
+
+            <if test = "matchFinishStatus  !=  null and matchFinishStatus  !=  ''" >
+                or g.match_finish_status  =  #{matchFinishStatus,jdbcType = VARCHAR}
+            </if>
+
+            <if test = "canOrdStatus  !=  null and canOrdStatus  !=  ''" >
+                or (a.ins_status = '1' and g.ord_finish_status in ('1','2') and g.match_finish_status in ('1','2'))
+            </if>
+            </trim>
+            <if test = "insTrdStatus  !=  null and insTrdStatus  !=  ''" >
+                and a.ins_trd_status = #{insTrdStatus}
+            </if>
+            <if test = "productIdList != null and productIdList.length > 0" >
+                and g.product_id  in
+                <foreach item = "productIdList" index = "index" collection = "productIdList" open = "(" separator = "," close = ")" >
+                    #{productIdList}
+                </foreach>
+            </if>
+            <if test = "projectIdList != null and projectIdList.length > 0" >
+                and g.project_id  in
+                <foreach item = "projectId" index = "index" collection = "projectIdList" open = "(" separator = "," close = ")" >
+                    #{projectId}
+                </foreach>
+            </if>
+            <if test = "mktCodeList != null and mktCodeList.length > 0" >
+                and g.mkt_code  in
+                <foreach item = "mktCode" index = "index" collection = "mktCodeList" open = "(" separator = "," close = ")" >
+                    #{mktCode}
+                </foreach>
+            </if>
+            <if test = "insSno !=  null and insSno  !=  ''" >
+                <bind name="insSno" value=" '%'+insSno+'%' "/>
+                and a.ins_sno  like #{insSno}
+            </if>
+            <if test = "insModSno  !=  null" >
+                and a.ins_mod_sno  =  #{insModSno,jdbcType = INTEGER}
+            </if>
+            <if test = "exeOper  !=  null and exeOper  !=  0" >
+                and (i.exe_oper = #{exeOper}
+                or i.exe_grp = (select tmp.grp_id
+                from oms_dispatch_group_detail tmp
+                where user_id = #{exeOper} and tmp.grp_id = i.exe_grp and tmp.grp_id != 0 )
+                or (#{exeOper} in (select distinct user_id from oms_dispatch_group_detail tmp1 where tmp1.grp_id in
+                (select tmp2.grp_id from oms_dispatch_group_detail tmp2
+                where tmp2.user_id = i.exe_oper)) and i.EXE_GRP = 0))
+            </if>
+
+            <if test = "qryScope != null and qryScope != '' and qryScope == 0" >
+                and i.exe_oper = #{exeOper}
+            </if>
+
+            <if test = "busiClassCodeList  !=  null and busiClassCodeList.length  >  0" >
+                and a.busi_class_code in
+                <foreach item = "busiClassCode" index = "index" collection = "busiClassCodeList" open = "(" separator = "," close = ")" >
+                    #{busiClassCode}
+                </foreach>
+            </if>
+            <!-- 不勾选已修改, 则默认不查已修改 -->
+            <if test = "insModStatus  ==  null or insModStatus  ==  ''" >
+                and a.ins_status != '2'
+            </if>
+            <!-- 只查已委托时, 需要过滤掉已成交的 -->
+            <if test = "execStatusSet  !=  null and execStatusSet  !=  '' and ordFinishStatus  == '3' and matchFinishStatus  !=  '3'" >
+                and g.match_finish_status != '3'
+            </if>
+            <if test="filterAlgorIns != null and filterAlgorIns == '1'.toString()">
+                and a.algor_model_id = 0
+            </if>
+            and a.dispatch_status in ('1','3','5')
+            <!-- 审批未通过的不查询 -->
+            and a.risk_approve_status in ('2','3')
+            and a.flow_approve_status in ('2','3')
+            <!-- 指令执行界面只显示A8的指令  -->
+            and a.call_channel not like '%2%'
+        </where>
+        ) m order by m.ins_sno desc
+    </select>
+</mapper>

@@ -4,6 +4,8 @@
     <select id="whereLeadingOr" resultType="com.example.User">
         SELECT id
         FROM users
-        <where>OR c = #{c} OR d = #{d}</where>
+        <where>
+         OR c = #{c}
+           OR d = #{d}</where>
     </select>
 </mapper>

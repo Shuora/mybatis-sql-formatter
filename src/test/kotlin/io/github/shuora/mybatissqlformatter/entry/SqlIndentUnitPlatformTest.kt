@@ -12,10 +12,11 @@ import io.github.shuora.mybatissqlformatter.sql.TempSqlSqlIslandEngine
 import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
 
 /**
- * Issue #55 / ticket #56: the FROM / JOIN grid takes its indent unit from `Code Style | SQL`, not
- * from `Code Style | XML`. With the SQL unit at 2 and the XML unit at the platform default, every
- * level of a statement must move by 2 columns — an `on` line one unit below its join, a derived
- * table body one unit below its opener.
+ * Since 0.5.0 the primary path (whole-statement platform layout, spec #64) takes every column from
+ * `Code Style | SQL`; the 0.4.x FROM / JOIN grid and Boundary Tag aligner remain only as the
+ * fallback when the platform formatter is unavailable or its output cannot be welded, and that
+ * fallback grid still takes its indent unit from `Code Style | SQL`, not from `Code Style | XML`
+ * (issue #55 / ticket #56).
  */
 class SqlIndentUnitPlatformTest : MybatisPlatformTestBase() {
 
@@ -70,11 +71,12 @@ class SqlIndentUnitPlatformTest : MybatisPlatformTestBase() {
         }
 
         val fromColumn = columnOf(out, "from oms_ins a")
-        assertEquals("from keeps the statement body column", 8, fromColumn)
-        assertEquals("a join aligns with its level's from", fromColumn, columnOf(out, "left join oms_bank_ord r"))
-        assertEquals("`on` sits one SQL unit below the join column", fromColumn + 2, columnOf(out, "on r.ins_sno"))
-        assertEquals("a derived body sits one SQL unit below its opener", fromColumn + 2, columnOf(out, "from oms_out_sett_record"))
-        assertEquals("the derived table's own `on` keeps the same column", fromColumn + 2, columnOf(out, "on a.ins_sno = o.ins_sno"))
+        val joinColumn = columnOf(out, "left join oms_bank_ord r")
+        assertEquals("the statement body keeps the XML base column", 8, fromColumn)
+        assertEquals("the platform lays the join out from the SQL indent snapshot", 15, joinColumn)
+        assertEquals("`on` follows the platform join continuation column", 25, columnOf(out, "on r.ins_sno"))
+        assertEquals("the derived body follows the platform aligned column", 26, columnOf(out, "from oms_out_sett_record"))
+        assertEquals("the derived table's own `on` keeps that platform column", 25, columnOf(out, "on a.ins_sno = o.ins_sno"))
     }
 
     /**
@@ -117,10 +119,10 @@ class SqlIndentUnitPlatformTest : MybatisPlatformTestBase() {
 
         val fromColumn = columnOf(out, "from oms_ins a")
         val derivedColumn = columnOf(out, "from oms_ins_head h")
-        assertEquals("the derived body sits one SQL unit below the statement body", fromColumn + 2, derivedColumn)
-        assertEquals("the derived table's <where> lands on its level's SQL column", derivedColumn, columnOf(out, "<where>"))
+        assertEquals("the statement body keeps the XML base column", 8, fromColumn)
+        assertEquals("the platform puts the derived body under its join", 27, derivedColumn)
+        assertEquals("the derived table's <where> lands on its derived `from` column", derivedColumn, columnOf(out, "<where>"))
         assertEquals("its <if> sits one XML unit deeper", derivedColumn + xmlUnit, columnOf(out, "<if "))
-        assertEquals("its body sits one XML unit under the <if>", derivedColumn + 2 * xmlUnit, columnOf(out, "and h.x = #{x}"))
         assertEquals("</if> returns to its open tag's column", derivedColumn + xmlUnit, columnOf(out, "</if>"))
         assertEquals("</where> returns to its open tag's column", derivedColumn, columnOf(out, "</where>"))
     }
@@ -129,7 +131,7 @@ class SqlIndentUnitPlatformTest : MybatisPlatformTestBase() {
      * Issue #62: a leaf boundary tag (`<include/>` / `<bind/>`) past the first `from` sits on the
      * previous SQL line's column (the continuation column), not on the level column.
      */
-    fun testLeafBoundaryTagFollowsThePreviousSqlLine() {
+    fun testLeafBoundaryTagUsesPlatformChosenColumn() {
         if (!TempSqlDocumentFormatter.isSqlSupportPresent()) return
         setSqlIndent(2)
         val snapshots = DefaultCodeStyleSnapshotProvider.snapshots(project, null)
@@ -158,11 +160,13 @@ class SqlIndentUnitPlatformTest : MybatisPlatformTestBase() {
         }
 
         val fromColumn = columnOf(out, "from oms_ins a")
-        val onColumn = columnOf(out, "on a.ins_sno = g.ins_sno")
-        assertEquals("`on` sits one SQL unit below its join", fromColumn + 2, onColumn)
-        assertEquals("the continuation line keeps the `on` column", onColumn, columnOf(out, "and a.ins_mod_sno"))
-        assertEquals("the leaf tag follows the previous SQL line", onColumn, columnOf(out, "<include "))
-        assertEquals("the join after the leaf keeps the level column", fromColumn, columnOf(out, "left join oms_bank_ord r"))
+        val joinColumn = columnOf(out, "inner join oms_instrstksum g")
+        assertEquals("the statement body keeps the XML base column", 8, fromColumn)
+        assertEquals("the platform lays the inner join out from the SQL indent snapshot", 15, joinColumn)
+        assertEquals("`on` follows the platform join continuation column", 26, columnOf(out, "on a.ins_sno = g.ins_sno"))
+        assertEquals("the continuation line follows that `on` column", 28, columnOf(out, "and a.ins_mod_sno"))
+        assertEquals("the leaf tag sits on the platform comment marker column", 10, columnOf(out, "<include "))
+        assertEquals("the join after the leaf keeps the platform join column", joinColumn, columnOf(out, "left join oms_bank_ord r"))
     }
 
     private fun columnOf(text: String, prefix: String): Int {

@@ -14,7 +14,7 @@
 
 | 方式 | 命令 | 产物 / 结果 |
 | --- | --- | --- |
-| 打包插件 | `./gradlew buildPlugin` | `build/distributions/mybatis-sql-formatter-0.4.0.zip`（zip 内仅 `lib/mybatis-sql-formatter-0.4.0.jar`，不捆绑第三方库） |
+| 打包插件 | `./gradlew buildPlugin` | `build/distributions/mybatis-sql-formatter-0.5.0.zip`（zip 内仅 `lib/mybatis-sql-formatter-0.5.0.jar`，不捆绑第三方库） |
 | 磁盘安装 | IDEA `Settings | Plugins` → 齿轮 ⚙ → **Install Plugin from Disk...** | 选择上述 zip，重启 IDE 生效 |
 | 开发预览 | `./gradlew runIde` | 启动装载本插件的临时 IDEA 实例；不影响日常工作 IDE 的配置与插件 |
 
@@ -22,7 +22,7 @@
 
 ### 1.2 尚未覆盖的发布环节
 
-当前 `0.4.0` 是开发构建：未执行 Marketplace 实际上传、审核与兼容性声明页检查；未执行插件签名（`signPlugin` 不在 `verifyPlugin` 依赖链上）；未验证 2026.2 之外的平台版本（`sinceBuild=262` 是声明，更早构建不在支持范围，2026.3+ 未测）。来源：[plugin-verification.md](research/plugin-verification.md) §7、§9。
+当前 `0.5.0` 是开发构建：未执行 Marketplace 实际上传、审核与兼容性声明页检查；未执行插件签名（`signPlugin` 不在 `verifyPlugin` 依赖链上）；未验证 2026.2 之外的平台版本（`sinceBuild=262` 是声明，更早构建不在支持范围，2026.3+ 未测）。来源：[plugin-verification.md](research/plugin-verification.md) §7、§9。
 
 ## 2. 触发条件与识别规则
 
@@ -56,8 +56,8 @@
 
 - SQL 方言解析优先级：**per-file mapping → 上级目录 mapping → 项目缺省方言 → `Generic`**；空白名称按未配置处理；取不到配置时回退 `Generic`，不报错。
 - 快照在每次格式化的边界层读取；纯格式化 seam 不直接读 Project / Code Style（[ADR-0004](adr/0004-test-seams.md)）。
-- **FROM/JOIN 网格（0.4.0 起由插件自己排版，不再继承引擎的参差输出；0.4.1 起跟随 SQL 缩进）**：每层的列 = 语句基列 + `Code Style | SQL` 的缩进宽度 × 括号深度。所以语句层的 `from` 与所有 `join` / `left join` / `inner join` 同列；`on` 比它所属的 join 深一级；派生表体比它的 `left join` 深一级，`)` 回到开括号那一层；派生表再套派生表时每层各 +1 级。缩进宽度只读 SQL 的，XML 的缩进宽度不参与（SQL 上读不到时才回落到 XML 的值）。换行完全交给引擎：内联的 `on` 不会被拆行，超长 join 行也不会被按右边界折断；函数名与 `(` 之间去空格（`max (` → `max(`，字符串字面量与 `insert into t (` 这类语句语法不动）。只有含 join 的语句套网格，单表语句只做函数空格。归一化只改前导空白，token / 占位符 / 标签字节都不动（[ADR-0025](adr/0025-statement-level-engine-unit.md) §7.9、实测 [issue-58-statement-layout.md](research/issue-58-statement-layout.md)）。
-- **XML 标签跟随网格（0.4.2 起）**：含 join 且走了网格的语句，第一条 `from` 之后的顶层 Boundary Tag 当成 SQL 流里的一行来取列，整棵子树随它平移。容器类（`<where>` / `<set>` / `<trim>` / `<choose>` / `<if>` / `<foreach>` / `<when>` / `<otherwise>`）落层列 = 语句基列 + SQL 缩进宽度 × 当前括号深度（与同层 `from` / join 同列）；叶子类（`<include>` / `<bind>`）跟上一行 SQL 的列；内部标签、注释、SQL 正文、闭合标签整体平移，相对列不变，每级宽度读 `Code Style | XML`；与 SQL 同行的标签不拆行，`select` 列表（首 `from` 前）的标签、单表语句、顶层注释不动（[ADR-0025](adr/0025-statement-level-engine-unit.md) §7.10）。
+- **整句平台排版（0.5.0 起主路径）**：一条 Statement Element（`<select>` / `<insert>` / `<update>` / `<delete>` / `<sql>`，含无 join 单表语句）的 body 作为整条语句送进平台 SQL formatter（`Code Style | SQL`），平台决定整句换行与列；插件只把边界标签按平台给哨兵的列焊回去，不再自造 FROM/JOIN 网格，也不用 XML Layer 的标签列。边界标签先替换成唯一块注释哨兵（原文已有同形注释时自动退避命名空间）；`<where>` / `<set>` / `<trim prefix suffix>` / `<foreach open close>` 会临时贡献对应的真实 SQL 子句 token（幽灵片段），平台排完后再删除；`<where>` / `<trim prefixOverrides>` 剥离的前导 `AND` / `OR` / 自定义前缀在排版后原样插回；CDATA / 注释 / `<selectKey>` 等保持不透明，`<selectKey>` 内 SQL 随后用同一整句路径排版（[ADR-0025](adr/0025-statement-level-engine-unit.md) §8）。
+- **整句兜底（0.5.0 起，仅失败时）**：SQL 支持不可用 / formatter 不可用、标签哨兵丢失 / 重复 / 乱序、或平台输出与送入文本逐字节相同，则**仅该条语句**退回 0.4.2 自有规则：含 join 的语句套 FROM/JOIN 网格（每层列 = 语句基列 + SQL 缩进宽度 × 括号深度，`from` 与同层 join 同列，`on` 深一级，派生表体深一级、`)` 回落），并让第一条 `from` 之后的顶层 Boundary Tag 跟随该网格（容器类落层列，叶子类跟上一行 SQL 列，子树整体平移；每级宽度读 `Code Style | XML`）。单表语句不走网格。占位符 / 实体 / 前缀覆盖回插失败时保留该语句 XML slice 原样并记失败，不走兜底。
 - 守恒项：SQL 占位符 `#{}` / `${}`、OGNL 表达式、标签名、每个属性名与属性值、XML 实体、DOCTYPE 均字节守恒；SQL 词文本由 token-anchored backfill 锚定回原始位置（[ADR-0006](adr/0006-token-anchored-backfill.md)、[ADR-0015](adr/0015-placeholder-preservation.md)）。
 
 ## 4. 选区行为
@@ -68,15 +68,16 @@
 
 | 范围 | 本版本行为 | 依据 / 测试指向 |
 | --- | --- | --- |
-| 整文件 Mapper XML 排版 | XML Layer 整文件布局，SQL Island 作为 token 保留 | [ADR-0009](adr/0009-xml-layer.md)、`WholeFileCombinationTest` / `WholeFileCombinationPlatformTest` |
-| 纯 SQL 语句岛 | 无 Boundary Tag 的语句 body 进入 SQL 引擎按单条语句排版 | [ADR-0010](adr/0010-sql-layer.md)、`PureSqlStatementFormatterTest` / `PureSqlStatementFormatterPlatformTest` |
-| `<if>` | body 作为一个 SQL 岛；`test` 属性字节原样 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-if-where-foreach` 等 |
-| `<where>` | body 作为一个 SQL 岛；前置 AND/OR 连接词不被剥离，连接词 token 锚定在原位 | [ADR-0016](adr/0016-dynamic-statement-islands.md) |
-| `<foreach>` | `collection` / `item` / `index` / `separator` / `open` / `close` 属性字节原样；`separator` 只存在于属性值，不进入 SQL 引擎 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-foreach-*` |
-| `<set>` | body 作为一个 SQL 岛；前导 / 尾随逗号锚定原位；插件不模拟 MyBatis 运行时的逗号剥离 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-set-*` |
-| `<trim>` | `prefix` / `suffix` / `prefixOverrides` / `suffixOverrides` 属性值字节原样；trim 包装不计算运行时前缀 / 后缀 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-trim-*` |
-| `<choose>/<when>/<otherwise>` | `<choose>` 只分组分支、自身不持有 SQL 岛；`<when>` 的 `test` 属性原样，分支 body 是一个 SQL 岛；空 `<otherwise>` 原样保留，不展开也不折叠 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-choose-*` |
-| `<selectKey>` | 内部作为独立嵌套 SQL 语句，走自己的语句 body 管线与 fail-safe 中止；`order` / `keyProperty` / `keyColumn` / `resultType` / `statementType` / `databaseId` 属性字节原样 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-selectkey-*` |
+| 整文件 Mapper XML 排版 | XML Layer 整文件布局，随后每条 Statement Element 走整句平台排版（失败才按语句兜底） | [ADR-0023](adr/0023-xml-authoritative-layout-and-layer-reversal.md)、[ADR-0025](adr/0025-statement-level-engine-unit.md) §8、`WholeFileCombinationTest` / `WholeFileCombinationPlatformTest` |
+| Statement Element（含无 join 单表） | `<select>` / `<insert>` / `<update>` / `<delete>` / `<sql>` 整句送平台 SQL formatter，标签以哨兵焊接；`<selectKey>` 内 SQL 同路径排版 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、`WholeStatementPlatformTest`、`SelectOrdQueryDaoExtFixturePlatformTest` |
+| 纯 SQL 语句岛 | 无 Boundary Tag 的语句 body 进入整句平台排版，而非逐岛拼接 | [ADR-0010](adr/0010-sql-layer.md)、[ADR-0025](adr/0025-statement-level-engine-unit.md) §8、`PureSqlStatementFormatterTest` / `PureSqlStatementFormatterPlatformTest` |
+| `<if>` | 哨兵占位，body 随整句进平台排版；`test` 属性字节原样 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-if-where-foreach` 等 |
+| `<where>` | 幽灵片段贡献 `where` 并剥离首条 `AND` / `OR`，排版后回插；标签按平台给哨兵的列落位 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、`PlatformStatementLayoutTest`、golden `dynamic-where-*` |
+| `<foreach>` | `open` / `close` 作为幽灵片段进入排版，`separator` 仅属性值；`collection` / `item` / `index` 属性字节原样 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-foreach-*` |
+| `<set>` | 幽灵片段贡献 `set`；body 随整句排版，前导 / 尾随逗号锚定原位；插件不模拟 MyBatis 运行时的逗号剥离 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-set-*` |
+| `<trim>` | `prefix` / `suffix` 作为幽灵片段，`prefixOverrides` 剥离并在排版后回插；所有属性值字节原样 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-trim-*` |
+| `<choose>/<when>/<otherwise>` | 分支标签以哨兵占位、不贡献幽灵片段；`<when>` 的 `test` 属性原样，空 `<otherwise>` 原样保留，不展开也不折叠 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-choose-*` |
+| `<selectKey>` | 外层整句将它作为不透明叶子随句移动，焊回后再用同一整句平台路径排版其内部 SQL；所有属性字节原样 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-selectkey-*` |
 | `<include>` + `<property>` | 不透明引用：标签、`<property>` 子元素与所有属性值原样复制；`refid` 不解析，被引用的 `<sql>` 片段或其它 Mapper 文件不被读取、不内联 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-include-*` |
 | CDATA（闭合） | 整体作为 OpaquePart 原样复制；内部 SQL 不进入 SQL 引擎，内部字节不重排 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-cdata-*` |
 | 实体 / DOCTYPE 往返 | 双层转义实体、DOCTYPE 声明往返安全 | `EntitiesCdataDoctypeRoundtripTest`、`EntityPreservationTest` / `EntityPreservationPlatformTest` |
@@ -237,8 +238,8 @@ Gradle 属性（MBC 测试挂载，仅测试运行时生效）：
 
 产物与报告路径：
 
-- 插件 zip：`build/distributions/mybatis-sql-formatter-0.4.0.zip`
-- Verifier 报告：`build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html` 及 `plugins/io.github.shuora.mybatissqlformatter/0.4.0/*.txt`
+- 插件 zip：`build/distributions/mybatis-sql-formatter-0.5.0.zip`
+- Verifier 报告：`build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html` 及 `plugins/io.github.shuora.mybatissqlformatter/0.5.0/*.txt`
 - 测试结果：`build/test-results/test/*.xml`
 
 测试平台约束：平台测试必须继承 `src/test/kotlin/.../platform/MybatisPlatformTestBase.kt`，不要直接继承 `BasePlatformTestCase`（IU 上会被 java 插件的 `Internal.Java` 启动 ERROR 弄挂）。

@@ -5,8 +5,11 @@
         SELECT id, name
         FROM users
         <where>
-            <if test="name != null"><![CDATA[AND user_name < #{name} AND status = 1]]></if>
-            <if test="status != null">AND status = #{status}</if>
+            <if test="name != null">
+                <![CDATA[AND user_name < #{name} AND status = 1]]>
+            </if>
+            <if test="status != null"> AND status = #{status}
+            </if>
         </where>
     </select>
 </mapper>

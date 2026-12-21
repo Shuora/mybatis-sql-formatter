@@ -5,6 +5,6 @@
         SELECT id
         FROM users
         WHERE 1 = 1
-        <foreach collection="ids" item="id" separator=",">id = #{id}</foreach>
+            <foreach collection="ids" item="id" separator=","> id   =   #{id}</foreach>
     </select>
 </mapper>

@@ -1,6 +1,7 @@
 package io.github.shuora.mybatissqlformatter.sql
 
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
+import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
 import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 import io.github.shuora.mybatissqlformatter.progress.FormatProgress
@@ -38,7 +39,22 @@ import io.github.shuora.mybatissqlformatter.xml.XmlTagScan
 class PureSqlStatementFormatter(
     private val engine: SqlIslandEngine,
     private val failureSink: FailureSink = FailureSink.NONE,
+    /**
+     * Ticket #67 observability: called once per in-scope Statement Element with the layout path
+     * actually taken — [StatementLayoutPath.PLATFORM_WHOLE_STATEMENT] or the own-rule fallback
+     * with its reason. Defaults to a no-op; tests and debug hooks inject a collector.
+     */
+    private val statementOutcomeSink: (StatementLayoutOutcome) -> Unit = {},
 ) {
+
+    /** Which path laid out one Statement Element body (spec #64 / ticket #67). */
+    enum class StatementLayoutPath { PLATFORM_WHOLE_STATEMENT, OWN_RULE_FALLBACK, ISLAND_PRESERVED }
+
+    data class StatementLayoutOutcome(
+        val path: StatementLayoutPath,
+        /** Why the statement fell back; `null` on the main path. */
+        val fallbackReason: String? = null,
+    )
 
     /** Reform one extracted Pure SQL [body] through the shared island pipeline; the caller keeps any `null`. */
     fun formatBody(body: String, style: SqlCodeStyle): String =
@@ -86,21 +102,45 @@ class PureSqlStatementFormatter(
         val targetRegions = collectRegions(xmlText)
         val scopeRanges = FormatPerfTracer.measure("SQL_SCOPE_FILTER") { resolveScopeRanges(xmlText, scope) }
 
+        progress.setPhase(PHASE_SQL_ISLANDS)
+        progress.checkCancelled()
         var segmentOffset = 0
         val plans = targetRegions.indices.map { index ->
             val target = targetRegions[index]
-            val plan = if (inScope(target, scope, scopeRanges)) {
-                alignRegion(
-                    target = target,
-                    source = sourceRegions.getOrNull(index),
-                    xmlText = xmlText,
-                    sourceText = sourceText,
-                    segmentOffset = segmentOffset,
-                )
-            } else {
+            val plan = if (!inScope(target, scope, scopeRanges) || target.selfClosing) {
                 // Out-of-scope statement: keep the XML Layer's body verbatim and offer no island
                 // to the engine. Source-region alignment by index is still positional across plans.
                 RegionPlan(target, emptyList(), null, segmentOffset)
+            } else {
+                // Spec #64 / ticket #65: the main path hands the whole statement to the platform
+                // SQL formatter between boundary-tag markers and welds the tags back at the columns
+                // the platform chose. A `null` here falls through to the 0.4.x own-rule path below.
+                val source = sourceRegions.getOrNull(index)
+                val whole = if (engine is WholeStatementSqlEngine) {
+                    formatWholeStatement(target, source, xmlText, sourceText, xmlStyle, progress)
+                } else {
+                    WholeStatementResult(null, "ENGINE_NOT_WHOLE_STATEMENT")
+                }
+                if (whole.body != null) {
+                    val path = if (whole.preserved) {
+                        StatementLayoutPath.ISLAND_PRESERVED
+                    } else {
+                        StatementLayoutPath.PLATFORM_WHOLE_STATEMENT
+                    }
+                    statementOutcomeSink(StatementLayoutOutcome(path, whole.reason))
+                    RegionPlan(target, emptyList(), null, segmentOffset, wholeBody = whole.body)
+                } else {
+                    statementOutcomeSink(
+                        StatementLayoutOutcome(StatementLayoutPath.OWN_RULE_FALLBACK, whole.reason),
+                    )
+                    alignRegion(
+                        target = target,
+                        source = source,
+                        xmlText = xmlText,
+                        sourceText = sourceText,
+                        segmentOffset = segmentOffset,
+                    )
+                }
             }
             segmentOffset += plan.segments.size
             plan
@@ -109,8 +149,6 @@ class PureSqlStatementFormatter(
         val raws = segments.map { it.sourceRaw }
         val reformed = arrayOfNulls<String?>(segments.size)
 
-        progress.setPhase(PHASE_SQL_ISLANDS)
-        progress.checkCancelled()
         // Issue #58 §7: the Base Column of each statement is resolved *before* the engine call,
         // because the statement layout normaliser needs it as the origin for the column grid.
         val bases = statementBases(plans, segments, xmlText, xmlStyle)
@@ -129,6 +167,7 @@ class PureSqlStatementFormatter(
 
                 val bodyOut = when {
                     target.selfClosing -> ""
+                    plan.wholeBody != null -> plan.wholeBody
                     plan.nodes == null -> target.body
                     else -> {
                         val rebuilt = rebuildBody(plan, segments, reformed, xmlText, xmlStyle, bases)
@@ -204,9 +243,205 @@ class PureSqlStatementFormatter(
         val segments: List<Segment>,
         val nodes: List<PlanNode>?,
         val segmentOffset: Int,
+        /** Ticket #65: body already laid out by the platform whole-statement path; segments stay empty. */
+        val wholeBody: String? = null,
     )
 
+    /**
+     * Spec #64 / ticket #65 main path: hand the whole statement body to the platform SQL formatter
+     * with every boundary tag replaced by a comment marker, then weld the tags back at the columns
+     * and line breaks the platform chose. Returns the rebuilt body (absolute columns, XML Layer
+     * boundaries), or `null` when the statement must take the 0.4.x own-rule fallback: unsupported
+     * body structure, formatter unavailable / threw, marker inventory broken, output unchanged, or
+     * an entity round-trip mismatch.
+     */
+    private class WholeStatementResult(
+        val body: String?,
+        val reason: String? = null,
+        /** True when the body is the untouched XML slice after a placeholder/entity restore failure. */
+        val preserved: Boolean = false,
+    )
+
+    private fun formatWholeStatement(
+        target: Region,
+        source: Region?,
+        xmlText: String,
+        sourceText: String,
+        xmlStyle: XmlCodeStyle,
+        progress: FormatProgress,
+    ): WholeStatementResult {
+        // Tag layout (own line vs inline, blank gaps) comes from the XML Layer's result; SQL text
+        // content comes from the statement's source body, because the XML Layer may wrap a long
+        // single-line SQL leaf at its margin. Merging the two keeps marker placement faithful to
+        // the XML layout without feeding the XML wrap artifact to the SQL formatter.
+        val layoutBody = source?.let { composeLayoutBody(it, target, sourceText, xmlText) } ?: target.body
+        val model = PlatformStatementLayout.build(layoutBody)
+            ?: return WholeStatementResult(null, "UNSUPPORTED_BODY")
+        progress.checkCancelled()
+        val outcome = try {
+            engine.formatIsland(model.engineText)
+        } catch (t: Throwable) {
+            failureSink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
+            return WholeStatementResult(null, "ENGINE_THREW")
+        }
+        if (outcome !is SqlIslandOutcome.Available) {
+            val reason = (outcome as? SqlIslandOutcome.Unavailable)?.reason ?: "ENGINE_UNAVAILABLE"
+            return WholeStatementResult(null, reason)
+        }
+        val parentIndent = lineIndentBefore(xmlText, target.openStart)
+        val baseIndent = parentIndent + xmlStyle.indentUnit()
+        val welded = when (
+            val result = PlatformStatementLayout.weld(model, outcome.formattedText, xmlStyle.tabSize, baseIndent)
+        ) {
+            is PlatformStatementLayout.WeldResult.Adopted -> result.body
+            is PlatformStatementLayout.WeldResult.Rejected -> return WholeStatementResult(null, result.reason)
+            is PlatformStatementLayout.WeldResult.RestoreFailed -> {
+                // Spec #64 / ticket #67: placeholder / entity round-trip failure keeps the island's
+                // XML slice untouched and does not drag the statement into the own-rule fallback.
+                failureSink.onFailure(
+                    FailureCategory.BACKFILL_MISMATCH,
+                    "whole-statement layout restore failed (${result.reason}); the statement is kept verbatim.",
+                )
+                return WholeStatementResult(target.body, result.reason, preserved = true)
+            }
+        }
+        return WholeStatementResult("\n" + formatNestedSelectKeys(welded, xmlStyle, progress) + "\n" + parentIndent)
+    }
+
+    /**
+     * Ticket #67: `<selectKey>` is a nested Statement Element. The outer statement carries the
+     * whole element as one opaque marker so the platform never sees two semicolon-less statements
+     * in one fragment; after the outer weld its inner SQL is laid out through the same
+     * whole-statement platform path with the final `<selectKey>` column as its parent indent.
+     */
+    private fun formatNestedSelectKeys(body: String, xmlStyle: XmlCodeStyle, progress: FormatProgress): String {
+        val out = StringBuilder(body.length + 32)
+        var cursor = 0
+        while (true) {
+            val open = Regex("""<selectKey\b""", RegexOption.IGNORE_CASE).find(body, cursor) ?: break
+            val tag = XmlTagScan.openTagAt(body, open.range.first) ?: break
+            val close = closeTagRegex(tag.name).find(body, tag.endExclusive) ?: break
+            val inner = body.substring(tag.endExclusive, close.range.first)
+            val replacement = formatNestedSelectKeyBody(body, open.range.first, inner, xmlStyle, progress)
+            out.append(body, cursor, tag.endExclusive)
+            if (replacement != null) {
+                out.append(replacement)
+            } else {
+                out.append(inner)
+            }
+            out.append(body, close.range.first, close.range.last + 1)
+            cursor = close.range.last + 1
+        }
+        if (cursor == 0) return body
+        out.append(body, cursor, body.length)
+        return out.toString()
+    }
+
+    private fun formatNestedSelectKeyBody(
+        body: String,
+        openStart: Int,
+        inner: String,
+        xmlStyle: XmlCodeStyle,
+        progress: FormatProgress,
+    ): String? {
+        val model = PlatformStatementLayout.build(inner) ?: return null
+        progress.checkCancelled()
+        val outcome = try {
+            engine.formatIsland(model.engineText)
+        } catch (t: Throwable) {
+            failureSink.onFailure(FailureCategory.SQL_PARSE_FAILED, FailureDescriptions.describe(t))
+            return null
+        }
+        if (outcome !is SqlIslandOutcome.Available) return null
+        val lineStart = body.lastIndexOf('\n', openStart - 1).let { if (it < 0) 0 else it + 1 }
+        val tagIndent = body.substring(lineStart, openStart).takeWhile { it == ' ' || it == '\t' }
+        val nestedBase = tagIndent + xmlStyle.indentUnit()
+        return when (val result = PlatformStatementLayout.weld(model, outcome.formattedText, xmlStyle.tabSize, nestedBase)) {
+            is PlatformStatementLayout.WeldResult.Adopted -> "\n" + result.body + "\n" + tagIndent
+            else -> null
+        }
+    }
+
     private class Aligned(val nodes: List<PlanNode>, val segments: List<Segment>)
+
+    /**
+     * Builds the Statement Element body that feeds the whole-statement layout: the XML Layer's
+     * target layout supplies every tag and blank gap, while each non-blank SQL text node takes its
+     * bytes from the source body. Returns `null` when the two trees do not align structurally (the
+     * caller then falls back to the target body as-is).
+     */
+    private fun composeLayoutBody(
+        source: Region,
+        target: Region,
+        sourceText: String,
+        xmlText: String,
+    ): String? {
+        val sourceTree = parseBody(source.body, source.bodyStart) ?: return null
+        val targetTree = parseBody(target.body, target.bodyStart) ?: return null
+        val out = StringBuilder(target.body.length + 32)
+        return if (composeNodes(sourceTree, targetTree, sourceText, xmlText, out)) out.toString() else null
+    }
+
+    private fun composeNodes(
+        sourceNodes: List<SideNode>,
+        targetNodes: List<SideNode>,
+        sourceText: String,
+        xmlText: String,
+        out: StringBuilder,
+    ): Boolean {
+        val sourceSemantic = sourceNodes.filterNot { it is SideNode.Text && !it.nonblank }
+        val targetSemantic = targetNodes.filterNot { it is SideNode.Text && !it.nonblank }
+        if (sourceSemantic.size != targetSemantic.size) return false
+        var semanticIndex = 0
+        for (targetNode in targetNodes) {
+            if (targetNode is SideNode.Text && !targetNode.nonblank) {
+                out.append(xmlText, targetNode.range.first, targetNode.range.last + 1)
+                continue
+            }
+            val s = sourceSemantic[semanticIndex]
+            val t = targetSemantic[semanticIndex]
+            when {
+                s is SideNode.Text && t is SideNode.Text -> {
+                    if (!t.nonblank) return false
+                    val sourceSlice = sourceText.substring(s.range.first, s.range.last + 1)
+                    val targetSlice = xmlText.substring(t.range.first, t.range.last + 1)
+                    val sourceLastNewline = sourceSlice.lastIndexOf('\n')
+                    val targetLastNewline = targetSlice.lastIndexOf('\n')
+                    if (sourceLastNewline >= 0 && targetLastNewline >= 0) {
+                        val sourceTail = sourceSlice.substring(sourceLastNewline + 1)
+                        val targetTail = targetSlice.substring(targetLastNewline + 1)
+                        if (sourceTail.all { it == ' ' || it == '\t' } && targetTail.all { it == ' ' || it == '\t' }) {
+                            // The XML Layer owns the tag indentation on the next line; the source
+                            // text tail before it must agree with the target tag layout, otherwise
+                            // a wrapped multi-line tag would keep a mixed relative continuation
+                            // indent and move on the next pass (fixture ticket #68).
+                            out.append(sourceSlice, 0, sourceLastNewline + 1).append(targetTail)
+                            semanticIndex++
+                            continue
+                        }
+                    }
+                    out.append(sourceSlice)
+                }
+
+                s is SideNode.Elem && t is SideNode.Elem -> {
+                    if (!s.name.equals(t.name, ignoreCase = true)) return false
+                    out.append(xmlText, t.openFirst, t.openEnd)
+                    if (!composeNodes(s.children ?: emptyList(), t.children ?: emptyList(), sourceText, xmlText, out)) {
+                        return false
+                    }
+                    out.append(xmlText, t.closeFirst, t.closeEnd)
+                }
+
+                s is SideNode.Markup && t is SideNode.Markup -> {
+                    out.append(xmlText, t.range.first, t.range.last + 1)
+                }
+
+                else -> return false
+            }
+            semanticIndex++
+        }
+        return true
+    }
 
     private fun alignRegion(
         target: Region,

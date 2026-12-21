@@ -37,6 +37,14 @@ interface BatchedSqlIslandEngine : SqlIslandEngine {
     override fun formatIsland(sql: String): SqlIslandOutcome = formatBatch(listOf(sql)).single()
 }
 
+/**
+ * Engine that can lay out a whole statement (spec #64, ticket #65): the statement text between
+ * boundary-tag markers, optionally carrying ghost SQL fragments, is submitted in one call and the
+ * platform returns its own layout. Platform adapters opt in; pure-JUnit fakes for the per-island
+ * fallback pipeline do not, so they observe the 0.4.x own-rule path unchanged.
+ */
+interface WholeStatementSqlEngine : SqlIslandEngine
+
 /** Outcome of one island formatting attempt, mirroring the seam contract of `TempSqlDocumentFormatter.Result`. */
 sealed interface SqlIslandOutcome {
 

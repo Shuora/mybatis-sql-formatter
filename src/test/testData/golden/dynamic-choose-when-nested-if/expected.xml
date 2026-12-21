@@ -4,11 +4,12 @@
     <select id="searchNested" resultType="com.example.User">
         SELECT id
         FROM users
-        <choose>
-            <when test="category != null">
-                <if test="category == 'A'">AND category = #{category}</if>
-            </when>
-            <otherwise>AND category = 'B'</otherwise>
-        </choose>
+            <choose>
+                <when test="category != null">
+            <if test="category == 'A'"> AND   category   =   #{category}</if>
+                </when>
+            <otherwise> AND   category   =   'B'
+            </otherwise>
+            </choose>
     </select>
 </mapper>

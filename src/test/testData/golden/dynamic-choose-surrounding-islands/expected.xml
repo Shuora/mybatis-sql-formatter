@@ -4,10 +4,10 @@
     <select id="searchWithChoose" resultType="com.example.User">
         SELECT id, email
         FROM users
-        <choose>
-            <when test="vip != null">AND vip = #{vip}</when>
-            <otherwise>AND vip = false</otherwise>
-        </choose>
+            <choose>
+            <when test="vip != null"> AND   vip   =   #{vip}</when>
+            <otherwise> AND   vip   =   false</otherwise>
+            </choose>
         ORDER BY email
     </select>
 </mapper>

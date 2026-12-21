@@ -4,17 +4,20 @@
     <select id="fallbackSelfClose" resultType="com.example.Map">
         SELECT id, title
         FROM notes
-        <choose>
-            <when test="archived != null">AND archived = #{archived}</when>
-            <otherwise/>
-        </choose>
+            <choose>
+            <when test="archived != null"> AND   archived   =   #{archived}
+            </when>
+                <otherwise/>
+            </choose>
     </select>
     <select id="fallbackEmptyPair" resultType="com.example.Map">
         SELECT id, title
         FROM notes
-        <choose>
-            <when test="archived == null">AND title LIKE #{keyword}</when>
-            <otherwise></otherwise>
-        </choose>
+            <choose>
+            <when test="archived == null"> AND   title   LIKE   #{keyword}
+            </when>
+                <otherwise>
+                </otherwise>
+            </choose>
     </select>
 </mapper>

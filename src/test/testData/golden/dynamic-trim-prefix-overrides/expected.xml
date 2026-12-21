@@ -4,9 +4,11 @@
     <select id="trimPrefixOverrides" resultType="com.example.User">
         SELECT id, name
         FROM users
-        <trim prefix="WHERE" prefixOverrides="AND |OR " suffixOverrides="AND |OR ">
-            <if test="name != null">AND name = #{name}</if>
-            <if test="email != null">OR email = #{email}</if>
-        </trim>
+         <trim prefix="WHERE" prefixOverrides="AND |OR " suffixOverrides="AND |OR ">
+            <if test="name != null"> AND name = #{name}</if>
+             <if test="email != null">
+           OR email = #{email}
+             </if>
+         </trim>
     </select>
 </mapper>

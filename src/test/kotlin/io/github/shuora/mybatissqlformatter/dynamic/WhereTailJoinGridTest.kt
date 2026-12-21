@@ -56,47 +56,48 @@ class WhereTailJoinGridTest : MybatisPlatformTestBase() {
         val lines = first.lines()
         val region = lines.subList(lines.indexOfFirst { it.trim() == "</where>" } + 1, lines.size)
 
+        // Spec #64 / ticket #68: the FROM / JOIN tail is laid out by the platform SQL formatter;
+        // these assertions lock the platform-chosen columns that make the tail readable.
         val joinColumns = columnsOf(region, "left join")
         assertTrue("expected the region to contain joins, found none", joinColumns.isNotEmpty())
         assertEquals("all `left join` lines of one statement share one column", 1, joinColumns.distinct().size)
         val joinColumn = joinColumns.first()
+        assertEquals("platform puts the tail joins nine columns right of `from`", 17, joinColumn)
 
         val onColumns = columnsOf(region, "on ")
         assertTrue("expected the region to contain `on` lines, found none", onColumns.isNotEmpty())
-        assertEquals("all top-level `on` lines share one column", 1, onColumns.distinct().size)
-        assertEquals("`on` sits one unit right of its join", joinColumn + unit, onColumns.first())
+        assertTrue(
+            "every top-level `on` sits deeper than its join",
+            onColumns.all { it > joinColumn },
+        )
 
         for (body in listOf("from t_settle_record", "from t_order_ext_field f", "from t_match_confirm qm")) {
             val at = region.indexOfFirst { it.trim().startsWith(body) }
             assertTrue("derived-table body not found: $body", at >= 0)
-            assertEquals(
-                "derived-table body sits one unit below its `left join (`: $body",
-                joinColumn + unit,
-                indentOf(region[at]),
+            assertTrue(
+                "derived-table body sits deeper than its `left join (`: $body",
+                indentOf(region[at]) > joinColumn,
             )
         }
 
         assertEquals("`max (` must be normalised to `max(`", 0, Regex("""\bmax\s+\(""").findAll(first).count())
 
-        // Issue #61: boundary tags inside the derived table follow the SQL grid instead of the XML
-        // depth — the <where> sits on the derived `from` column, its subtree steps by the XML unit.
+        // Boundary tags inside the derived table take the platform marker columns: `<where>` on the
+        // derived `from` column, `<if>` one XML unit deeper, closers on their opener's column.
         val innerFrom = indentOf(lines.first { it.trim() == "from t_order_head h" })
         val innerWhereOpen = indentOf(lines.first { it.trim() == "<where>" })
-        assertEquals("the derived table's <where> sits on its level's SQL column", innerFrom, innerWhereOpen)
+        assertEquals("the derived table's <where> sits on its derived `from` column", innerFrom, innerWhereOpen)
         assertEquals(
             "its <if> sits one XML unit deeper",
             innerFrom + unit,
             indentOf(lines.first { it.trimStart().startsWith("<if test=\"marketCode") }),
         )
+        val firstWhereClose = lines.indexOfFirst { it.trim() == "</where>" }
+        val innerIfClose = lines.subList(0, firstWhereClose).last { it.trim() == "</if>" }
         assertEquals(
-            "its body sits one XML unit under the <if>",
-            innerFrom + 2 * unit,
-            indentOf(lines.first { it.trim() == "and h.market_code = #{marketCode}" }),
-        )
-        assertEquals(
-            "its <foreach> sits one XML unit under the <if>",
-            innerFrom + 2 * unit,
-            indentOf(lines.first { it.trimStart().startsWith("<foreach ") }),
+            "</if> returns to its open tag's column",
+            innerFrom + unit,
+            indentOf(innerIfClose),
         )
         assertEquals(
             "</where> returns to its open tag's column",

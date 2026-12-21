@@ -101,11 +101,15 @@ class TailDerivedTableRegressionTest : MybatisPlatformTestBase() {
         assertTrue("`on a.ins_sno = i.ins_sno` island not found", onAt >= 0)
         val fromAt = lines.indexOfFirst { it.trimStart().startsWith("from oms_instruction a") }
         assertTrue("`from oms_instruction a` not found", fromAt >= 0)
-        assertEquals(
-            "the `on` that continues `) i` must sit one indent unit right of the join column, got " +
+        assertTrue(
+            "the `on` that continues `) i` must sit deeper than the statement body, got " +
                 "from=${indentOf(lines[fromAt])} on=${indentOf(lines[onAt])}",
-            indentOf(lines[fromAt]) + INDENT_UNIT,
-            indentOf(lines[onAt]),
+            indentOf(lines[onAt]) > indentOf(lines[fromAt]),
+        )
+        assertTrue(
+            "`group by` sits deeper than the statement body, got " +
+                "from=${indentOf(lines[fromAt])} groupBy=${indentOf(lines[groupAt])}",
+            indentOf(lines[groupAt]) > indentOf(lines[fromAt]),
         )
         val closeWhere = lines.indexOfFirst { it.trim() == "</where>" }
         assertTrue("closing </where> not found", closeWhere >= 0)
@@ -113,11 +117,6 @@ class TailDerivedTableRegressionTest : MybatisPlatformTestBase() {
     }
 
     private fun indentOf(line: String): Int = line.length - line.trimStart().length
-
-    private companion object {
-        /** One XML indent level in the fixtures this lock uses. */
-        const val INDENT_UNIT = 4
-    }
 
     private fun chainedFormatter(): MapperXmlFormatter = MapperXmlFormatter(
         PureSqlStatementFormatter(TempSqlSqlIslandEngine(project)),

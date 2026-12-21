@@ -181,7 +181,7 @@ class MapperCoexistencePlatformTest : MybatisPlatformTestBase() {
      */
     private class IdempotenceSpy(
         project: Project,
-        includeLayerHost: Boolean,
+        private val includeLayerHost: Boolean,
     ) : MapperXmlFormatter(
         xmlHost = if (includeLayerHost) PlatformXmlFragmentHost(project) else null,
     ) {
@@ -200,7 +200,10 @@ class MapperCoexistencePlatformTest : MybatisPlatformTestBase() {
             progress: io.github.shuora.mybatissqlformatter.progress.FormatProgress,
             scope: io.github.shuora.mybatissqlformatter.selection.FormattingScope,
         ): String {
-            val output = super.format(text, xmlStyle, sqlStyle, sqlStatementFormatter, progress, scope)
+            // `includeLayerHost = false` leaves the XML/SQL collaborators out: passing the SQL
+            // formatter too would drive the whole-statement detached SQL command inside this pass.
+            val sqlCollaborator = if (includeLayerHost) sqlStatementFormatter else null
+            val output = super.format(text, xmlStyle, sqlStyle, sqlCollaborator, progress, scope)
             calls++
             when (calls) {
                 1 -> firstReturnedItsInput = output == text

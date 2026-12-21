@@ -30,7 +30,7 @@ import com.intellij.openapi.util.Computable
  */
 class TempSqlSqlIslandEngine(
     private val project: Project?,
-) : BatchedSqlIslandEngine {
+) : BatchedSqlIslandEngine, WholeStatementSqlEngine {
 
     /**
      * Per-run detached-document session (issue #36): one reused PSI file and one cached dialect

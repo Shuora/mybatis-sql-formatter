@@ -5,10 +5,11 @@
         SELECT id, user_name, email
         FROM users
         <where>
-            <if test="name != null">AND user_name LIKE #{name}</if>
-            <if test="status != null">AND status = #{status}</if>
+            <if test="name != null"> AND user_name LIKE #{name}</if>
+            <if test="status != null">
+          AND status = #{status}</if>
             <foreach collection="idList" item="uid" index="pos" separator="," open="AND id IN (" close=")">
-                <if test="uid != null">AND uid = #{uid}</if>
+            <if test="uid != null"> AND uid = #{uid}</if>
             </foreach>
         </where>
         ORDER BY id DESC

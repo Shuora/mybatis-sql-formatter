@@ -4,11 +4,11 @@
     <select id="searchByBranch" resultType="com.example.User">
         SELECT id, user_name, status
         FROM users
-        <choose>
-            <when test="name != null &amp;&amp; age &gt; 18">AND user_name LIKE #{name}</when>
-            <when test="(status == 'ACTIVE') and age &lt; 65">AND age = #{age}</when>
-            <otherwise>AND deleted = false</otherwise>
-        </choose>
+            <choose>
+            <when test="name != null &amp;&amp; age &gt; 18"> AND   user_name   LIKE   #{name}</when>
+            <when test="(status == 'ACTIVE') and age &lt; 65"> AND   age   =   #{age}</when>
+            <otherwise> AND   deleted   =   false</otherwise>
+            </choose>
         ORDER BY id DESC
     </select>
 </mapper>

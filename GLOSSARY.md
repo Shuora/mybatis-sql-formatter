@@ -44,13 +44,33 @@ _Avoid_: 内容层
 一个 SQL Island 首行应有的起始列：其父元素所在行的缩进 + 一个 XML 缩进单位（tab 还是空格、多宽，读 `Code Style | XML` 的 Indent 页）。SQL 层把 SQL formatter 的整段输出等量平移到这一列，不逐行重算，也不改变「哪个标签与哪段 SQL 共享一行」。嵌套沿用 XML 嵌套：`<if>` / `<when>` / `<otherwise>` 的内容同样比其标签深一级，不做特例。
 _Avoid_: 缩进深度、depth、层级、缩进量
 
-**语句网格（FROM/JOIN Grid）**:
-含 join 的语句进入的列关系：每层列 = 语句 Base Column + SQL 缩进单位 × 括号深度。`from` 与同层 join 同列，`on` 深一级，派生表体比它的开括号行深一级，`)` 回到开括号那一层。单位读 `Code Style | SQL` 的 Indent，读不到才回落 XML；只改前导空白，不自造换行（issue #55，ADR-0025 §7.9）。
+**语句网格（FROM/JOIN Grid，0.5.0 起仅兜底）**:
+含 join 的语句在**兜底路径**（整句平台排版不可用或被拒绝）进入的列关系：每层列 = 语句 Base Column + SQL 缩进单位 × 括号深度。`from` 与同层 join 同列，`on` 深一级，派生表体比它的开括号行深一级，`)` 回到开括号那一层。单位读 `Code Style | SQL` 的 Indent，读不到才回落 XML；只改前导空白，不自造换行（issue #55，ADR-0025 §7.9；0.5.0 起主路径改由平台整句排版，网格只保留为兜底，见 ADR-0025 §8）。
 _Avoid_: SQL 缩进、对齐缩进、网格缩进
 
-**Boundary Tag 网格对齐（Boundary Tag Aligner）**:
-含 join 的语句里，第一条 `from` 之后的顶层 Boundary Tag 当成 SQL 流里的一行来取列：容器类（`<where>` / `<set>` / `<trim>` / `<choose>` / `<if>` / `<foreach>` / `<when>` / `<otherwise>`）落层列 = Base Column + SQL 缩进单位 × 括号深度（与同层 `from` / join 同列）；叶子类（`<include>` / `<bind>`）跟上一行 SQL 文本的列。整棵子树（标签、注释、SQL 正文、闭合标签）按差值整体平移，内部相对列不变，标签间每级宽度读 `Code Style | XML`。与 SQL 同行的标签不拆行；首 `from` 前、单表语句、顶层注释不动；幂等（issue #61 / #62，ADR-0025 §7.10）。
+**Boundary Tag 网格对齐（Boundary Tag Aligner，0.5.0 起仅兜底）**:
+**兜底路径**里，含 join 的语句在第一条 `from` 之后的顶层 Boundary Tag 当成 SQL 流里的一行来取列：容器类（`<where>` / `<set>` / `<trim>` / `<choose>` / `<if>` / `<foreach>` / `<when>` / `<otherwise>`）落层列 = Base Column + SQL 缩进单位 × 括号深度（与同层 `from` / join 同列）；叶子类（`<include>` / `<bind>`）跟上一行 SQL 文本的列。整棵子树（标签、注释、SQL 正文、闭合标签）按差值整体平移，内部相对列不变，标签间每级宽度读 `Code Style | XML`。与 SQL 同行的标签不拆行；首 `from` 前、单表语句、顶层注释不动；幂等（issue #61 / #62，ADR-0025 §7.10；0.5.0 起主路径改由平台整句排版，网格对齐只保留为兜底，见 ADR-0025 §8）。
 _Avoid_: 标签对齐、XML 缩进对齐
+
+**整句平台排版（Whole-Statement Platform Layout）**:
+0.5.0 起的主路径：一条 Statement Element 的 body 去掉边界标签后整句送进平台 SQL formatter（`Code Style | SQL`），平台决定整句的换行与列，插件只把标签按平台给标记的列焊回去；不再自造 FROM/JOIN 网格，也不再让 XML Layer 为标签挑列。覆盖 `<select>` / `<insert>` / `<update>` / `<delete>` / `<sql>`，包括无 join 的单表语句（ADR-0025 §8）。
+_Avoid_: 网格排版、自有规则排版
+
+**Boundary Tag 哨兵（Boundary Tag Marker）**:
+整句送平台前，每个 Boundary Tag 被替换成的唯一块注释（默认命名空间 `/*__MSFTAG_n__*/`；原文已有同形注释时退避到 `/*__MSFTAG1_n__*/`、`/*__MSFTAG2_n__*/`……）。平台输出里每个哨兵必须恰好出现一次且顺序一致，否则整句被拒绝并走兜底（ADR-0025 §8）。
+_Avoid_: 边界标记、占位符哨兵
+
+**幽灵片段（Ghost Fragment）**:
+容器类标签在送平台时临时合成的真实 SQL 子句 token：`<where>` 贡献 `where`，`<set>` 贡献 `set`，`<trim prefix suffix>` 贡献 `prefix` / `suffix` 属性值，`<foreach open close>` 贡献 `open` / `close` 属性值。平台按真实子句排版后、焊回标签前把这些 ghost token 删掉；分支标签与叶子标签不贡献 ghost（ADR-0025 §8）。
+_Avoid_: 虚拟 SQL、合成片段
+
+**前缀覆盖回插（Prefix Override Reinsert）**:
+`<where>` 会先剥掉第一条 SQL 内容开头的 `AND` / `OR`，`<trim prefixOverrides>` 会先剥掉配置的前缀列表，让平台看到合法 SQL；排版完成后把剥掉的原始关键字插回第一条内容前（与内容同行、同列）。回插失败属于还原失败，不进入兜底（ADR-0025 §8）。
+_Avoid_: 连接词恢复、override 还原
+
+**整句兜底（Whole-Statement Fallback）**:
+整句平台排版不可用或被拒绝时，仅对触发的那条语句退回 0.4.2 自有规则（语句网格 + Boundary Tag 网格对齐，仍只处理含 join 语句）；触发条件为 SQL 支持不可用 / formatter 不可用、哨兵丢失 / 重复 / 乱序、输出与送入文本逐字节相同。占位符 / 实体 / 前缀覆盖还原失败走「岛原样保留」而不是兜底（ADR-0025 §8）。
+_Avoid_: 旧路径、降级路径
 
 **Minimal Complete Element**:
 与用户选区相交的最小完整顶层元素（一个 Statement Element 或一个 `resultMap` 等）；有选区时，格式化以它为最小单位扩展。
