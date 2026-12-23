@@ -23,3 +23,9 @@ Thumbs.db
 
 # Local scratch / working copies
 .scratch/
+
+# Marketplace signing / publishing secrets (never commit)
+.marketplace-signing/
+private_encrypted.pem
+private.pem
+chain.crt

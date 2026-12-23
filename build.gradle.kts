@@ -10,6 +10,10 @@ plugins {
 // installation, which ships no Database Tools plugin.
 val platformPath: String? = providers.gradleProperty("platformPath").orNull?.takeIf { it.isNotBlank() }
 
+// Marketplace vendor email is set in gradle.properties (`marketplaceVendorEmail`);
+// pass -PmarketplaceVendorEmail=... to override it for a build.
+val marketplaceVendorEmail: String? = providers.gradleProperty("marketplaceVendorEmail").orNull?.takeIf { it.isNotBlank() }
+
 // Ultimate ships the bundled Database Tools and SQL plugin under plugins/DatabaseTools. Attach it
 // to the test runtime automatically when the resolved local platform actually contains it; the
 // default IC platform leaves SQL support absent and the formatter degrades to a decidable no-op.
@@ -45,6 +49,7 @@ dependencies {
 
     intellijPlatform {
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
+        zipSigner()
 
         if (platformPath != null) {
             local(platformPath)
@@ -73,7 +78,16 @@ intellijPlatform {
             <br/>
             Zero configuration: no plugin settings page, no extra shortcuts. The plugin hooks the standard
             <i>Reformat Code</i> action and applies <i>Code Style | XML</i> to the tags and
-            <i>Code Style | SQL</i> to every SQL island inside the mapper.
+            <i>Code Style | SQL</i> to every SQL statement inside the mapper, using your current SQL dialect
+            and formatting settings.
+            <br/>
+            <b>Requirements:</b> IntelliJ IDEA 2026.2 or newer. SQL formatting uses the bundled Database Tools
+            and SQL plugin (available in IntelliJ IDEA Ultimate); in Community editions the plugin still formats
+            the XML layer and leaves SQL text unchanged.
+            <br/>
+            <b>Privacy:</b> no telemetry, no network access, no data collection.
+            <br/>
+            <b>Support and source:</b> <a href="https://github.com/Shuora/mybatis-sql-formatter">GitHub repository</a>
         """.trimIndent()
         changeNotes = """
             <ul>
@@ -111,10 +125,27 @@ intellijPlatform {
         vendor {
             name = "Shuora"
             url = "https://github.com/Shuora"
+            if (marketplaceVendorEmail != null) {
+                email = marketplaceVendorEmail
+            }
         }
         ideaVersion {
             sinceBuild = "262"
         }
+    }
+
+    // Marketplace credentials come from the environment and are never committed:
+    //   CERTIFICATE_CHAIN / PRIVATE_KEY / PRIVATE_KEY_PASSWORD -> signPlugin (auto-runs before publishPlugin)
+    //   PUBLISH_TOKEN -> publishPlugin (first upload must be done manually via plugins.jetbrains.com/author/me)
+    // See docs/marketplace/README.md for the signing-key setup and upload checklist.
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
+    }
+
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
     }
 
     // Issue #33: pre-release compatibility gate. The packaged plugin is checked by the JetBrains

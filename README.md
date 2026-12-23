@@ -5,9 +5,10 @@
 | 项 | 值 |
 | --- | --- |
 | Plugin id | `io.github.shuora.mybatissqlformatter` |
-| Version | `0.5.0`（开发构建，尚未上架 Marketplace） |
+| Version | `0.5.0`（已签名候选包，尚未上架 Marketplace） |
 | 兼容 IDE | IntelliJ IDEA 2026.2+（`since-build=262`） |
-| Vendor | Shuora |
+| Vendor | Shuora（`zhuang.shuo@qq.com`） |
+| License | [Apache License 2.0](LICENSE) |
 | 详细使用说明 | [`docs/usage.md`](docs/usage.md) |
 
 ---
@@ -42,7 +43,7 @@ build/distributions/mybatis-sql-formatter-0.5.0.zip
 
 启动一个装载了本插件的临时 IDEA 实例，供手动复验；实例与日常工作 IDE 隔离。
 
-> 当前 `0.5.0` 是开发构建：本仓库未执行 Marketplace 上传、审核与插件签名（未验证项见 [`docs/research/plugin-verification.md`](docs/research/plugin-verification.md) §7、§9）。
+> 当前 `0.5.0` 是已签名的上架候选构建：本地已生成并验证签名包，尚未执行 Marketplace 上传与审核（见 [`docs/marketplace/README.md`](docs/marketplace/README.md)）。
 
 ## 3. 快速开始（约 10 分钟跑通一次格式化）
 
@@ -178,7 +179,7 @@ Windows 用 `gradlew.bat`，Linux / macOS 用 `./gradlew`。`verifyPlugin` 不�
 - Ultimate 2026.2.6 全量：**80 suites / 425 tests**，2 failures —— 两个都是 #54 遗留的既有基线红（`UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、`TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 0.3.0 合并点 `8dd86b0` 上同样红，见 [`docs/research/issue-58-statement-layout.md`](docs/research/issue-58-statement-layout.md) §7。
 - Plugin Verifier：IC 与 IU 2026.2.6 **双 Compatible**；只余 2 处既有 deprecated API（`CodeStyleSettingsManager.getCurrentSettings()`）与 1 条既有结构建议（可选依赖 `com.intellij.database` 建议声明 `config-file`）；Internal / Override-only / Non-extendable / Experimental / Scheduled-for-removal / Compatibility problems 条目均为 **0**。
 - 证据：[`docs/research/plugin-verification.md`](docs/research/plugin-verification.md)；性能：[`docs/research/progress-cancel-perf.md`](docs/research/progress-cancel-perf.md)；共存：[`docs/research/mbc-coexistence-e2e.md`](docs/research/mbc-coexistence-e2e.md)；幂等门槛：[ADR-0019](docs/adr/0019-idempotency-release-gate.md)。
-- 未覆盖：Marketplace 实际上传与审核、插件签名、2026.2 之外的平台版本、真实 GUI 手动复验（详见上述研究文档的未验证项章节）。
+- 未覆盖：Marketplace 实际上传与审核、2026.2 之外的平台版本、真实 GUI 手动复验（详见上述研究文档的未验证项章节）。
 
 ## 10. 文档导航
 
