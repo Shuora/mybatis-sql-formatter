@@ -1,9 +1,9 @@
 package io.github.shuora.mybatissqlformatter.entry
 
+import com.intellij.application.options.CodeStyle
 import com.intellij.ide.highlighter.XmlFileType
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Computable
-import com.intellij.psi.codeStyle.CodeStyleSettingsManager
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
@@ -27,7 +27,7 @@ class XmlCodeStyleSnapshotPlatformTest : MybatisPlatformTestBase() {
         myFixture.configureByText("UserMapper.xml", MAPPER)
         val mapperFile = myFixture.file.virtualFile
 
-        val settings = CodeStyleSettingsManager.getInstance(project).currentSettings
+        val settings = CodeStyle.getSettings(project)
         val options = settings.getIndentOptions(XmlFileType.INSTANCE)
         val savedUseTab = options.USE_TAB_CHARACTER
         val savedTabSize = options.TAB_SIZE
@@ -63,7 +63,7 @@ class XmlCodeStyleSnapshotPlatformTest : MybatisPlatformTestBase() {
 
         myFixture.configureByText("UserMapper.xml", MAPPER)
         val mapperFile = myFixture.file.virtualFile
-        val settings = CodeStyleSettingsManager.getInstance(project).currentSettings
+        val settings = CodeStyle.getSettings(project)
         val options = settings.getIndentOptions(XmlFileType.INSTANCE)
         val savedUseTab = options.USE_TAB_CHARACTER
         val savedTabSize = options.TAB_SIZE

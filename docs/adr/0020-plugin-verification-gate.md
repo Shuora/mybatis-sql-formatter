@@ -38,3 +38,12 @@ Verifier TXT 问题条目、patch 后描述符、控制台摘要、IC/IU 测试�
 ## 未验证项
 
 签名、Marketplace 上传审核、2026.2 之外版本、非 Linux 运行时；见 `docs/research/plugin-verification.md` §9。
+
+## 修订（2026-12-26）：消除两条 deprecated 与一条 config-file 告警
+
+Marketplace 对 0.5.0 的兼容性页仍显示 `2 usages of deprecated API` 与 `1 plugin configuration defect`。决定消除这两类告警，取代上文 §2 与 §3 的保留决定：
+
+- 两处 `CodeStyleSettingsManager.getInstance(project).currentSettings` 改为平台公开门面 `CodeStyle.getSettings(project)`（`com.intellij.application.options.CodeStyle`，字节码委托同一个 `getCurrentSettings()`，快照语义不变）；测试中的同型调用一并替换。
+- optional 依赖改为 `<depends optional="true" config-file="mybatis-sql-formatter-database.xml">com.intellij.database</depends>`，并新增打包的二级描述符 `META-INF/mybatis-sql-formatter-database.xml`。该描述符只有 `<idea-plugin/>`，不注册任何 EP、listener 或 component；optional 依赖仍然只承担 classloader 可见性。
+- 单描述符不变量据此更新：`NoPluginSettingsPageTest` 允许且仅允许 `META-INF/plugin.xml` 与上述二级描述符两个打包 XML，并断言后者不含 `<extensions>` / `<component>`。
+- 复验：`verifyPlugin` 在 IC / IU 262.13037.15 两条腿上均为 `Compatible`，无 deprecated 与结构告警（见 `docs/research/plugin-verification.md` §14）。

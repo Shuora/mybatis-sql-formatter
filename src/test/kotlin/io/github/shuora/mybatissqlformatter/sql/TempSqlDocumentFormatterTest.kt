@@ -1,11 +1,11 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import com.intellij.application.options.CodeStyle
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Computable
 import com.intellij.psi.PsiFile
 import com.intellij.psi.codeStyle.CodeStyleManager
-import com.intellij.psi.codeStyle.CodeStyleSettingsManager
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.sql.TempSqlDocumentFormatter.Result.Available
 import io.github.shuora.mybatissqlformatter.sql.TempSqlDocumentFormatter.Result.Unavailable
@@ -91,7 +91,7 @@ class TempSqlDocumentFormatterTest : MybatisPlatformTestBase() {
             return
         }
 
-        val baseSettings = CodeStyleSettingsManager.getSettings(project)
+        val baseSettings = CodeStyle.getSettings(project)
         val getCustomSettings = baseSettings.javaClass.getMethod("getCustomSettings", Class::class.java)
         val sqlSettings = getCustomSettings.invoke(baseSettings, settingsClass)
 

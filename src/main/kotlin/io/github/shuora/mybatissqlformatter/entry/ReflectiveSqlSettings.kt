@@ -1,7 +1,7 @@
 package io.github.shuora.mybatissqlformatter.entry
 
+import com.intellij.application.options.CodeStyle
 import com.intellij.openapi.project.Project
-import com.intellij.psi.codeStyle.CodeStyleSettingsManager
 import io.github.shuora.mybatissqlformatter.sql.TempSqlDocumentFormatter
 
 /**
@@ -26,7 +26,7 @@ internal object ReflectiveSqlSettings {
         if (project == null || !TempSqlDocumentFormatter.isSqlSupportPresent()) return Raw(null, null)
         return try {
             val settingsClass = Class.forName(SQL_SETTINGS_CLASS)
-            val base = CodeStyleSettingsManager.getInstance(project).currentSettings
+            val base = CodeStyle.getSettings(project)
             val custom = base.javaClass
                 .getMethod("getCustomSettings", Class::class.java)
                 .invoke(base, settingsClass)

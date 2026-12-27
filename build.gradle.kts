@@ -91,6 +91,7 @@ intellijPlatform {
         """.trimIndent()
         changeNotes = """
             <ul>
+                <li>0.5.1 - new MyBatis-bird plugin icon; cleared the Marketplace verification warnings: replaced the deprecated CodeStyleSettingsManager lookup with CodeStyle.getSettings and declared the empty conditional descriptor required by the optional Database Tools dependency. No formatting behaviour change.</li>
                 <li>0.5.0 - whole statements are now laid out by the platform SQL formatter (Code Style | SQL) as one unit: boundary tags travel as comment markers, clause tags (where / set / trim / foreach) contribute ghost SQL tokens, and tags are welded back at the columns the platform chose; the 0.4.x FROM/JOIN grid and Boundary Tag aligner remain only as the fallback when the platform formatter is unavailable or its output cannot be welded.</li>
                 <li>0.4.2 - boundary tags inside a gridded statement follow the SQL grid:
                     container tags (<i>where</i>, <i>if</i>, <i>foreach</i>, ...) land on the

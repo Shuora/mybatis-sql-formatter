@@ -72,7 +72,7 @@ export JAVA_HOME=/home/shuora/.jdks/jdk-25.0.5.1+2
 ./gradlew signPlugin --offline           # 产物：build/distributions/mybatis-sql-formatter-0.5.0-signed.zip
 # verifyPluginSignature 不解码 Base64，验证时把证书换成原始 PEM：
 CERTIFICATE_CHAIN="$(cat ~/.config/msf-marketplace/chain.crt)" ./gradlew verifyPluginSignature --offline
-./gradlew publishPlugin --offline        # 仅首次手动上传之后使用；会自动先执行 signPlugin
+./gradlew publishPlugin              # 仅首次手动上传之后使用；会自动先执行 signPlugin（不能加 --offline，否则任务会被跳过）
 ```
 
 - 首次上传：在 Marketplace 页面选择 vendor profile、接受 Developer Agreement、填写 `listing.md` 中的字段并上传 `*-signed.zip`。

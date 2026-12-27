@@ -1,0 +1,7 @@
+<!--
+  Conditional descriptor for the optional `com.intellij.database` dependency (Database Tools and
+  SQL). It deliberately registers nothing: SQL support is probed at runtime by language id and
+  reflection (ADR-0010), so no extension exists only when the database plugin is enabled. The file
+  exists because the platform requires a `config-file` on every optional dependency.
+-->
+<idea-plugin/>

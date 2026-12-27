@@ -29,6 +29,7 @@
 
     <change-notes><![CDATA[
         <ul>
+            <li>0.5.1 - new MyBatis-bird plugin icon; cleared the Marketplace verification warnings: replaced the deprecated CodeStyleSettingsManager lookup with CodeStyle.getSettings and declared the empty conditional descriptor required by the optional Database Tools dependency. No formatting behaviour change.</li>
             <li>0.5.0 - whole statements are now laid out by the platform SQL formatter (Code Style | SQL) as one unit: boundary tags travel as comment markers, clause tags (where / set / trim / foreach) contribute ghost SQL tokens, and tags are welded back at the columns the platform chose; the 0.4.x FROM/JOIN grid and Boundary Tag aligner remain only as the fallback when the platform formatter is unavailable or its output cannot be welded.</li>
             <li>0.4.2 - boundary tags inside a gridded statement follow the SQL grid:
                 container tags (<i>where</i>, <i>if</i>, <i>foreach</i>, ...) land on the
@@ -69,8 +70,12 @@
       `import com.intellij.database.*` statement — SQL support is probed at runtime with
       `Language.findLanguageByID("SQL")` plus reflection, and a missing SQL language degrades to a
       decidable SQL_LANGUAGE_MISSING no-op on Community (ADR-0010).
+      The platform descriptor contract requires a `config-file` alongside every optional dependency.
+      The conditional descriptor declares nothing: no extension is database-only, and the optional
+      dependency only gives the plugin classloader visibility of the database plugin's classes for
+      the reflective SQL Code Style read.
     -->
-    <depends optional="true">com.intellij.database</depends>
+    <depends optional="true" config-file="mybatis-sql-formatter-database.xml">com.intellij.database</depends>
 
     <!--
       Application-level, not project-level: AnActionListener.TOPIC lives on the Application bus,

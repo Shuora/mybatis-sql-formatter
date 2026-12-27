@@ -1,11 +1,11 @@
 package io.github.shuora.mybatissqlformatter.entry
 
+import com.intellij.application.options.CodeStyle
 import com.intellij.ide.highlighter.XmlFileType
 import com.intellij.lang.Language
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.codeStyle.CodeStyleSettings
-import com.intellij.psi.codeStyle.CodeStyleSettingsManager
 import io.github.shuora.mybatissqlformatter.settings.SqlDialectResolver
 import io.github.shuora.mybatissqlformatter.settings.SqlSettingsSnapshotMapper
 import io.github.shuora.mybatissqlformatter.style.SqlCodeStyle
@@ -48,7 +48,7 @@ object DefaultCodeStyleSnapshotProvider : CodeStyleSnapshotProvider {
     }
 
     override fun snapshots(project: Project?, file: VirtualFile?): BoundarySnapshots {
-        val settings = project?.let { CodeStyleSettingsManager.getInstance(it).currentSettings }
+        val settings = project?.let { CodeStyle.getSettings(it) }
 
         val defaults = XmlCodeStyle()
         val indentSize = settings

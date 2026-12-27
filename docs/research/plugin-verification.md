@@ -296,3 +296,23 @@ docs/research/evidence/plugin-verification-54-structure-warnings.txt
   （`progress/UndoGranularitySpikeTest::testPlatformReformatCode_oneUndoStep_restoresOriginal`、
   `xml/TempXmlFragmentFormatTest::testNestedDynamicTagsMatchRealMapperWithDoctype`），在 `8dd86b0` 上同样红。
 - 0.4.0 的排版断言（真实 mapper 列号清单、幂等 md5）：`docs/research/issue-58-statement-layout.md` §2–§4。
+
+## 14. 0.5.0 Verifier 告警消除（2026-12-26）
+
+- 触发：Marketplace 0.5.0 审核兼容性页对 IC 2026.3.2 / 2026.2.7 仍报告 `2 usages of deprecated API`（`CodeStyleSettingsManager.getCurrentSettings()` ×2）与 `1 plugin configuration defect`（optional `com.intellij.database` 缺 `config-file`）。
+- 改动：
+  - `entry/DefaultCodeStyleSnapshotProvider`（`CodeStyleSnapshotProvider.kt`）与 `entry/ReflectiveSqlSettings` 由 `CodeStyleSettingsManager.getInstance(project).currentSettings` 改为 `CodeStyle.getSettings(project)`；测试中同型调用一并替换。
+  - `plugin.xml` 的 optional 依赖补 `config-file="mybatis-sql-formatter-database.xml"`，新增空二级描述符 `src/main/resources/META-INF/mybatis-sql-formatter-database.xml`（仅 `<idea-plugin/>`）；`NoPluginSettingsPageTest` 同步为只允许这两个打包 XML，并断言二级描述符为空。
+  - 决定与理由见 ADR-0020「修订（2026-12-26）」。
+- 命令：`./gradlew buildPlugin verifyPlugin --no-configuration-cache --console=plain`（verifier 1.411，JDK 25）→ **BUILD SUCCESSFUL in 9m 50s**。
+- 结果：
+
+| 目标 IDE | build | Verdict 原文 | Deprecated | Structure warning | Compatibility problems |
+| --- | --- | --- | --- | --- | --- |
+| IntelliJ IDEA Community 2026.2.6 | IC 262.13037.15 | `Compatible` | 0 | 0 | 0 |
+| IntelliJ IDEA Ultimate 2026.2.6 | IU 262.13037.15 | `Compatible` | 0 | 0 | 0 |
+
+  - 报告目录 `build/reports/pluginVerifier/<IC|IU>-262.13037.15/plugins/io.github.shuora.mybatissqlformatter/0.5.0/` 只产出 `dependencies.txt`、`telemetry.txt`、`verification-verdict.txt`，没有 `deprecated-usages.txt`、`plugin-structure-warnings.txt`、`compatibility-problems` 等条目文件。
+  - IC 依赖树只列 `com.intellij.database (optional): Unavailable`（预期降级腿）；IU 依赖已解析。
+- 测试口径：仅运行 `NoPluginSettingsPageTest`（通过）；全量回归未在本轮执行。
+- 备注：本轮 `buildPlugin` 重新生成 `build/distributions/mybatis-sql-formatter-0.5.0.zip` 时，工作区里未跟踪的 `src/main/resources/icons/` 也被打进 jar；该 zip 只用于本地验证，未触碰已交付的 `mybatis-sql-formatter-0.5.0-signed.zip`。

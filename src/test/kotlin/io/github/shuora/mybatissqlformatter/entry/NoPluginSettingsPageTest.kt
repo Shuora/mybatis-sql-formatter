@@ -10,10 +10,12 @@ import java.nio.file.Paths
 import java.util.stream.Collectors
 
 /**
- * Issue #15 acceptance: the plugin adds no settings page and owns no configuration file. Code Style
+ * Issue #15 acceptance: the plugin adds no settings page and owns no settings file. Code Style
  * follow-through is read live from the platform's `Code Style | SQL` and the project `SQL Dialects`
- * settings at format time; this test guards that [plugin.xml] registers no configurable extension
- * and that the packaged resources carry no second plugin XML configuration.
+ * settings at format time; this test guards that [plugin.xml] registers no configurable or
+ * persisted component extension and that the packaged XML resources are only the plugin descriptor
+ * plus the intentionally empty conditional descriptor required by the optional `com.intellij.database`
+ * dependency.
  */
 class NoPluginSettingsPageTest {
 
@@ -37,22 +39,48 @@ class NoPluginSettingsPageTest {
             "plugin.xml registers no persisted plugin component state (own configuration file)",
             pluginXml.contains("<component", ignoreCase = true),
         )
+        assertTrue(
+            "optional database dependency must point to its conditional descriptor",
+            pluginXml.contains(
+                """optional="true" config-file="mybatis-sql-formatter-database.xml"""",
+            ),
+        )
     }
 
     @Test
-    fun `packaged resources contain only the plugin descriptor, no own settings xml`() {
+    fun `packaged xml resources are the plugin descriptor plus the empty database descriptor`() {
         val resources = mainResourcesRoot()
         val xmlFiles = Files.walk(resources).use { walk ->
             walk.filter { Files.isRegularFile(it) }
                 .filter { it.toString().endsWith(".xml") }
                 .map { resources.relativize(it).toString().replace('\\', '/') }
+                .sorted()
                 .collect(Collectors.toList())
         }
 
         assertEquals(
-            "the only packaged XML resource must be META-INF/plugin.xml",
-            listOf("META-INF/plugin.xml"),
+            "packaged XML resources must be META-INF/plugin.xml and the empty database config-file",
+            listOf(
+                "META-INF/mybatis-sql-formatter-database.xml",
+                "META-INF/plugin.xml",
+            ),
             xmlFiles,
+        )
+
+        val databaseDescriptor = javaClass
+            .getResource("/META-INF/mybatis-sql-formatter-database.xml")
+        assertTrue(
+            "META-INF/mybatis-sql-formatter-database.xml must be on the test classpath",
+            databaseDescriptor != null,
+        )
+        val text = databaseDescriptor!!.openStream().bufferedReader().use { it.readText() }
+        assertFalse(
+            "the conditional database descriptor must register no extensions",
+            text.contains("<extensions", ignoreCase = true),
+        )
+        assertFalse(
+            "the conditional database descriptor must register no component",
+            text.contains("<component", ignoreCase = true),
         )
     }
 

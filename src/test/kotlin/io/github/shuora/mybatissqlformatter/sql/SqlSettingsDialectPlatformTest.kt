@@ -1,11 +1,11 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import com.intellij.application.options.CodeStyle
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.codeStyle.CodeStyleManager
-import com.intellij.psi.codeStyle.CodeStyleSettingsManager
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.entry.DefaultCodeStyleSnapshotProvider
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
@@ -226,7 +226,7 @@ class SqlSettingsDialectPlatformTest : MybatisPlatformTestBase() {
     /** Reflective bridge to the SQL Code Style settings; test-only, no `com.intellij.database` import. */
     private class SqlCodeStyleBridge(private val project: Project) {
         private val settingsClass = Class.forName("com.intellij.sql.formatter.settings.SqlCodeStyleSettings")
-        private val baseSettings = CodeStyleSettingsManager.getSettings(project)
+        private val baseSettings = CodeStyle.getSettings(project)
         private val customSettings = baseSettings.javaClass
             .getMethod("getCustomSettings", Class::class.java)
             .invoke(baseSettings, settingsClass)

@@ -1,9 +1,9 @@
 package io.github.shuora.mybatissqlformatter.entry
 
+import com.intellij.application.options.CodeStyle
 import com.intellij.lang.Language
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.util.Computable
-import com.intellij.psi.codeStyle.CodeStyleSettingsManager
 import io.github.shuora.mybatissqlformatter.MapperXmlFormatter
 import io.github.shuora.mybatissqlformatter.platform.MybatisPlatformTestBase
 import io.github.shuora.mybatissqlformatter.sql.PureSqlStatementFormatter
@@ -175,7 +175,7 @@ class SqlIndentUnitPlatformTest : MybatisPlatformTestBase() {
         return line.length - line.trimStart().length
     }
 
-    private fun sqlIndentOptions() = CodeStyleSettingsManager.getInstance(project).currentSettings
+    private fun sqlIndentOptions() = CodeStyle.getSettings(project)
         .getCommonSettings(Language.findLanguageByID("SQL")!!)
         .indentOptions!!
 
