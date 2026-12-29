@@ -1,11 +1,7 @@
 package io.github.shuora.mybatissqlformatter.xml
 
-import com.intellij.lang.xml.XMLLanguage
 import com.intellij.openapi.project.Project
-import com.intellij.psi.PsiFileFactory
-import com.intellij.psi.codeStyle.CodeStyleManager
 import com.intellij.psi.xml.XmlFile
-import io.github.shuora.mybatissqlformatter.progress.FormatPerfTracer
 
 /**
  * Reformatting of a MyBatis Mapper XML fragment through a synthetic, non-`<mapper>` root
@@ -73,6 +69,8 @@ object TempXmlFragmentFormatter {
 
     private val DOCTYPE_DECLARATION = Regex("<!DOCTYPE", RegexOption.IGNORE_CASE)
     private val XML_DECLARATION = Regex("<\\?xml(\\s|\\?>|$)", RegexOption.IGNORE_CASE)
+    private val ROOT_TAG_NAME = Regex("[A-Za-z_][A-Za-z0-9_.-]*")
+    private val OPEN_TAG_REGEXES = java.util.concurrent.ConcurrentHashMap<String, Regex>()
 
     /** Result of reformatting one fragment through the synthetic document. */
     data class Result(
@@ -106,8 +104,10 @@ object TempXmlFragmentFormatter {
         project: Project,
         fragment: String,
         rootTag: String = TEMP_ROOT_TAG,
-    ): Result {
-        require(rootTag.matches(Regex("[A-Za-z_][A-Za-z0-9_.-]*"))) { "illegal root tag: '$rootTag'" }
+    ): Result = TempXmlFragmentSession(project).format(fragment, rootTag)
+
+    internal fun validate(fragment: String, rootTag: String) {
+        require(ROOT_TAG_NAME.matches(rootTag)) { "illegal root tag: '$rootTag'" }
         require(rootTag != "mapper") { "synthetic root must not be <mapper>" }
         require(!DOCTYPE_DECLARATION.containsMatchIn(fragment)) {
             "DOCTYPE declarations are not part of a format fragment: keep the prolog and internal DTD " +
@@ -116,23 +116,14 @@ object TempXmlFragmentFormatter {
         require(!XML_DECLARATION.containsMatchIn(fragment)) {
             "The XML declaration is not part of a format fragment: keep the prolog outside the anchored region"
         }
-
-        val document = "<$rootTag>\n$fragment\n</$rootTag>"
-        val file = FormatPerfTracer.measure("XML_PSI_CREATE") {
-            PsiFileFactory.getInstance(project)
-                .createFileFromText("mybatis-fragment.xml", XMLLanguage.INSTANCE, document) as XmlFile
-        }
-
-        FormatPerfTracer.measure("XML_REFORMAT") {
-            CodeStyleManager.getInstance(project).reformat(file)
-        }
-
-        return extract(file, rootTag)
     }
 
-    private fun extract(file: XmlFile, rootTag: String): Result {
+    internal fun extract(file: XmlFile, rootTag: String): Result {
         val text = file.text
-        val openMatch = Regex("<" + Regex.escape(rootTag) + "(?=[\\s>])").find(text)
+        val openRegex = OPEN_TAG_REGEXES.computeIfAbsent(rootTag) {
+            Regex("<" + Regex.escape(rootTag) + "(?=[\\s>])")
+        }
+        val openMatch = openRegex.find(text)
             ?: error("synthetic root <$rootTag> not found in temp document")
         val openEnd = text.indexOf('>', openMatch.range.last) + 1
         val closeStart = text.lastIndexOf("</$rootTag")

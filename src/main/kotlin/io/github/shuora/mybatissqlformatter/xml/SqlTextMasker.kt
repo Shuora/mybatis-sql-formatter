@@ -259,7 +259,7 @@ internal object SqlTextMasker {
     private fun matchClose(text: String, tagName: String, from: Int): Pair<Int, Int>? {
         var depth = 1
         var cursor = from
-        val closeRegex = Regex("</" + Regex.escape(tagName) + """\s*>""", RegexOption.IGNORE_CASE)
+        val closeRegex = closeTagRegex(tagName)
         while (cursor < text.length) {
             val close = closeRegex.find(text, cursor) ?: return null
             // Issue #57: the nested open of the same name is recognised with the quote rule too.
@@ -275,6 +275,13 @@ internal object SqlTextMasker {
         }
         return null
     }
+
+    private val CLOSE_TAG_REGEXES = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
+    private fun closeTagRegex(name: String): Regex =
+        CLOSE_TAG_REGEXES.computeIfAbsent(name.lowercase()) {
+            Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
+        }
 
     private const val SENTINEL_WIDTH = 4
 }

@@ -99,12 +99,13 @@ class PureSqlStatementFormatter(
         scope: FormattingScope,
     ): String {
         val sourceRegions = FormatPerfTracer.measure("SQL_SCAN") { collectRegions(sourceText) }
-        val targetRegions = collectRegions(xmlText)
+        val targetRegions = FormatPerfTracer.measure("SQL_SCAN_TARGET") { collectRegions(xmlText) }
         val scopeRanges = FormatPerfTracer.measure("SQL_SCOPE_FILTER") { resolveScopeRanges(xmlText, scope) }
 
         progress.setPhase(PHASE_SQL_ISLANDS)
         progress.checkCancelled()
         var segmentOffset = 0
+        var includeIndex: SqlIncludeIndex? = null
         val plans = targetRegions.indices.map { index ->
             val target = targetRegions[index]
             val plan = if (!inScope(target, scope, scopeRanges) || target.selfClosing) {
@@ -117,7 +118,8 @@ class PureSqlStatementFormatter(
                 // the platform chose. A `null` here falls through to the 0.4.x own-rule path below.
                 val source = sourceRegions.getOrNull(index)
                 val whole = if (engine is WholeStatementSqlEngine) {
-                    formatWholeStatement(target, source, xmlText, sourceText, xmlStyle, progress)
+                    val fragments = includeIndex ?: SqlIncludeIndex.scan(xmlText).also { includeIndex = it }
+                    formatWholeStatement(target, source, xmlText, sourceText, xmlStyle, progress, fragments)
                 } else {
                     WholeStatementResult(null, "ENGINE_NOT_WHOLE_STATEMENT")
                 }
@@ -188,7 +190,14 @@ class PureSqlStatementFormatter(
             // The reformed segment is rebuilt on LF; the mapper keeps the document's own dominant
             // EOL (ADR-0012 §"EOL preservation"), so normalize the assembled text back to it.
             val eol = if (sourceText.contains("\r\n")) "\r\n" else "\n"
-            builder.toString().replace("\r\n", "\n").replace("\n", eol)
+            FormatPerfTracer.measure("SQL_EOL_NORMALIZE") {
+                val assembled = builder.toString()
+                if (eol == "\n" && !assembled.contains("\r\n")) {
+                    assembled
+                } else {
+                    assembled.replace("\r\n", "\n").replace("\n", eol)
+                }
+            }
         }
     }
 
@@ -269,15 +278,16 @@ class PureSqlStatementFormatter(
         sourceText: String,
         xmlStyle: XmlCodeStyle,
         progress: FormatProgress,
+        fragments: SqlIncludeIndex,
     ): WholeStatementResult {
         // Tag layout (own line vs inline, blank gaps) comes from the XML Layer's result; SQL text
         // content comes from the statement's source body, because the XML Layer may wrap a long
         // single-line SQL leaf at its margin. Merging the two keeps marker placement faithful to
         // the XML layout without feeding the XML wrap artifact to the SQL formatter.
         val layoutBody = source?.let { composeLayoutBody(it, target, sourceText, xmlText) } ?: target.body
-        val includeIndex = SqlIncludeIndex.scan(xmlText)
-        val model = PlatformStatementLayout.build(layoutBody, includeIndex)
-            ?: return WholeStatementResult(null, "UNSUPPORTED_BODY")
+        val model = FormatPerfTracer.measure("SQL_LAYOUT_BUILD") {
+            PlatformStatementLayout.build(layoutBody, fragments)
+        } ?: return WholeStatementResult(null, "UNSUPPORTED_BODY")
         progress.checkCancelled()
         val outcome = try {
             engine.formatIsland(model.engineText)
@@ -292,7 +302,9 @@ class PureSqlStatementFormatter(
         val parentIndent = lineIndentBefore(xmlText, target.openStart)
         val baseIndent = parentIndent + xmlStyle.indentUnit()
         val welded = when (
-            val result = PlatformStatementLayout.weld(model, outcome.formattedText, xmlStyle.tabSize, baseIndent)
+            val result = FormatPerfTracer.measure("SQL_LAYOUT_WELD") {
+                PlatformStatementLayout.weld(model, outcome.formattedText, xmlStyle.tabSize, baseIndent)
+            }
         ) {
             is PlatformStatementLayout.WeldResult.Adopted -> result.body
             is PlatformStatementLayout.WeldResult.Rejected -> return WholeStatementResult(null, result.reason)
@@ -319,7 +331,7 @@ class PureSqlStatementFormatter(
         val out = StringBuilder(body.length + 32)
         var cursor = 0
         while (true) {
-            val open = Regex("""<selectKey\b""", RegexOption.IGNORE_CASE).find(body, cursor) ?: break
+            val open = SELECT_KEY_OPEN.find(body, cursor) ?: break
             val tag = XmlTagScan.openTagAt(body, open.range.first) ?: break
             val close = closeTagRegex(tag.name).find(body, tag.endExclusive) ?: break
             val inner = body.substring(tag.endExclusive, close.range.first)
@@ -345,7 +357,9 @@ class PureSqlStatementFormatter(
         xmlStyle: XmlCodeStyle,
         progress: FormatProgress,
     ): String? {
-        val model = PlatformStatementLayout.build(inner) ?: return null
+        val model = FormatPerfTracer.measure("SQL_LAYOUT_BUILD") {
+            PlatformStatementLayout.build(inner)
+        } ?: return null
         progress.checkCancelled()
         val outcome = try {
             engine.formatIsland(model.engineText)
@@ -357,7 +371,11 @@ class PureSqlStatementFormatter(
         val lineStart = body.lastIndexOf('\n', openStart - 1).let { if (it < 0) 0 else it + 1 }
         val tagIndent = body.substring(lineStart, openStart).takeWhile { it == ' ' || it == '\t' }
         val nestedBase = tagIndent + xmlStyle.indentUnit()
-        return when (val result = PlatformStatementLayout.weld(model, outcome.formattedText, xmlStyle.tabSize, nestedBase)) {
+        return when (
+            val result = FormatPerfTracer.measure("SQL_LAYOUT_WELD") {
+                PlatformStatementLayout.weld(model, outcome.formattedText, xmlStyle.tabSize, nestedBase)
+            }
+        ) {
             is PlatformStatementLayout.WeldResult.Adopted -> "\n" + result.body + "\n" + tagIndent
             else -> null
         }
@@ -1129,7 +1147,7 @@ class PureSqlStatementFormatter(
     private fun matchClose(body: String, tagName: String, from: Int): Pair<Int, Int>? {
         var depth = 1
         var cursor = from
-        val closeRegex = Regex("</" + Regex.escape(tagName) + """\s*>""", RegexOption.IGNORE_CASE)
+        val closeRegex = closeTagRegex(tagName)
         while (cursor < body.length) {
             val close = closeRegex.find(body, cursor) ?: return null
             // Issue #57: the nested open of the same name is recognised with the quote rule too.
@@ -1152,7 +1170,13 @@ class PureSqlStatementFormatter(
         /** Attribute name/value pairs of one open tag; values may contain `>` (issue #57). */
         private val ATTRIBUTE = Regex("""([A-Za-z_:][\w:.-]*)\s*=\s*"([^"]*)"""")
 
+        private val SELECT_KEY_OPEN = Regex("""<selectKey\b""", RegexOption.IGNORE_CASE)
+
+        private val CLOSE_TAG_REGEXES = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
         private fun closeTagRegex(name: String): Regex =
-            Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
+            CLOSE_TAG_REGEXES.computeIfAbsent(name.lowercase()) {
+                Regex("</" + Regex.escape(name) + """\s*>""", RegexOption.IGNORE_CASE)
+            }
     }
 }

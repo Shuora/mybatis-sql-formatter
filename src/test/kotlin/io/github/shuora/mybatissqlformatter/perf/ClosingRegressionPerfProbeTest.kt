@@ -70,6 +70,13 @@ class ClosingRegressionPerfProbeTest : MybatisPlatformTestBase() {
             wholeResult.toLine("MSF-PERF-54 scope=WholeFile sqlSupport=$sqlSupport"),
         )
 
+        // 1b. Production contract (converge = true) on the same WholeFile fixture (issue #73).
+        val production = chained(project, maskSqlText = true, sink = FailureSink.NONE, converge = true)
+        val productionResult = measureScope(production.first, production.second, FormattingScope.WholeFile, original)
+        SpikeMetrics.record(
+            productionResult.toLine("MSF-PERF-54 scope=WholeFile-production converge=true sqlSupport=$sqlSupport"),
+        )
+
         // 2. Regions: selectOrdQueryDao, lines 24-260 per the fixture README stable contract.
         val elements = MapperTopLevelElements.parse(original)!!
         val selected = elements.first { it.id == "selectOrdQueryDao" }
@@ -206,6 +213,7 @@ class ClosingRegressionPerfProbeTest : MybatisPlatformTestBase() {
         project: Project,
         maskSqlText: Boolean,
         sink: FailureSink,
+        converge: Boolean = false,
     ): Pair<MapperXmlFormatter, PureSqlStatementFormatter> {
         val sql = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project), sink)
         val formatter = MapperXmlFormatter(
@@ -214,6 +222,7 @@ class ClosingRegressionPerfProbeTest : MybatisPlatformTestBase() {
             sink,
             FormatProgress.NONE,
             maskSqlText,
+            convergeToFixedPoint = converge,
         )
         return formatter to sql
     }

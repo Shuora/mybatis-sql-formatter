@@ -121,11 +121,54 @@ class FormatPerformancePlatformTest : MybatisPlatformTestBase() {
             worst < REGRESSION_CEILING_MS,
         )
         assertTrue("second format pass must be byte-for-byte stable", stable)
+
+        // Issue #73: production entry contract (fixed-point convergence on) on the same fixture,
+        // recorded separately from the single-pass gate line above.
+        val productionFormatter = chainedFormatter(project, convergeToFixedPoint = true)
+        fun formatProduction(input: String): String =
+            WriteCommandAction.runWriteCommandAction(project, Computable {
+                productionFormatter.format(input, xmlStyle, sqlStyle)
+            })
+        val productionColdStart = System.nanoTime()
+        var productionCurrent = formatProduction(original)
+        val productionColdMs = (System.nanoTime() - productionColdStart) / 1_000_000
+        repeat(WARMUP_REPS) { productionCurrent = formatProduction(productionCurrent) }
+        FormatPerfTracer.enabled = true
+        FormatPerfTracer.reset()
+        val productionPlanMs = mutableListOf<Long>()
+        repeat(REPS) {
+            val start = System.nanoTime()
+            productionCurrent = formatProduction(productionCurrent)
+            productionPlanMs += (System.nanoTime() - start) / 1_000_000
+        }
+        val productionStable = formatProduction(productionCurrent) == productionCurrent
+        val productionSegments = FormatPerfTracer.snapshot()
+        FormatPerfTracer.enabled = false
+        FormatPerfTracer.reset()
+
+        val productionSorted = productionPlanMs.sorted()
+        val productionSegmentLine = productionSegments.entries.sortedBy { it.key }.joinToString(" ") { (name, segment) ->
+            "$name=${segment.totalNanos / 1_000_000}ms/${segment.count}calls/" +
+                "max${segment.maxNanos / 1_000_000}ms"
+        }
+        SpikeMetrics.record(
+            "MSF-PERF-GATE-RUN mode=production converge=true label=2000 statements=$STATEMENTS_LARGE " +
+                "topLevelStatements=$topLevelStatements lines=$lines coldMs=$productionColdMs " +
+                "warmPlanMs=${productionPlanMs.joinToString("/")} min=${productionSorted.first()} " +
+                "median=${productionSorted[productionSorted.size / 2]} worst=${productionSorted.last()} " +
+                "idempotent=$productionStable sqlSupport=true segments=[$productionSegmentLine]",
+        )
+        assertEquals("production convergence must not change the formatted output", current, productionCurrent)
+        assertTrue("production run must be byte-for-byte stable", productionStable)
     }
 
-    private fun chainedFormatter(project: Project): MapperXmlFormatter {
+    private fun chainedFormatter(project: Project, convergeToFixedPoint: Boolean = false): MapperXmlFormatter {
         val sqlFormatter = PureSqlStatementFormatter(TempSqlSqlIslandEngine(project))
-        return MapperXmlFormatter(sqlFormatter, PlatformXmlFragmentHost(project))
+        return MapperXmlFormatter(
+            sqlFormatter,
+            PlatformXmlFragmentHost(project),
+            convergeToFixedPoint = convergeToFixedPoint,
+        )
     }
 
     private companion object {

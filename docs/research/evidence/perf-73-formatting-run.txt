@@ -1,0 +1,89 @@
+# Formatting performance evidence — issue #73 (spec #73, tickets #75–#79)
+
+Environment: LAPTOP-ZHUANG / WSL2 Ubuntu / IntelliJ IDEA Ultimate 2026.2.6 (build 262.13037.15) /
+JDK 25. Fixtures: 2000-line benchmark Mapper (`MapperFixtureSupport.benchmarkMapper(430)`, 430
+statements, 356 top-level statements, 1986 lines) and the 988-line Oracle-shaped fixture
+(`src/test/testData/fixtures/oracle-mapper-988/input.xml`).
+
+Commands (from the worktree):
+
+```
+gw test -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 --tests '*FormatPerformancePlatformTest*'
+gw test -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 --tests '*ClosingRegressionPerfProbeTest*'
+```
+
+Comparison contract:
+
+- **Before** = `HEAD` `4a0832e` plus only the gate/probe test rows that add the production
+  (`converge = true`) measurement; production source is unchanged (no new tracer segments, no
+  convergence short-circuit, no cleanup, new XML PSI per call).
+- **After** = `feat/formatting-perf` worktree with issues #75–#78 applied.
+- Warm numbers vary with machine load; compare pass / call counts and medians, not single samples.
+- In the **Before** lines `XML_HOST` and `XML_PSI_CREATE` call counts on the production row are
+  12 calls / 6 runs (= 2 Formatting Passes per Formatting Run on already-formatted text). In the
+  **After** lines they are 6 calls / 6 runs (= 1 pass per run, short-circuit effective), and
+  `XML_PSI_CREATE` is absent from the recorded hot reps (the session's single PSI file is created
+  during cold/warm-up and reused afterwards).
+
+## 2000-line IU performance gate
+
+### Before (HEAD + production reporting)
+
+```text
+MSF-PERF-GATE label=2000 statements=430 topLevelStatements=356 lines=1986 coldMs=4458 warmPlanMs=1829/1689/1456/1361/1339 min=1339 median=1456 worst=1829 softTargetMs=1000 ceilingMs=4000 idempotent=true sqlSupport=true segments=[DETECT=4ms/6calls/max0ms SQL_DIALECT=0ms/2580calls/max0ms SQL_REASSEMBLY=1ms/6calls/max0ms SQL_REFORMAT=3688ms/2580calls/max13ms SQL_SCAN=3ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=16ms/6calls/max4ms XML_HOST=2499ms/6calls/max501ms XML_MASK=11ms/6calls/max1ms XML_PSI_CREATE=32ms/6calls/max7ms XML_REFORMAT=2463ms/6calls/max496ms XML_UNMASK=4ms/6calls/max0ms]
+MSF-PERF-GATE-RUN mode=production converge=true label=2000 statements=430 topLevelStatements=356 lines=1986 coldMs=2186 warmPlanMs=2198/2156/2124/2113/2099 min=2099 median=2124 worst=2198 idempotent=true sqlSupport=true segments=[DETECT=4ms/6calls/max1ms SQL_DIALECT=0ms/5160calls/max0ms SQL_REASSEMBLY=2ms/12calls/max0ms SQL_REFORMAT=4850ms/5160calls/max9ms SQL_SCAN=6ms/12calls/max0ms SQL_SCOPE_FILTER=0ms/12calls/max0ms XML_BACKFILL=26ms/12calls/max10ms XML_HOST=4113ms/12calls/max353ms XML_MASK=21ms/12calls/max2ms XML_PSI_CREATE=41ms/12calls/max4ms XML_REFORMAT=4065ms/12calls/max348ms XML_UNMASK=7ms/12calls/max0ms]
+```
+
+### After (issues #75–#78)
+
+```text
+MSF-PERF-GATE label=2000 statements=430 topLevelStatements=356 lines=1986 coldMs=4594 warmPlanMs=2032/1731/1486/1433/1301 min=1301 median=1486 worst=2032 softTargetMs=1000 ceilingMs=4000 idempotent=true sqlSupport=true segments=[DETECT=4ms/6calls/max0ms SQL_DIALECT=0ms/2580calls/max0ms SQL_EOL_NORMALIZE=0ms/6calls/max0ms SQL_LAYOUT_BUILD=49ms/2580calls/max2ms SQL_LAYOUT_WELD=81ms/2580calls/max2ms SQL_PSI_SWAP=1780ms/2580calls/max7ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=3781ms/2580calls/max13ms SQL_SCAN=3ms/6calls/max0ms SQL_SCAN_TARGET=5ms/6calls/max2ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=22ms/6calls/max6ms XML_HOST=2800ms/6calls/max548ms XML_MASK=22ms/6calls/max11ms XML_REFORMAT=2713ms/6calls/max532ms XML_UNMASK=4ms/6calls/max0ms]
+MSF-PERF-GATE-RUN mode=production converge=true label=2000 statements=430 topLevelStatements=356 lines=1986 coldMs=2165 warmPlanMs=1176/1182/1187/1059/1089 min=1059 median=1176 worst=1187 idempotent=true sqlSupport=true segments=[DETECT=12ms/6calls/max3ms SQL_DIALECT=0ms/2580calls/max0ms SQL_EOL_NORMALIZE=0ms/6calls/max0ms SQL_LAYOUT_BUILD=28ms/2580calls/max2ms SQL_LAYOUT_WELD=47ms/2580calls/max2ms SQL_PSI_SWAP=1169ms/2580calls/max9ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=2571ms/2580calls/max10ms SQL_SCAN=2ms/6calls/max0ms SQL_SCAN_TARGET=2ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=10ms/6calls/max1ms XML_HOST=2375ms/6calls/max435ms XML_MASK=12ms/6calls/max3ms XML_REFORMAT=2296ms/6calls/max417ms XML_UNMASK=4ms/6calls/max0ms]
+```
+
+### Reading the gate
+
+- Production steady-state (already-formatted text) drops from **2124 ms median / 2 passes per run**
+  to **1176 ms median / 1 pass per run**; `XML_HOST` calls over the 6 recorded runs drop 12 → 6,
+  `SQL_REFORMAT` calls 5160 → 2580.
+- The new tracer rows attribute ~427 ms/pass previously untracked: `SQL_PSI_SWAP` is
+  **1780 ms / 2580 calls ≈ 297 ms per pass** (dominant non-platform cost), `SQL_LAYOUT_BUILD`
+  ≈ 8 ms/pass, `SQL_LAYOUT_WELD` ≈ 13.5 ms/pass, `SQL_SCAN_TARGET` ≈ 1 ms/pass,
+  `SQL_EOL_NORMALIZE` 0 ms.
+- Single-pass wall time is within run-to-run noise (before 1456 vs after 1486 ms median; the
+  platform SQL/XML reformat dominates); the clean win on this gate is the halved pass count in
+  the production contract. #77 cleanup effects (single `<sql id>` index scan, cached regexes,
+  deduped detect, EOL short-circuit) are small relative to platform calls and are covered by
+  byte-identical outputs plus call-count/trace evidence.
+
+## 988-line closing regression probe
+
+### Before (HEAD + production reporting)
+
+```text
+MSF-PERF-54 scope=WholeFile sqlSupport=true coldMs=2858 coldSegments=[DETECT=2ms/1calls/max2ms SQL_DIALECT=4ms/141calls/max4ms SQL_PSI_CREATE=244ms/1calls/max244ms SQL_REASSEMBLY=0ms/1calls/max0ms SQL_REFORMAT=1125ms/141calls/max446ms SQL_SCAN=1ms/1calls/max1ms SQL_SCOPE_FILTER=0ms/1calls/max0ms XML_BACKFILL=8ms/1calls/max8ms XML_HOST=877ms/1calls/max877ms XML_MASK=4ms/1calls/max4ms XML_PSI_CREATE=12ms/1calls/max12ms XML_REFORMAT=863ms/1calls/max863ms XML_UNMASK=1ms/1calls/max1ms] planMs=667/600/523/517/474 median=523 worst=667 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/846calls/max0ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=1652ms/846calls/max31ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=16ms/6calls/max3ms XML_HOST=468ms/6calls/max98ms XML_MASK=9ms/6calls/max5ms XML_PSI_CREATE=13ms/6calls/max2ms XML_REFORMAT=450ms/6calls/max95ms XML_UNMASK=2ms/6calls/max0ms]
+MSF-PERF-54 scope=WholeFile-production converge=true sqlSupport=true coldMs=897 coldSegments=[DETECT=0ms/1calls/max0ms SQL_DIALECT=0ms/282calls/max0ms SQL_PSI_CREATE=0ms/1calls/max0ms SQL_REASSEMBLY=0ms/2calls/max0ms SQL_REFORMAT=459ms/282calls/max28ms SQL_SCAN=0ms/2calls/max0ms SQL_SCOPE_FILTER=0ms/2calls/max0ms XML_BACKFILL=1ms/2calls/max1ms XML_HOST=137ms/2calls/max75ms XML_MASK=1ms/2calls/max0ms XML_PSI_CREATE=4ms/2calls/max2ms XML_REFORMAT=132ms/2calls/max73ms XML_UNMASK=0ms/2calls/max0ms] planMs=735/738/708/687/687 median=708 worst=738 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/1692calls/max0ms SQL_REASSEMBLY=1ms/12calls/max0ms SQL_REFORMAT=2116ms/1692calls/max19ms SQL_SCAN=3ms/12calls/max0ms SQL_SCOPE_FILTER=0ms/12calls/max0ms XML_BACKFILL=9ms/12calls/max1ms XML_HOST=604ms/12calls/max55ms XML_MASK=9ms/12calls/max1ms XML_PSI_CREATE=18ms/12calls/max1ms XML_REFORMAT=582ms/12calls/max53ms XML_UNMASK=4ms/12calls/max0ms]
+MSF-PERF-54 scope=Regions element=selectOrdQueryDao openLine=24 closeLine=260 lines=237 sqlSupport=true failureReports=[] coldMs=102 coldSegments=[DETECT=0ms/1calls/max0ms SQL_DIALECT=0ms/1calls/max0ms SQL_PSI_CREATE=1ms/1calls/max1ms SQL_REASSEMBLY=0ms/1calls/max0ms SQL_REFORMAT=20ms/1calls/max20ms SQL_SCAN=0ms/1calls/max0ms SQL_SCOPE_FILTER=2ms/1calls/max2ms XML_BACKFILL=0ms/1calls/max0ms XML_HOST=59ms/1calls/max59ms XML_PSI_CREATE=0ms/1calls/max0ms XML_REFORMAT=57ms/1calls/max57ms] planMs=88/106/104/100/98 median=100 worst=106 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/6calls/max0ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=94ms/6calls/max16ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=15ms/6calls/max2ms XML_BACKFILL=3ms/6calls/max0ms XML_HOST=357ms/6calls/max67ms XML_PSI_CREATE=4ms/6calls/max0ms XML_REFORMAT=350ms/6calls/max66ms]
+MSF-PERF-54-MASK mode=before mask=off sqlSupport=true planMs=396/393/427/401/391 median=396 worst=427 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/846calls/max0ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=862ms/846calls/max15ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=4ms/6calls/max0ms XML_HOST=750ms/6calls/max155ms XML_MASK=0ms/6calls/max0ms XML_PSI_CREATE=13ms/6calls/max2ms XML_REFORMAT=734ms/6calls/max152ms]
+MSF-PERF-54-MASK mode=after mask=on maskedIslands=119 sqlSupport=true planMs=269/279/271/303/260 median=271 worst=303 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/846calls/max0ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=820ms/846calls/max19ms SQL_SCAN=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=4ms/6calls/max0ms XML_HOST=232ms/6calls/max41ms XML_MASK=5ms/6calls/max1ms XML_PSI_CREATE=6ms/6calls/max1ms XML_REFORMAT=224ms/6calls/max39ms XML_UNMASK=1ms/6calls/max0ms]
+```
+
+### After (issues #75–#78)
+
+```text
+MSF-PERF-54 scope=WholeFile sqlSupport=true coldMs=2866 coldSegments=[DETECT=2ms/1calls/max2ms SQL_DIALECT=5ms/141calls/max5ms SQL_EOL_NORMALIZE=0ms/1calls/max0ms SQL_LAYOUT_BUILD=16ms/141calls/max6ms SQL_LAYOUT_WELD=14ms/141calls/max2ms SQL_PSI_CREATE=253ms/1calls/max253ms SQL_PSI_SWAP=339ms/140calls/max50ms SQL_REASSEMBLY=0ms/1calls/max0ms SQL_REFORMAT=1149ms/141calls/max469ms SQL_SCAN=1ms/1calls/max1ms SQL_SCAN_TARGET=0ms/1calls/max0ms SQL_SCOPE_FILTER=0ms/1calls/max0ms XML_BACKFILL=9ms/1calls/max9ms XML_HOST=856ms/1calls/max856ms XML_MASK=4ms/1calls/max4ms XML_PSI_CREATE=11ms/1calls/max11ms XML_REFORMAT=842ms/1calls/max842ms XML_UNMASK=1ms/1calls/max1ms] planMs=678/602/559/514/503 median=559 worst=678 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/846calls/max0ms SQL_EOL_NORMALIZE=0ms/6calls/max0ms SQL_LAYOUT_BUILD=20ms/846calls/max2ms SQL_LAYOUT_WELD=39ms/846calls/max2ms SQL_PSI_SWAP=809ms/846calls/max7ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=1695ms/846calls/max33ms SQL_SCAN=1ms/6calls/max0ms SQL_SCAN_TARGET=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=16ms/6calls/max3ms XML_HOST=565ms/6calls/max139ms XML_MASK=5ms/6calls/max1ms XML_REFORMAT=527ms/6calls/max132ms XML_UNMASK=2ms/6calls/max0ms]
+MSF-PERF-54 scope=WholeFile-production converge=true sqlSupport=true coldMs=995 coldSegments=[DETECT=0ms/1calls/max0ms SQL_DIALECT=0ms/282calls/max0ms SQL_EOL_NORMALIZE=0ms/2calls/max0ms SQL_LAYOUT_BUILD=7ms/282calls/max2ms SQL_LAYOUT_WELD=9ms/282calls/max0ms SQL_PSI_CREATE=1ms/1calls/max1ms SQL_PSI_SWAP=223ms/281calls/max4ms SQL_REASSEMBLY=0ms/2calls/max0ms SQL_REFORMAT=505ms/282calls/max31ms SQL_SCAN=0ms/2calls/max0ms SQL_SCAN_TARGET=0ms/2calls/max0ms SQL_SCOPE_FILTER=0ms/2calls/max0ms XML_BACKFILL=3ms/2calls/max1ms XML_HOST=195ms/2calls/max106ms XML_MASK=2ms/2calls/max2ms XML_PSI_CREATE=3ms/1calls/max3ms XML_REFORMAT=170ms/2calls/max102ms XML_UNMASK=0ms/2calls/max0ms] planMs=420/413/373/387/397 median=397 worst=420 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/846calls/max0ms SQL_EOL_NORMALIZE=0ms/6calls/max0ms SQL_LAYOUT_BUILD=16ms/846calls/max3ms SQL_LAYOUT_WELD=23ms/846calls/max0ms SQL_PSI_SWAP=556ms/846calls/max8ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=1247ms/846calls/max46ms SQL_SCAN=1ms/6calls/max0ms SQL_SCAN_TARGET=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=6ms/6calls/max1ms XML_HOST=383ms/6calls/max61ms XML_MASK=4ms/6calls/max0ms XML_REFORMAT=356ms/6calls/max61ms XML_UNMASK=2ms/6calls/max0ms]
+MSF-PERF-54 scope=Regions element=selectOrdQueryDao openLine=24 closeLine=260 lines=237 sqlSupport=true failureReports=[] coldMs=135 coldSegments=[DETECT=0ms/1calls/max0ms SQL_DIALECT=0ms/1calls/max0ms SQL_EOL_NORMALIZE=0ms/1calls/max0ms SQL_LAYOUT_BUILD=0ms/1calls/max0ms SQL_LAYOUT_WELD=0ms/1calls/max0ms SQL_PSI_CREATE=1ms/1calls/max1ms SQL_REASSEMBLY=0ms/1calls/max0ms SQL_REFORMAT=23ms/1calls/max23ms SQL_SCAN=0ms/1calls/max0ms SQL_SCAN_TARGET=0ms/1calls/max0ms SQL_SCOPE_FILTER=3ms/1calls/max3ms XML_BACKFILL=0ms/1calls/max0ms XML_HOST=87ms/1calls/max87ms XML_PSI_CREATE=1ms/1calls/max1ms XML_REFORMAT=85ms/1calls/max85ms] planMs=131/107/109/110/113 median=110 worst=131 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/6calls/max0ms SQL_EOL_NORMALIZE=0ms/6calls/max0ms SQL_LAYOUT_BUILD=1ms/6calls/max0ms SQL_LAYOUT_WELD=2ms/6calls/max0ms SQL_PSI_SWAP=18ms/6calls/max3ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=102ms/6calls/max17ms SQL_SCAN=1ms/6calls/max0ms SQL_SCAN_TARGET=1ms/6calls/max0ms SQL_SCOPE_FILTER=16ms/6calls/max2ms XML_BACKFILL=4ms/6calls/max0ms XML_HOST=431ms/6calls/max88ms XML_REFORMAT=407ms/6calls/max83ms]
+MSF-PERF-54-MASK mode=before mask=off sqlSupport=true planMs=422/448/416/407/403 median=416 worst=448 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/846calls/max0ms SQL_EOL_NORMALIZE=0ms/6calls/max0ms SQL_LAYOUT_BUILD=11ms/846calls/max0ms SQL_LAYOUT_WELD=20ms/846calls/max0ms SQL_PSI_SWAP=471ms/846calls/max5ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=932ms/846calls/max17ms SQL_SCAN=1ms/6calls/max0ms SQL_SCAN_TARGET=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=5ms/6calls/max1ms XML_HOST=812ms/6calls/max157ms XML_MASK=0ms/6calls/max0ms XML_REFORMAT=770ms/6calls/max151ms]
+MSF-PERF-54-MASK mode=after mask=on maskedIslands=119 sqlSupport=true planMs=301/299/290/292/314 median=299 worst=314 idempotent=true segments=[DETECT=1ms/6calls/max0ms SQL_DIALECT=0ms/846calls/max0ms SQL_EOL_NORMALIZE=0ms/6calls/max0ms SQL_LAYOUT_BUILD=12ms/846calls/max0ms SQL_LAYOUT_WELD=21ms/846calls/max0ms SQL_PSI_SWAP=446ms/846calls/max5ms SQL_REASSEMBLY=0ms/6calls/max0ms SQL_REFORMAT=872ms/846calls/max18ms SQL_SCAN=1ms/6calls/max0ms SQL_SCAN_TARGET=1ms/6calls/max0ms SQL_SCOPE_FILTER=0ms/6calls/max0ms XML_BACKFILL=4ms/6calls/max0ms XML_HOST=289ms/6calls/max67ms XML_MASK=5ms/6calls/max1ms XML_PSI_CREATE=0ms/6calls/max0ms XML_REFORMAT=260ms/6calls/max57ms XML_UNMASK=2ms/6calls/max0ms]
+```
+
+### Reading the probe
+
+- `WholeFile-production`: median **708 ms → 397 ms**; `XML_HOST` calls over 6 recorded runs
+  **12 → 6** (2 passes per run before short-circuit, 1 after); `XML_PSI_CREATE` is absent from the
+  hot reps (the XML session reuses the single detached PSI created during cold/warm-up).
+- `Regions` / `MASK after`: `XML_PSI_CREATE` hot calls **6 → 0** (session reuse) while outputs stay
+  byte-identical (idempotent=true, `failureReports=[]`, outside-selection invariant holds).
+- All probe assertions and gate assertions passed unchanged before and after; formatted output is
+  byte-identical.

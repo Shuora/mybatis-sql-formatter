@@ -95,18 +95,21 @@ internal object PlatformStatementLayout {
      */
     internal data class MarkerSyntax(val head: String, val tail: String) {
         val regex: Regex = Regex(Regex.escape(head) + """(\d+)""" + Regex.escape(tail))
+        private val markerPattern: String = Regex.escape(head) + """\d+""" + Regex.escape(tail)
+        val adjacentRegex: Regex = Regex("($markerPattern)([ \\t]{2,})($markerPattern)")
 
         fun marker(id: Int): String = head + id + tail
     }
 
+    private val DEFAULT_SYNTAX = MarkerSyntax("/*__MSFTAG_", MARKER_TAIL)
+
     private fun chooseSyntax(text: String): MarkerSyntax {
-        var suffix = ""
-        var attempt = 0
+        if (!text.contains(DEFAULT_SYNTAX.head)) return DEFAULT_SYNTAX
+        var attempt = 1
         while (true) {
-            val syntax = MarkerSyntax("/*__MSFTAG$suffix" + "_", MARKER_TAIL)
+            val syntax = MarkerSyntax("/*__MSFTAG$attempt" + "_", MARKER_TAIL)
             if (!text.contains(syntax.head)) return syntax
             attempt++
-            suffix = attempt.toString()
         }
     }
 
@@ -783,9 +786,9 @@ internal object PlatformStatementLayout {
         // The platform adds a space between an identifier (a ghost token) and a trailing comment;
         // once the ghost is removed that space would pile up between adjacent inline markers on
         // every pass. One single space is the canonical inline gap.
-        val markerPattern = Regex.escape(syntax.head) + """\d+""" + Regex.escape(syntax.tail)
-        val adjacent = Regex("($markerPattern)([ \\t]{2,})($markerPattern)")
-        return adjacent.replace(out.toString()) { match -> match.groupValues[1] + " " + match.groupValues[3] }
+        return syntax.adjacentRegex.replace(out.toString()) { match ->
+            match.groupValues[1] + " " + match.groupValues[3]
+        }
     }
 
     /**

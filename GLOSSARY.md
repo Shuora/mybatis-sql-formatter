@@ -88,6 +88,18 @@ _Avoid_: 选区单位
 任何 formatter 运行之前由选区解析出的一等排版范围：`WholeFile`，或 `Regions`（一组相交 Minimal Complete Element 的稳定 key 与原始 block 范围）。XML Layer、SQL Layer 与替换计划共用同一个 scope；不再"先排全文、再挑选区"。无选区、caret、零长度选区，或选区只落在元素间空白、prolog、尾部等无法锚定的区域 → `WholeFile`。
 _Avoid_: 选区范围、格式化区域
 
+**Formatting Pass（一趟）**:
+一次 `formatOnce`：检测闸门通过后，XML Layer 与 SQL Layer 各跑一遍并组装成一份输出文本。性能门禁的单趟口径（`converge = false`）与各 tracer 分段计数都按 Formatting Pass 统计。
+_Avoid_: 一次格式化、单轮、iteration
+
+**Formatting Run（生产入口一次 Reformat）**:
+用户在 Explicit Reformat 上触发一次、由 `MapperXmlFormatter` 在同一个 FormatProgress 与同一个运行内临时格式化会话下完成的整次调用；开启 Convergence 时包含 1~3 个 Formatting Pass（已格式化文件短路后 1 趟，仍会移动的文件 2~3 趟）。生产口径的性能数字按 Formatting Run 记录。
+_Avoid_: 一次格式化、格式化任务、run
+
+**Convergence（定点收敛）**:
+生产入口 `ReformatCodeEntryListener` 开启的收敛契约（ADR-0025 §6.3）：重复 Formatting Pass，直到相邻两趟输出逐字节相同（输出不再移动），或达到 3 趟上限；第一趟结果已经等于输入文本时直接短路返回，不再执行确认趟。保证第二次 Reformat Code 是 no-op。
+_Avoid_: 幂等、循环格式化、多次排版
+
 **SQL 文本遮罩**:
 WholeFile XML host 解析 body 之前，把符合条件的多行 SQL Island 内部替换为短哨兵、host 排好标签布局后逐字还原的保护机制（issue #53，ADR-0024 §3）。只遮罩岛内部，岛边界前后空白保留；inline 与 own-line 单行岛保持原文；Regions 选区路径不遮罩。目标是压低密集 Mapper 的 XML_HOST / XML_REFORMAT 成本，不是脱敏或改写 SQL 语义。
 _Avoid_: SQL 脱敏、SQL 掩码、占位符遮罩

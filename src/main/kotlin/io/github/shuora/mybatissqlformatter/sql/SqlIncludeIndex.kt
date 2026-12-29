@@ -21,7 +21,7 @@ internal class SqlIncludeIndex(private val bodies: Map<String, List<String?>>) {
         private val ID_ATTRIBUTE = Regex("""\bid\s*=\s*"([^"]*)"""")
 
         fun scan(xmlText: String): SqlIncludeIndex {
-            val text = xmlText.replace("\r\n", "\n")
+            val text = if (xmlText.contains("\r\n")) xmlText.replace("\r\n", "\n") else xmlText
             val bodies = LinkedHashMap<String, MutableList<String?>>()
             var from = 0
             while (true) {

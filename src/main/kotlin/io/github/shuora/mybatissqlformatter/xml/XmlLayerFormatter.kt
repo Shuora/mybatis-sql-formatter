@@ -85,10 +85,12 @@ internal class XmlLayerFormatter(
     private val failureSink: FailureSink = FailureSink.NONE,
     private val progress: FormatProgress = FormatProgress.NONE,
     private val maskSqlText: Boolean = true,
+    /** Caller already passed the Mapper gate for this pass; skip the duplicate scan. */
+    private val mapperAlreadyDetected: Boolean = false,
 ) {
 
     fun format(text: String, scope: FormattingScope = FormattingScope.WholeFile): String {
-        if (!MapperXmlDetector.isMapperXml(text)) return text
+        if (!mapperAlreadyDetected && !MapperXmlDetector.isMapperXml(text)) return text
 
         val doc = MapperDocument.parse(text) ?: run {
             failureSink.onFailure(

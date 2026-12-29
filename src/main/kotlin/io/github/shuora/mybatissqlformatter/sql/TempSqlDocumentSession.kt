@@ -98,15 +98,19 @@ internal class TempSqlDocumentSession(private val project: Project?) {
         if (cached != null && cached.isValid) {
             val document = cached.viewProvider.document
             if (document != null) {
-                try {
-                    val manager = PsiDocumentManager.getInstance(project)
-                    manager.doPostponedOperationsAndUnblockDocument(document)
-                    document.setText(sql)
-                    manager.commitDocument(document)
-                    if (cached.isValid) return cached
-                } catch (_: Throwable) {
-                    cachedFile = null
+                val reused = FormatPerfTracer.measure("SQL_PSI_SWAP") {
+                    try {
+                        val manager = PsiDocumentManager.getInstance(project)
+                        manager.doPostponedOperationsAndUnblockDocument(document)
+                        document.setText(sql)
+                        manager.commitDocument(document)
+                        cached.isValid
+                    } catch (_: Throwable) {
+                        false
+                    }
                 }
+                if (reused) return cached
+                cachedFile = null
             }
         }
         val fresh = FormatPerfTracer.measure("SQL_PSI_CREATE") {

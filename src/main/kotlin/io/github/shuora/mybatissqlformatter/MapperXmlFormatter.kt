@@ -147,7 +147,13 @@ open class MapperXmlFormatter(
         // statements; it never touches a tag node. The XML indent settings travel in [xmlStyle]
         // so the SQL segment can derive its Base Column from the XML nesting. Both layers receive
         // the same [scope]; an out-of-scope statement keeps its XML Layer body and its original island.
-        val afterXml = XmlLayerFormatter(xmlHost, failureSink, progress, maskSqlText).format(text, scope)
+        val afterXml = XmlLayerFormatter(
+            xmlHost,
+            failureSink,
+            progress,
+            maskSqlText,
+            mapperAlreadyDetected = true,
+        ).format(text, scope)
         return if (sqlStatementFormatter == null) {
             afterXml
         } else {
@@ -157,7 +163,7 @@ open class MapperXmlFormatter(
 
     private fun converge(formatPass: (String) -> String, text: String, enabled: Boolean): String {
         val first = formatPass(text)
-        if (!enabled) return first
+        if (!enabled || first == text) return first
         var current = first
         repeat(MAX_CONVERGENCE_PASSES - 1) {
             val next = formatPass(current)

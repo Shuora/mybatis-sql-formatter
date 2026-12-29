@@ -28,11 +28,16 @@ class PlatformXmlFragmentHost(
     private val failureSink: FailureSink = FailureSink.NONE,
 ) : XmlFragmentHost {
 
+    // Issue #73: one reused detached XML PSI per host instance (one ReformatCode run); the session
+    // drops and recreates the file on invalidation or failure.
+    private val session: TempXmlFragmentSession? = project?.let { TempXmlFragmentSession(it) }
+
     override fun formatFragment(fragment: String): String? {
         val project = project ?: return null
+        val session = session ?: return null
         return try {
             WriteCommandAction.runWriteCommandAction(project, Computable {
-                TempXmlFragmentFormatter.format(project, fragment).innerText
+                session.format(fragment).innerText
             })
         } catch (t: Throwable) {
             // The adapter still degrades to `null` (the XML Layer keeps the original fragment);
