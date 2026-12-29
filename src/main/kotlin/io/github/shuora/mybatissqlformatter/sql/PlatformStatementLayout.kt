@@ -74,8 +74,10 @@ internal object PlatformStatementLayout {
         val depth: Int,
         /** Id of the top-level ancestor open marker (its own id when depth is 0). */
         val rootId: Int,
+        /** ADR-0026: for an expanded `<include>` leaf marker, the id of its paired end marker. */
+        val expandEndId: Int = 0,
     ) {
-        enum class Kind { OPEN, CLOSE, LEAF }
+        enum class Kind { OPEN, CLOSE, LEAF, END }
     }
 
     /**
@@ -125,18 +127,32 @@ internal object PlatformStatementLayout {
     // --- Build ----------------------------------------------------------------------------
 
     /** Builds the engine model for one Statement Element body, or `null` when unsupported. */
-    fun build(body: String): StatementModel? {
+    fun build(body: String, fragments: SqlIncludeIndex = SqlIncludeIndex.EMPTY): StatementModel? {
         val text = body.replace("\r\n", "\n")
         val nodes = parse(text, 0, text.length) ?: return null
         val syntax = chooseSyntax(text)
-        val state = EmitState(syntax)
+        val expansions = collectExpansions(nodes, text, fragments)
+        val attempt = emitModel(nodes, text, syntax, expansions) ?: return null
+        if (expansions.isEmpty() || !hasMultipleStatements(attempt.first)) return attempt.second
+        // Concatenation admission (ADR-0026): a second top-level statement keyword after expansion
+        // means the include was not a column list; keep every include as a leaf marker.
+        return emitModel(nodes, text, syntax, emptyMap())?.second
+    }
+
+    private fun emitModel(
+        nodes: List<Node>,
+        text: String,
+        syntax: MarkerSyntax,
+        expansions: Map<Int, String>,
+    ): Pair<String, StatementModel>? {
+        val state = EmitState(syntax, expansions)
         if (!emit(nodes, text, state, override = null)) return null
         val raw = state.builder.text.toString()
         val masked = PlaceholderGuard.mask(raw)
         val dedented = SqlIslandReformer.normalizeIslandForEngine(masked.masked)
         if (dedented.isEmpty()) return null
         val engineText = canonicalIndent(dedented)
-        return StatementModel(
+        return raw to StatementModel(
             engineText = engineText,
             markers = state.markers,
             syntax = state.syntax,
@@ -145,6 +161,101 @@ internal object PlatformStatementLayout {
             entityChains = state.builder.entityChains,
             reinserts = state.reinserts,
         )
+    }
+
+    /** Own-line, literal `refid`, unique pure `<sql id>` body: node start → fragment body. */
+    private fun collectExpansions(nodes: List<Node>, body: String, fragments: SqlIncludeIndex): Map<Int, String> {
+        if (fragments === SqlIncludeIndex.EMPTY) return emptyMap()
+        val out = LinkedHashMap<Int, String>()
+        fun visit(list: List<Node>) {
+            for (node in list) {
+                when (node) {
+                    is Node.Opaque -> {
+                        if (node.label == "include") {
+                            val fragment = expansionFragment(body, node.start, node.end, fragments)
+                            if (fragment != null) out[node.start] = fragment
+                        }
+                    }
+                    is Node.Element -> visit(node.children ?: emptyList())
+                    is Node.Text -> {}
+                }
+            }
+        }
+        visit(nodes)
+        return out
+    }
+
+    private fun expansionFragment(body: String, start: Int, end: Int, fragments: SqlIncludeIndex): String? {
+        val lineStart = body.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
+        if (body.substring(lineStart, start).isNotBlank()) return null
+        val lineEnd = body.indexOf('\n', end).let { if (it < 0) body.length else it }
+        if (body.substring(end, lineEnd).isNotBlank()) return null
+        val tag = XmlTagScan.openTagAt(body, start) ?: return null
+        if (tag.endExclusive > end) return null
+        if (!tag.selfClosing) {
+            val closeStart = body.lastIndexOf("</", end - 1)
+            if (closeStart < tag.endExclusive) return null
+            if (body.substring(tag.endExclusive, closeStart).isNotBlank()) return null
+        }
+        val refid = ATTRIBUTE.findAll(body.substring(start, tag.endExclusive))
+            .firstOrNull { it.groupValues[1].equals("refid", ignoreCase = true) }
+            ?.groupValues?.get(2)
+            ?.trim()
+            ?: return null
+        if (refid.isEmpty() || refid.contains("\${") || refid.contains("#{")) return null
+        return fragments.fragmentFor(refid)
+    }
+
+    private val STATEMENT_KEYWORDS = setOf("select", "insert", "update", "delete", "merge", "with")
+
+    /** True when the engine text holds more than one top-level statement keyword. */
+    private fun hasMultipleStatements(text: String): Boolean {
+        var count = 0
+        var i = 0
+        var parenDepth = 0
+        var quote: Char? = null
+        while (i < text.length) {
+            val c = text[i]
+            if (quote != null) {
+                if (c == quote) quote = null
+                i++
+                continue
+            }
+            if (text.startsWith("/*", i)) {
+                val close = text.indexOf("*/", i + 2)
+                i = if (close < 0) text.length else close + 2
+                continue
+            }
+            if (text.startsWith("--", i)) {
+                val nl = text.indexOf('\n', i)
+                i = if (nl < 0) text.length else nl + 1
+                continue
+            }
+            when {
+                c == '\'' || c == '"' || c == '`' -> {
+                    quote = c
+                    i++
+                }
+                c == '(' -> {
+                    parenDepth++
+                    i++
+                }
+                c == ')' -> {
+                    if (parenDepth > 0) parenDepth--
+                    i++
+                }
+                c.isLetter() || c == '_' -> {
+                    val begin = i
+                    while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
+                    if (parenDepth == 0 && text.substring(begin, i).lowercase() in STATEMENT_KEYWORDS) {
+                        count++
+                        if (count > 1) return true
+                    }
+                }
+                else -> i++
+            }
+        }
+        return false
     }
 
     /**
@@ -198,7 +309,7 @@ internal object PlatformStatementLayout {
         var consumed = false
     }
 
-    private class EmitState(val syntax: MarkerSyntax) {
+    private class EmitState(val syntax: MarkerSyntax, val expansions: Map<Int, String>) {
         val builder = EngineBuilder()
         val markers = mutableListOf<Marker>()
         val reinserts = mutableListOf<Reinsert>()
@@ -298,7 +409,10 @@ internal object PlatformStatementLayout {
                 is Node.Opaque -> {
                     val depth = ancestors.size
                     val rootId = ancestors.firstOrNull() ?: (state.markers.size + 1)
-                    if (!emitMarker(state, node.label, Marker.Kind.LEAF, body, node.start, node.end, emptyList(), openId = 0, ghostBefore = false, depth = depth, rootId = rootId)) {
+                    val fragment = state.expansions[node.start]
+                    if (node.label == "include" && fragment != null) {
+                        if (!emitExpandedInclude(state, body, node.start, node.end, fragment, depth, rootId)) return false
+                    } else if (!emitMarker(state, node.label, Marker.Kind.LEAF, body, node.start, node.end, emptyList(), openId = 0, ghostBefore = false, depth = depth, rootId = rootId)) {
                         return false
                     }
                     afterMarker = true
@@ -382,6 +496,7 @@ internal object PlatformStatementLayout {
         ghostBefore: Boolean,
         depth: Int,
         rootId: Int,
+        expandEndId: Int = 0,
     ): Boolean {
         val id = state.markers.size + 1
         val markerText = state.syntax.marker(id)
@@ -412,8 +527,48 @@ internal object PlatformStatementLayout {
             ghostBefore = ghostBefore && ghostTokens.isNotEmpty(),
             depth = depth,
             rootId = rootId,
+            expandEndId = expandEndId,
         )
         state.lastMarkerId = id
+        return true
+    }
+
+    /**
+     * ADR-0026: expands one eligible `<include>` into start marker + fragment SQL text + paired end
+     * marker. The platform lays out the whole statement; [collapseExpansions] then replaces the
+     * span from start to end marker with the original include bytes.
+     */
+    private fun emitExpandedInclude(
+        state: EmitState,
+        body: String,
+        start: Int,
+        end: Int,
+        fragment: String,
+        depth: Int,
+        rootId: Int,
+    ): Boolean {
+        val endId = state.markers.size + 2
+        if (!emitMarker(state, "include", Marker.Kind.LEAF, body, start, end, emptyList(), openId = 0, ghostBefore = false, depth = depth, rootId = rootId, expandEndId = endId)) {
+            return false
+        }
+        val startId = state.lastMarkerId
+        if (!state.builder.appendMarkup("\n")) return false
+        state.builder.appendSql(fragment)
+        if (!state.builder.appendMarkup("\n")) return false
+        if (!state.builder.appendMarkup(state.syntax.marker(endId))) return false
+        state.markers += Marker(
+            id = endId,
+            name = "include-end",
+            kind = Marker.Kind.END,
+            openId = startId,
+            tagText = "",
+            continuationRelative = emptyList(),
+            ghostTokens = emptyList(),
+            ghostBefore = false,
+            depth = depth,
+            rootId = startId,
+        )
+        state.lastMarkerId = endId
         return true
     }
 
@@ -505,8 +660,54 @@ internal object PlatformStatementLayout {
             ?: return WeldResult.RestoreFailed("ENTITY_CHAIN_ROUNDTRIP")
         val reinserted = reinsertOverrides(chainsBack, model.reinserts, model.syntax)
             ?: return WeldResult.RestoreFailed("PREFIX_OVERRIDE_REINSERT")
-        val replaced = replaceMarkers(reinserted, model.markers, model.syntax, tabSize)
+        val collapsed = collapseExpansions(reinserted, model.markers, model.syntax, tabSize)
+            ?: return WeldResult.Rejected("EXPANSION_BOUNDARY_LOST")
+        val replaced = replaceMarkers(collapsed, model.markers, model.syntax, tabSize)
         return WeldResult.Adopted(applyBaseIndent(cleanup(replaced), baseIndent))
+    }
+
+    /**
+     * ADR-0026 collapse: for every expanded include, the whole line range from the start marker's
+     * line through the paired end marker's line is replaced by the original include tag at the
+     * column the platform gave the start marker. Missing/reordered markers or non-blank content
+     * before the start marker / after the end marker on the same line mean the boundary was lost.
+     */
+    private fun collapseExpansions(text: String, markers: List<Marker>, syntax: MarkerSyntax, tabSize: Int): String? {
+        val matches = syntax.regex.findAll(text).toList()
+        if (matches.size != markers.size) return null
+        val spans = mutableListOf<Triple<Int, Int, Pair<Marker, Int>>>()
+        for (index in markers.indices) {
+            val marker = markers[index]
+            if (marker.kind != Marker.Kind.LEAF || marker.expandEndId == 0) continue
+            val endIndex = marker.expandEndId - 1
+            if (endIndex !in matches.indices || markers[endIndex].kind != Marker.Kind.END) return null
+            val startMatch = matches[index]
+            val endMatch = matches[endIndex]
+            val start = startMatch.range.first
+            val end = endMatch.range.last + 1
+            if (end <= start) return null
+            val lineStart = text.lastIndexOf('\n', start - 1).let { if (it < 0) 0 else it + 1 }
+            val startPrefix = text.substring(lineStart, start)
+            if (startPrefix.isNotBlank()) return null
+            val endLineEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
+            if (text.substring(end, endLineEnd).isNotBlank()) return null
+            val column = visualWidth(startPrefix, tabSize)
+            spans += Triple(lineStart, endLineEnd, marker to column)
+        }
+        if (spans.isEmpty()) return text
+        spans.sortBy { it.first }
+        val out = StringBuilder(text.length)
+        var cursor = 0
+        for ((spanStart, spanEnd, markerAndColumn) in spans) {
+            if (spanStart < cursor) return null
+            out.append(text, cursor, spanStart)
+            val (marker, column) = markerAndColumn
+            if (column > 0) out.append(" ".repeat(column))
+            out.append(tagAt(marker, column))
+            cursor = spanEnd
+        }
+        out.append(text, cursor, text.length)
+        return out.toString()
     }
 
     /**

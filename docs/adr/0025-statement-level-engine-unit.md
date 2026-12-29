@@ -112,7 +112,7 @@ SQL Layer 先把同一语句元素的岛按**语句边界**分组，每组作为
 
 ## 不变量影响
 
-- 一次格式化一个撤销单位、后台可取消、非 Mapper XML 零副作用、`#{}` / `${}` 与 OGNL 属性值逐字符保留、`<include>` 不展开、CDATA 原样：不变。
+- 一次格式化一个撤销单位、后台可取消、非 Mapper XML 零副作用、`#{}` / `${}` 与 OGNL 属性值逐字符保留、`<include>` 不展开（0.6.0 起仅对通过展开准入的独占行 `<include>` 放开，见 [ADR-0026](0026-include-expansion-and-collapse.md)）、CDATA 原样：不变。
 - token 锚定回填的单位仍是岛；`formatted == engineText` 仍返回原文；失败仍按岛隔离（`ASSEMBLED` 下切分失败按整语句隔离）。
 - 岛边界仍由 XML 结构决定（ADR-0016 / ADR-0023 不变）；本 ADR 只改“多少个岛合成一次引擎调用”。
 

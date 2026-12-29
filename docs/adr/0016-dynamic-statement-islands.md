@@ -115,6 +115,8 @@ private fun formatStatementBodyStrict(body, style, indentSize): String? {
 
 ### 7. #21 落地 `<include>`：OPAQUE_TAG 不透明单元，不解析 refid
 
+> **状态（0.6.0 起，见 [ADR-0026](0026-include-expansion-and-collapse.md)）：** 「不展开」只保留给不满足展开准入的 `<include>`；独占行、同一 Mapper 字面量 id、纯 SQL 片段的 `<include>` 在整句平台排版主路径先展开再收回，兜底路径仍不展开。
+
 `<include>` 家族翻为 `SUPPORTED`，但不产生 SQL island：
 
 - **表示**：`<include>` open / close、自闭合标签以及其 `<property>` 子标签各自成为 `OpaquePart(source, OpaqueKind.OPAQUE_TAG, depth)`；`OpaquePart` 增加 `depth` 供 XML 缩进。`<include>` 不入嵌套栈，`<property>` 不是注册表标签，只在不透明元素内部被保守识别为自闭合子标签；除此之外的子节点（裸文本、非 `property` 标签、未自闭合 `property`、缺失 / 错配 close 标签）一律 `MALFORMED` 拒绝，整条 statement 原文落地。

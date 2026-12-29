@@ -183,6 +183,8 @@ class DynamicStatementPlatformTest : MybatisPlatformTestBase() {
             "dynamic-cdata-inside-if",
             "dynamic-cdata-only",
             "dynamic-include-derived-table",
+            "dynamic-include-leading-orderby",
+            "dynamic-include-multiple",
             "dynamic-where-tail-derived-table",
             "where-tail-join-grid",
         )

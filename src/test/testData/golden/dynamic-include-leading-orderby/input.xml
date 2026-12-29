@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.RptVersionMapper">
+<sql id="versionDetailColumns">select v.REPORT_ID, v.VERSION_NO from RPT_VERSION v</sql>
+<select id="findVersionsByReportId" resultType="com.example.RptVersion">
+<include refid="versionDetailColumns"/>
+where v.REPORT_ID = #{reportId}
+order by v.VERSION_NO desc
+</select>
+</mapper>

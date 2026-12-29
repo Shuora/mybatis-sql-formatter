@@ -316,4 +316,111 @@ class PlatformStatementLayoutTest {
         assertEquals("    where x = 'a", lines[2])
         assertEquals("   b'", lines[3])
     }
+
+    private val includeXml = """
+        <mapper namespace="demo">
+            <sql id="versionDetailColumns">
+                select v.report_id, v.version_no from rpt_version v
+            </sql>
+        </mapper>
+    """.trimIndent()
+
+    private fun buildWithIncludes(body: String, xml: String = includeXml): PlatformStatementLayout.StatementModel =
+        PlatformStatementLayout.build(body, SqlIncludeIndex.scan(xml))
+            ?: error("expected a supported statement body")
+
+    @Test
+    fun `own-line local include expands into the engine text with a paired end marker`() {
+        val body = "<include refid=\"versionDetailColumns\"/>\nwhere v.report_id = 1\norder by v.version_no desc"
+        val model = buildWithIncludes(body)
+        val (start, end) = model.markers
+        assertEquals(PlatformStatementLayout.Marker.Kind.LEAF, start.kind)
+        assertEquals("include", start.name)
+        assertEquals(2, start.expandEndId)
+        assertEquals(PlatformStatementLayout.Marker.Kind.END, end.kind)
+        assertEquals(1, end.openId)
+        assertTrue(model.engineText.contains("select v.report_id, v.version_no from rpt_version v"))
+        assertTrue(model.engineText.indexOf(model.syntax.marker(1)) < model.engineText.indexOf(model.syntax.marker(2)))
+    }
+
+    @Test
+    fun `weld collapses the expanded span back to the original include at the marker column`() {
+        val body = "<include refid=\"versionDetailColumns\"/>\nwhere v.report_id = 1\norder by v.version_no desc"
+        val model = buildWithIncludes(body)
+        val result = PlatformStatementLayout.weld(model, model.engineText + "\n", 4)
+        assertTrue("expected Adopted, got $result", result is WeldResult.Adopted)
+        val lines = (result as WeldResult.Adopted).body.split("\n")
+        assertEquals("    <include refid=\"versionDetailColumns\"/>", lines[0])
+        assertEquals("    where v.report_id = 1", lines[1])
+        assertEquals("    order by v.version_no desc", lines[2])
+        assertEquals(lines[1].takeWhile { it == ' ' }.length, lines[2].takeWhile { it == ' ' }.length)
+    }
+
+    @Test
+    fun `paired include tag expands and restores its original bytes including the closing tag`() {
+        val body = "<include refid=\"versionDetailColumns\"></include>\nwhere v.report_id = 1\norder by v.version_no desc"
+        val model = buildWithIncludes(body)
+        assertEquals(2, model.markers.size)
+        assertEquals("<include refid=\"versionDetailColumns\"></include>", model.markers[0].tagText)
+        val result = PlatformStatementLayout.weld(model, model.engineText + "\n", 4) as WeldResult.Adopted
+        assertEquals(
+            "    <include refid=\"versionDetailColumns\"></include>\n    where v.report_id = 1\n    order by v.version_no desc",
+            result.body,
+        )
+    }
+
+    @Test
+    fun `inline dynamic cross-namespace ambiguous and impure includes stay leaf markers`() {
+        val inline = buildWithIncludes("select u.id, <include refid=\"versionDetailColumns\"/> from users u")
+        assertEquals(listOf(PlatformStatementLayout.Marker.Kind.LEAF), inline.markers.map { it.kind })
+        assertEquals(0, inline.markers.single().expandEndId)
+        assertFalse(inline.engineText.contains("rpt_version v\n"))
+
+        val dynamic = buildWithIncludes("<include refid=\"\${table}Columns\"/>\nwhere a = 1")
+        assertFalse(dynamic.engineText.contains("rpt_version v"))
+        assertEquals(1, dynamic.markers.size)
+
+        val cross = buildWithIncludes("<include refid=\"other.versionDetailColumns\"/>\nwhere a = 1")
+        assertEquals(1, cross.markers.size)
+
+        val ambiguousXml = "<mapper><sql id=\"cols\">select 1</sql><sql id=\"cols\">select 2</sql></mapper>"
+        val ambiguous = buildWithIncludes("<include refid=\"cols\"/>\nwhere a = 1", ambiguousXml)
+        assertEquals(1, ambiguous.markers.size)
+
+        val impureXml = "<mapper><sql id=\"cols\">select <if test=\"a\">1</if></sql></mapper>"
+        val impure = buildWithIncludes("<include refid=\"cols\"/>\nwhere a = 1", impureXml)
+        assertEquals(1, impure.markers.size)
+
+        val property = buildWithIncludes("<include refid=\"cols\">\n<property name=\"a\" value=\"b\"/>\n</include>\nwhere a = 1")
+        assertEquals(1, property.markers.size)
+    }
+
+    @Test
+    fun `concatenating a second top-level statement keyword drops every expansion`() {
+        val xml = "<mapper><sql id=\"cols\">select id from users</sql></mapper>"
+        val body = "select u.id\n<include refid=\"cols\"/>\nfrom users u\nwhere u.status = 'ACTIVE'"
+        val model = PlatformStatementLayout.build(body, SqlIncludeIndex.scan(xml))!!
+        assertEquals(1, model.markers.size)
+        assertEquals(0, model.markers.single().expandEndId)
+        assertEquals(0, Regex("select id from users").findAll(model.engineText).count())
+    }
+
+    @Test
+    fun `multiple includes expand independently with their own paired end markers`() {
+        val xml = """
+            <mapper>
+                <sql id="cols">select a, b from t</sql>
+                <sql id="tail">order by a desc</sql>
+            </mapper>
+        """.trimIndent()
+        val body = "<include refid=\"cols\"/>\nwhere a = 1\n<include refid=\"tail\"/>"
+        val model = PlatformStatementLayout.build(body, SqlIncludeIndex.scan(xml))!!
+        assertEquals(4, model.markers.size)
+        assertEquals(listOf(2, 0, 4, 0), model.markers.map { it.expandEndId })
+        val result = PlatformStatementLayout.weld(model, model.engineText + "\n", 4) as WeldResult.Adopted
+        val lines = result.body.split("\n")
+        assertEquals("    <include refid=\"cols\"/>", lines[0])
+        assertEquals("    where a = 1", lines[1])
+        assertEquals("    <include refid=\"tail\"/>", lines[2])
+    }
 }

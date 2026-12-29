@@ -275,7 +275,8 @@ class PureSqlStatementFormatter(
         // single-line SQL leaf at its margin. Merging the two keeps marker placement faithful to
         // the XML layout without feeding the XML wrap artifact to the SQL formatter.
         val layoutBody = source?.let { composeLayoutBody(it, target, sourceText, xmlText) } ?: target.body
-        val model = PlatformStatementLayout.build(layoutBody)
+        val includeIndex = SqlIncludeIndex.scan(xmlText)
+        val model = PlatformStatementLayout.build(layoutBody, includeIndex)
             ?: return WholeStatementResult(null, "UNSUPPORTED_BODY")
         progress.checkCancelled()
         val outcome = try {

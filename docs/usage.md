@@ -78,7 +78,7 @@
 | `<trim>` | `prefix` / `suffix` 作为幽灵片段，`prefixOverrides` 剥离并在排版后回插；所有属性值字节原样 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-trim-*` |
 | `<choose>/<when>/<otherwise>` | 分支标签以哨兵占位、不贡献幽灵片段；`<when>` 的 `test` 属性原样，空 `<otherwise>` 原样保留，不展开也不折叠 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-choose-*` |
 | `<selectKey>` | 外层整句将它作为不透明叶子随句移动，焊回后再用同一整句平台路径排版其内部 SQL；所有属性字节原样 | [ADR-0025](adr/0025-statement-level-engine-unit.md) §8、golden `dynamic-selectkey-*` |
-| `<include>` + `<property>` | 不透明引用：标签、`<property>` 子元素与所有属性值原样复制；`refid` 不解析，被引用的 `<sql>` 片段或其它 Mapper 文件不被读取、不内联 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-include-*` |
+| `<include>` + `<property>` | 通过准入的独占行 `<include>` 在整句平台排版主路径上做「展开 → 排版 → 收回」：`refid` 为同一 Mapper 内字面量 id、唯一 `<sql id>` 且片段为纯 SQL 文本时，片段正文先与整条语句一起送平台，排版后按配对哨兵整段换回原 `<include>` 字节（含成对闭合标签），标签落在展开区首行经语句 Base Column 平移后的列，使 `where` / `group by` / `having` / `order by` / `limit` / `union` 与语句其余顶层子句同列。与 SQL 同行、`${...}` 动态 `refid`、跨命名空间、同名多个 `<sql>`、片段含标签 / 注释 / CDATA / 嵌套 include / `<property>`、展开后出现第二个主语句关键字、以及 0.4.x 兜底路径均保持不透明引用：标签、`<property>` 子元素与所有属性值原样复制 | [ADR-0026](adr/0026-include-expansion-and-collapse.md)、golden `dynamic-include-*` |
 | CDATA（闭合） | 整体作为 OpaquePart 原样复制；内部 SQL 不进入 SQL 引擎，内部字节不重排 | [ADR-0016](adr/0016-dynamic-statement-islands.md)、golden `dynamic-cdata-*` |
 | 实体 / DOCTYPE 往返 | 双层转义实体、DOCTYPE 声明往返安全 | `EntitiesCdataDoctypeRoundtripTest`、`EntityPreservationTest` / `EntityPreservationPlatformTest` |
 | `<sql>` 片段 | 列清单形态可临时包裹成 `SELECT ... FROM dual` 排版；完整 statement 或 WHERE 切片走 fail-safe 原样 | `SqlFragmentWrapTest` / `SqlFragmentWrapPlatformTest`、golden `sql-fragment-column-list`、`sql-fragment-where-fallback` |
@@ -91,7 +91,7 @@
 | --- | --- | --- |
 | 注解里的 SQL（`@Select` 等 Java Mapper 接口注解） | 不处理 | 插件目标是 Mapper XML；注解 SQL 属于 MybatisX 等其它插件的扩展面（[existing-formatters.md](research/existing-formatters.md) §MybatisX） |
 | CDATA 内部的 SQL | 内部字节原样，不排版 | spec Out of Scope；CDATA 作为 OpaquePart 处理（[ADR-0016](adr/0016-dynamic-statement-islands.md)） |
-| `<include>` 展开 | 不解析 `refid`、不内联被引用片段 | 引用解析超出本版本排版边界；保持 OpaquePart 才能保证字节守恒与回填锚定 |
+| `<include>` 展开的边界 | 跨命名空间 / 跨文件 `refid`、`<include><property/></include>` 属性替换、嵌套 `<include>` 递归、与 SQL 同行的 include 不展开；0.4.x 兜底路径不展开 | 见 [ADR-0026](adr/0026-include-expansion-and-collapse.md)：第一版只解析同一 Mapper 文本内字面量 id 且片段为纯 SQL 文本的独占行 include |
 | `<bind>` | **deferred**：携带 `<bind>` 的整条语句原样保留；同一文件该类降级只提示一次（类别 `DEFERRED_CONTENT`，detail 带标签名与 mapper 行号） | 注册表标记 `DEFERRED`；认领时复用 `<include>` 的 OPAQUE_TAG part 模型，其 OGNL 值绝不能被改写为 SQL（`DynamicTagRegistry` follow-up 注释）；可见性决策见 [ADR-0022](adr/0022-deferred-and-restore-visibility.md) |
 | 语句体内 XML 注释 | 整条语句 Rejected，原样保留 | 注释保留是后续票范围（RejectReason `XML_COMMENT`，[ADR-0016](adr/0016-dynamic-statement-islands.md)） |
 | 未注册标签 / 嵌套不平衡 / 未闭合 CDATA / 无法保守解析的标记 | 整条语句 Rejected，原样保留 | RejectReason `DEFERRED_TAG` / `MALFORMED`；splitter 永不返回可能被部分应用的切分结果 |
