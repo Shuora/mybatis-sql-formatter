@@ -81,9 +81,11 @@ intellijPlatform {
             <i>Code Style | SQL</i> to every SQL statement inside the mapper, using your current SQL dialect
             and formatting settings.
             <br/>
-            <b>Requirements:</b> IntelliJ IDEA 2026.2 or newer. SQL formatting uses the bundled Database Tools
-            and SQL plugin (available in IntelliJ IDEA Ultimate); in Community editions the plugin still formats
-            the XML layer and leaves SQL text unchanged.
+            <b>Requirements:</b> works in any IntelliJ IDEA edition, including Community — no Ultimate
+            subscription is required to install the plugin or to format the XML layer. Formatting SQL
+            statements additionally uses the Database Tools and SQL plugin where available (bundled with
+            IntelliJ IDEA Ultimate, DataGrip, PyCharm Professional and other JetBrains IDEs that include
+            it); without it the plugin still formats the XML layer and leaves SQL text unchanged.
             <br/>
             <b>Privacy:</b> no telemetry, no network access, no data collection.
             <br/>

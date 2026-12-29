@@ -6,14 +6,15 @@
 | --- | --- |
 | Plugin id | `io.github.shuora.mybatissqlformatter` |
 | Version | `0.5.0` |
-| 兼容 IDE | IntelliJ IDEA 2026.2+（`since-build=262`） |
+| 兼容 IDE | 任何版本（含 Community）均可安装使用，无需 Ultimate 订阅；兼容产品与版本范围由 Marketplace 自动展示 |
 | License | [Apache License 2.0](LICENSE) |
 | 详细说明 | [`docs/usage.md`](docs/usage.md) |
 
 ## 前置条件
 
-- **IntelliJ IDEA 2026.2 或更新**。
-- **SQL 排版需要 Database Tools and SQL 插件**：IDEA Ultimate 自带；Community 版没有该插件，插件仍可安装，但只排版 XML 标签、SQL 文本保持原样。
+- **任何版本的 IntelliJ IDEA 均可安装使用**，包括 Community，无需 Ultimate 订阅。
+- **XML 层排版开箱即用**：标签缩进、属性换行与标签间空行使用 `Code Style | XML`。
+- **SQL 语句排版需要 Database Tools and SQL 插件**：IntelliJ IDEA Ultimate、DataGrip、PyCharm Professional 等自带；没有该插件时插件仍可安装并排版 XML 层，SQL 文本保持原样。
 - 插件不连接数据库；SQL 方言只影响排版规则（关键字大小写、逗号位置等）。
 
 ## 安装
@@ -37,8 +38,7 @@
 ## 快速开始
 
 1. 安装插件并重启，打开一个 Mapper XML：根元素为 `<mapper>`，且带 mapper DOCTYPE（`-//mybatis.org//DTD Mapper 3.0//EN` 或 `mybatis-3-mapper.dtd`）或非空 `namespace`。
-2. 如同时使用 MyBatisCodeHelperPro，先按[与 MBC 共存](#与-mybatiscodehelperpro-共存)把它的 formatter 设为 `No formatter`。
-3. 触发 **Code | Reformat Code**（默认 Ctrl+Alt+L，键位跟随 Keymap）。
+2. 触发 **Code | Reformat Code**（默认 Ctrl+Alt+L，键位跟随 Keymap）。
 
 输入：
 
@@ -73,13 +73,6 @@ ORDER BY id DESC
 
 只响应**显式**触发的 Reformat Code（快捷键或 Code 菜单），不挂钩保存时格式化、提交前格式化。
 
-## 与 MyBatisCodeHelperPro (MBC) 共存
-
-适用 MBC **3.7.3+**：
-
-1. 在 MBC 自己的设置里把 formatter 从 `Plugin formatter` 改为 **`No formatter`**，避免 MBC 的 XML formatter 接管 Mapper XML 的格式化。
-2. 本插件不改动 MBC 的补全、跳转与代码生成，MBC Pro 授权功能不受影响。
-
 ## 支持范围
 
 | 范围 | 行为 |
@@ -102,7 +95,7 @@ ORDER BY id DESC
 ## 常见问题
 
 - **触发后没有反应**：确认文件满足 Mapper XML 识别规则（`<mapper>` 根 + mapper DOCTYPE 或非空 `namespace`），文件非只读且已在编辑器中打开；文件名不影响判定。
-- **XML 排了，SQL 没动**：确认已安装 Database Tools and SQL 插件（Community 没有）；确认 `Code Style | SQL` 配置了方言（未配置时回退 `Generic`）；确认语句不包含上面列出的不支持结构。
+- **XML 排了，SQL 没动**：确认当前 IDE 带有 Database Tools and SQL 插件（IntelliJ IDEA Ultimate、DataGrip、PyCharm Professional 等自带；Community 版不含该插件，此时只排版 XML 层）；确认 `Code Style | SQL` 配置了方言（未配置时回退 `Generic`）；确认语句不包含上面列出的不支持结构。
 - **第二次 Reformat Code 没有变化**：正常现象，输出是幂等的。
 - **结果与预期不同**：排版规则完全来自 IDEA 的 `Code Style | XML` 与 `Code Style | SQL`，本插件不覆盖任何设置。
 - **撤销**：一次 Reformat Code 对应一个撤销步骤；失败或取消时文档保持原样，绝不部分写入。
