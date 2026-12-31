@@ -74,18 +74,18 @@ object TempSqlDocumentFormatter {
     }
 
     /** Why formatting could not run. */
-    enum class Reason {
+    sealed class Reason(val name: String) {
         /** `Language.findLanguageByID("SQL")` returned null: the Database Tools and SQL plugin is absent. */
-        SQL_LANGUAGE_MISSING,
+        object SQL_LANGUAGE_MISSING : Reason("SQL_LANGUAGE_MISSING")
 
         /** An open [Project] was required to create the detached PSI file but was not supplied. */
-        PROJECT_REQUIRED,
+        object PROJECT_REQUIRED : Reason("PROJECT_REQUIRED")
 
         /** `PsiFileFactory` could not produce a SQL PSI file from the island text. */
-        PSI_CREATION_FAILED,
+        object PSI_CREATION_FAILED : Reason("PSI_CREATION_FAILED")
 
         /** `CodeStyleManager.reformat` failed; [Result.Unavailable.detail] carries the failure. */
-        FORMAT_FAILED,
+        object FORMAT_FAILED : Reason("FORMAT_FAILED")
     }
 
     /** `true` when the runtime platform exposes the SQL language (Database Tools plugin present). */

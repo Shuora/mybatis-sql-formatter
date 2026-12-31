@@ -316,3 +316,63 @@ docs/research/evidence/plugin-verification-54-structure-warnings.txt
   - IC 依赖树只列 `com.intellij.database (optional): Unavailable`（预期降级腿）；IU 依赖已解析。
 - 测试口径：仅运行 `NoPluginSettingsPageTest`（通过）；全量回归未在本轮执行。
 - 备注：本轮 `buildPlugin` 重新生成 `build/distributions/mybatis-sql-formatter-0.5.0.zip` 时，工作区里未跟踪的 `src/main/resources/icons/` 也被打进 jar；该 zip 只用于本地验证，未触碰已交付的 `mybatis-sql-formatter-0.5.0-signed.zip`。
+
+## 15. 0.6.0 旧版兼容性修复：IntelliJ IDEA 181–262+（2026-12-31）
+
+### 15.1 范围与实现摘要
+
+Marketplace 0.6.0 报告了 IntelliJ IDEA 2022.1 / 2021.1 / 2020.1.1 / 2018.1.7 的兼容性问题。决策与实现细节见 ADR-0027；本插件以单一产物覆盖 IntelliJ IDEA 2018.1（181）至 2026.2+（262+），只承诺 IntelliJ IDEA Community / Ultimate。
+
+- 生产字节码与 JDK API 降至 Java 8（`jvmTarget = JVM_1_8`，仅 `compileKotlin` 加 `-Xjdk-release=1.8`，Java source/target 1.8；main class major version 52）。
+- 12 个生产 enum 改为 sealed class + object，消除 `EnumEntries` / `EnumEntriesKt` 引用。
+- 新增 `RegexCompat` / `CollectionCompat`，替换 `Regex.matchAt`、`mapIndexed`、`flatMapIndexed`、`count` 等旧 stdlib 缺失的 inline 辅助符号，并把多个 `forEachIndexed` / `sumOf` / `withIndex` 调用手动展开。
+- `plugin.xml` 的入口注册由 `<applicationListeners>` 改为 `<application-components>` → `ApplicationEntryRegistrar`；`ActionListenerProxy` 用 JDK 动态代理适配 181 的旧 DataContext 签名与 2022.1+ 的 `AnActionResult` 签名，运行时不链接 `AnActionResult`，不 override deprecated API。
+- `plugin.xml` 新增 `<depends>com.intellij.modules.java</depends>`，`sinceBuild` 设为 `181`，描述改为 IntelliJ IDEA 2018.1 or newer (Community and Ultimate)。
+- 验证脚本文本与配置更新见 §15.2 / §15.3。
+
+### 15.2 Verifier 矩阵
+
+- 2026.2.6 IC/IU：`pluginVerification.ides` 保持本地 IC + IU 262.13037.15，由内置 `verifyPlugin` 验证。
+- 旧 build：因 IPGP 2.20.1 拒绝本地 IDE < 233，新增自定义 Gradle 任务 `verifyPluginLegacy`（依赖 `buildPlugin`），复用 `intellijPluginVerifier` 配置中的 Plugin Verifier CLI 1.411，运行：
+  - `check-plugin -offline build/distributions/mybatis-sql-formatter-0.6.0.zip <IDE...>`
+  - 目标：IC-181.5540.23、IC-201.7223.91、IC-211.6693.111、IC-221.5080.210
+  - 用 `-Dsun.net.client.defaultConnectTimeout=2000` / `-Dsun.net.client.defaultReadTimeout=2000` 限制离线模式下仍会尝试的 GitHub documented changes 抓取等待。
+  - 任务的工作目录固定为 `build/legacy-verifier-work`，避免 verifier CLI 在项目根目录生成 `verification-*` 目录。
+  - 任务要求每个以 `Plugin io.github.shuora.` 开头的 verdict 行以 `: Compatible` 结尾，且输出不含 `Compatibility problems (`；`verifyPlugin` 依赖该任务。
+
+已实测结果（verifier 1.411，JDK 25，`-offline`）：
+
+| 目标 IDE | build | Verdict | 备注 |
+| --- | --- | --- | --- |
+| IntelliJ IDEA Community 2018.1.7 | IC 181.5540.23 | `Compatible` | 无 compatibility problems / deprecated usages / structure warnings；optional `com.intellij.database` 未解析 |
+| IntelliJ IDEA Community 2020.1.1 | IC 201.7223.91 | `Compatible` | 同上 |
+| IntelliJ IDEA Community 2021.1 | IC 211.6693.111 | `Compatible` | 同上 |
+| IntelliJ IDEA Community 2022.1 | IC 221.5080.210 | `Compatible` | 同上 |
+| IntelliJ IDEA Community 2026.2.6 | IC 262.13037.15 | `Compatible` | 干净 verdict，无 deprecated / structure 告警 |
+| IntelliJ IDEA Ultimate 2026.2.6 | IU 262.13037.15 | `Compatible` | 干净 verdict，无 deprecated / structure 告警 |
+
+说明：
+
+- 旧 build 上 verifier 给出 `Dynamic Plugin Eligibility (negative due to 1 restrictions): It declares application components: ApplicationEntryRegistrar`；该提示属于动态插件资格信息，不是兼容性问题，不在默认 failureLevel 内。
+- 本地 181 的 `product-info.json` 为手工补齐的本地测试文件，仅用于早期 Gradle 验证尝试；自定义任务调用 CLI 直接读取旧 IDE 目录，不依赖该文件。
+- `verifyPluginLegacy` 实测 `BUILD SUCCESSFUL in 37s`，输出四条 `IC-...: Compatible`；最终整链 `gw test verifyPlugin --offline` 实测 `BUILD SUCCESSFUL in 1m 16s`，旧版四条与 2026.2.6 IC/IU 两条 verdict 均为 `Compatible`。
+
+### 15.3 旧 build 运行时冒烟（实际 IDE 启动）
+
+在 4 个旧 IC 的隔离配置目录中真实启动 IDE，安装生产 zip 与临时 smoke runner 插件（仅本地临时文件，不入库），打开 sample mapper XML 并触发真实 `ReformatCode` 动作两遍，记录代理注册、文档变化、幂等与日志异常：
+
+| IDE build | 代理注册 | 动作 | 第一遍变化 | 第二遍幂等 | 插件异常日志 | 结果 |
+| --- | --- | --- | --- | --- | --- | --- |
+| IC 181.5540.23 | ✅（ActionManager 反射路径） | ReformatCode enabled | ✅（XML 层排版） | ✅ | 无 | 通过 |
+| IC 201.7223.91 | ✅（MessageBus 订阅路径） | ReformatCode enabled | ✅ | ✅ | 无 | 通过 |
+| IC 211.6693.111 | ✅（MessageBus 订阅路径） | ReformatCode enabled | ✅ | ✅ | 无 | 通过 |
+| IC 221.5080.210 | ✅（MessageBus 订阅路径） | ReformatCode enabled | ✅ | ✅ | 无 | 通过（界面提示 SQL 在无 Database Tools 的 IDE 中不可用，SQL 岛原样，XML 层正常） |
+
+- 181 首次启动出现 JetBrains Privacy Policy 对话框，2021.1 首次启动出现 Community Edition Terms 对话框，均为本地隔离环境首次启动的一次性人工交互；处理后插件装载与冒烟通过，未修改用户现有 IDE 配置。
+- 旧 IC 均无 Database Tools，SQL 岛保持原样属于预期降级；正式包在 2026.2.6 IC/IU 的 SQL 在场/缺失两条路径仍由全量自动化测试与 verifier 覆盖。
+
+### 15.4 自动化回归
+
+- `gw test --offline`：487 tests 通过（含平台入口、描述符审计、组合与幂等测试；最终改动后以 `--rerun-tasks` 重新执行）。
+- `gw verifyPluginLegacy --offline`：4 个旧 IC build 全部 `Compatible`（`BUILD SUCCESSFUL in 37s`）。
+- 2026.2.6 IC/IU 基线：最终 `gw verifyPlugin --offline` 为 `BUILD SUCCESSFUL in 33s`（配置缓存命中时），`verifyPluginLegacy` 输出 4 条旧 IC `Compatible`，内置 verifier 输出 IC-262.13037.15 / IU-262.13037.15 两条 `Compatible`，无 deprecated / structure 告警；Marketplace 2026.2 / 2026.3 兼容性不受影响。

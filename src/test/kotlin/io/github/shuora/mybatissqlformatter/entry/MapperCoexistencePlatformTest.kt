@@ -2,7 +2,6 @@ package io.github.shuora.mybatissqlformatter.entry
 
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.IdeActions
@@ -62,7 +61,7 @@ class MapperCoexistencePlatformTest : MybatisPlatformTestBase() {
         val entry = ReformatCodeEntryListener(recorder, taskRunner = ImmediateFormatTaskRunner())
         ApplicationManager.getApplication().messageBus
             .connect(testRootDisposable)
-            .subscribe(AnActionListener.TOPIC, entry)
+            .subscribe(AnActionListener.TOPIC, ActionListenerProxy.wrap(entry))
 
         myFixture.configureByText("UserMapper.xml", MAPPER_XML)
         myFixture.performEditorAction(IdeActions.ACTION_EDITOR_REFORMAT)
@@ -143,7 +142,7 @@ class MapperCoexistencePlatformTest : MybatisPlatformTestBase() {
             }
         }
         val event = AnActionEvent.createFromDataContext(PLACE, Presentation(), dataContext)
-        entry.afterActionPerformed(action, event, AnActionResult.PERFORMED)
+        entry.afterActionPerformed(action, event.dataContext, event)
     }
 
     private class RecordingFormatter(

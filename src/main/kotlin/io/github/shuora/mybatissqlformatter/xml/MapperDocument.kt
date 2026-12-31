@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter.xml
 
+import io.github.shuora.mybatissqlformatter.compat.matchAtCompat
 /**
  * Pure, IDE-free decomposition of a recognized Mapper XML document into its opaque leading
  * prefix, root open tag, body fragment, close tag and trailing tail.
@@ -46,7 +47,7 @@ internal data class MapperDocument(
             if (envelope.rootName != "mapper" || envelope.selfClosing || envelope.closeStart == null) return null
 
             val closeTag = text.substring(envelope.closeStart, envelope.closeEnd!!)
-            if (CLOSE_TAG.matchAt(closeTag, 0) == null) return null
+            if (CLOSE_TAG.matchAtCompat(closeTag, 0) == null) return null
 
             return MapperDocument(
                 prolog = envelope.prolog(text),

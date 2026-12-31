@@ -2,7 +2,6 @@ package io.github.shuora.mybatissqlformatter.entry
 
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.IdeActions
@@ -132,7 +131,7 @@ class NonMapperScopeGuardPlatformTest : MybatisPlatformTestBase() {
             }
         }
         val event = AnActionEvent.createFromDataContext(PLACE, Presentation(), dataContext)
-        entry.afterActionPerformed(action, event, AnActionResult.PERFORMED)
+        entry.afterActionPerformed(action, event.dataContext, event)
     }
 
     private companion object {

@@ -163,7 +163,7 @@ class FailureReportingSessionTest : MybatisPlatformTestBase() {
             val event = com.intellij.openapi.actionSystem.AnActionEvent.createFromDataContext(
                 "test", com.intellij.openapi.actionSystem.Presentation(), dataContext,
             )
-            entry.afterActionPerformed(action, event, com.intellij.openapi.actionSystem.AnActionResult.PERFORMED)
+            entry.afterActionPerformed(action, event.dataContext, event)
         } catch (t: Throwable) {
             fail("entry must swallow formatter failure, but escaped: $t")
         }

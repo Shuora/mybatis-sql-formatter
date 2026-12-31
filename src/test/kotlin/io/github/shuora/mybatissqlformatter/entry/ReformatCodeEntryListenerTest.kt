@@ -3,7 +3,6 @@ package io.github.shuora.mybatissqlformatter.entry
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.IdeActions
@@ -87,7 +86,7 @@ class ReformatCodeEntryListenerTest : MybatisPlatformTestBase() {
         entry = ReformatCodeEntryListener(formatter, taskRunner = runner)
         ApplicationManager.getApplication().messageBus
             .connect(testRootDisposable)
-            .subscribe(AnActionListener.TOPIC, entry)
+            .subscribe(AnActionListener.TOPIC, ActionListenerProxy.wrap(entry))
     }
 
     override fun tearDown() {
@@ -129,7 +128,7 @@ class ReformatCodeEntryListenerTest : MybatisPlatformTestBase() {
             }
         }
         val event = AnActionEvent.createFromDataContext(PLACE, Presentation(), dataContext)
-        entryUnderTest.afterActionPerformed(action, event, AnActionResult.PERFORMED)
+        entryUnderTest.afterActionPerformed(action, event.dataContext, event)
     }
 
     fun testMapperXml_reformat_invokesFormatterOnceAndAppliesResultToWholeDocument() {
@@ -186,7 +185,7 @@ class ReformatCodeEntryListenerTest : MybatisPlatformTestBase() {
         }
         val event = AnActionEvent.createFromDataContext(PLACE, Presentation(), DataContext { null })
 
-        entry.afterActionPerformed(other, event, AnActionResult.PERFORMED)
+        entry.afterActionPerformed(other, event.dataContext, event)
 
         assertEquals(0, formatter.calls)
     }

@@ -3,8 +3,8 @@ package io.github.shuora.mybatissqlformatter.spike
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.psi.formatter.FormatterUtil
 
@@ -19,8 +19,8 @@ class ReformatActionListenerProbe : AnActionListener {
 
     override fun afterActionPerformed(
         action: AnAction,
+        dataContext: DataContext,
         event: AnActionEvent,
-        result: AnActionResult,
     ) {
         val file = event.getData(CommonDataKeys.VIRTUAL_FILE)
         val editor = event.getData(CommonDataKeys.EDITOR)

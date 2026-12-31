@@ -17,6 +17,8 @@ Status: accepted
 
 ### 1. 入口形态与注册点
 
+> 修订（2026-12-31）：为兼容 IntelliJ IDEA 181–262+，`<applicationListeners>` 注册已由 `<application-components>` + `ApplicationEntryRegistrar` + `ActionListenerProxy` 取代；以下旧描述保留为历史决策，见 ADR-0027 与本文末尾修订。
+
 生产类 `io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener : AnActionListener`，在 `plugin.xml` 的 `<applicationListeners>` 注册：
 
 ```xml
@@ -96,3 +98,12 @@ headless IC 2026.2.6 实测：在 `fireAfterActionPerformed` 期间同步跑写�
 - MBC 3.7.3 + IDEA 2026.2 真机验证未做（spike #4 §7 清单）；动作被禁用 / 被 MBC 动作吞掉的失败模式未在本机复现。
 - `CodeStyleSettingsManager.currentSettings` 在当前平台标 deprecated；功能可用，若后续平台移除再换 provider 路径。
 - 生产 `plugin.xml` listener 由容器实例化：headless 测试以相同 TOPIC 手动订阅并注入 fake；真实 IDE 启动后的 listener 装载未在 headless 复核。
+
+## 修订（2026-12-31）：跨 IDE 181–262+ 入口注册
+
+- `plugin.xml` 不再使用 `<applicationListeners>`（181 不支持该标签），改为 `<application-components>` 注册 `ApplicationEntryRegistrar`（实现 `Disposable`）。
+- `ReformatCodeEntryListener` 不再实现 `AnActionListener`，只保留普通回调方法 `beforeActionPerformed(action, dataContext, event)` / `afterActionPerformed(action, dataContext, event)`。
+- `ActionListenerProxy.wrap` 用 `java.lang.reflect.Proxy` 在运行时实现当前 IDE 的 `AnActionListener`：不链接 181 缺失的 `AnActionResult`，也不 override 2022.1+ 已 deprecated 的接口方法；`afterActionPerformed` 同时分派旧 3 参数 `DataContext` 签名与新 3 参数 `AnActionResult` 签名，并在现代签名上用反射检查 `isPerformed`。
+- `ApplicationEntryRegistrar` 在构造时按运行时能力注册：`AnActionListener.TOPIC` 存在时通过应用 `messageBus.connect().subscribe(topic, listener)` 订阅；不存在时反射调用 `ActionManager.addAnActionListener(listener)`；`dispose` 时断开连接或反射移除。
+- 过滤链、动作身份、失败兜底和“相同则不写”语义不变。测试与描述符审计改为验证 application component + proxy 注册面，并保留“只有 `ApplicationEntryRegistrar.kt` 可以 `.subscribe(`”的不变量。
+- 详见 ADR-0027 与 `docs/research/plugin-verification.md` §15。

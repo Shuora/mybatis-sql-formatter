@@ -37,19 +37,19 @@ data class SqlCodeStyle(
 }
 
 /** Keyword casing rule copied from the SQL Code Style settings; [UNCHANGED] when unset or unreadable. */
-enum class KeywordCase {
-    UPPER,
-    LOWER,
-    UNCHANGED,
+sealed class KeywordCase {
+    object UPPER : KeywordCase()
+    object LOWER : KeywordCase()
+    object UNCHANGED : KeywordCase()
 }
 
 /** Comma placement rule copied from the SQL Code Style settings; [UNSPECIFIED] when unset or unreadable. */
-enum class CommaPosition {
+sealed class CommaPosition {
     /** Comma before the select list element (`element,\n, next` → leading comma style). */
-    BEFORE,
+    object BEFORE : CommaPosition()
 
     /** Comma after the previous select list element (trailing comma style). */
-    AFTER,
+    object AFTER : CommaPosition()
 
-    UNSPECIFIED,
+    object UNSPECIFIED : CommaPosition()
 }

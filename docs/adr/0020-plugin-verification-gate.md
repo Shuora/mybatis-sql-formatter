@@ -47,3 +47,12 @@ Marketplace 对 0.5.0 的兼容性页仍显示 `2 usages of deprecated API` 与 
 - optional 依赖改为 `<depends optional="true" config-file="mybatis-sql-formatter-database.xml">com.intellij.database</depends>`，并新增打包的二级描述符 `META-INF/mybatis-sql-formatter-database.xml`。该描述符只有 `<idea-plugin/>`，不注册任何 EP、listener 或 component；optional 依赖仍然只承担 classloader 可见性。
 - 单描述符不变量据此更新：`NoPluginSettingsPageTest` 允许且仅允许 `META-INF/plugin.xml` 与上述二级描述符两个打包 XML，并断言后者不含 `<extensions>` / `<component>`。
 - 复验：`verifyPlugin` 在 IC / IU 262.13037.15 两条腿上均为 `Compatible`，无 deprecated 与结构告警（见 `docs/research/plugin-verification.md` §14）。
+
+## 修订（2026-12-31）：验证矩阵扩展至 181 / 201 / 211 / 221 + 2026.2.6
+
+- 兼容性目标扩展为单一产物覆盖 IntelliJ IDEA 181–262+（仅承诺 IDEA Community / Ultimate，见 ADR-0027）；`sinceBuild` 改为 `181`，描述符新增 `com.intellij.modules.java` 依赖。
+- IntelliJ Platform Gradle Plugin 2.20.1 最低本地 IDE 版本为 233（2023.3），`pluginVerification.ides` 保持 2026.2.6 IC/IU，不加入旧 IDE。
+- 新增 `VerifyLegacyPluginTask` 与 `verifyPluginLegacy` 任务：依赖 `buildPlugin`，使用 `intellijPluginVerifier` 配置中的 Plugin Verifier CLI（1.411）对 4 个本地旧 IDE（IC-181.5540.23、IC-201.7223.91、IC-211.6693.111、IC-221.5080.210）运行 `check-plugin -offline`；工作目录固定在 `build/legacy-verifier-work`；要求每个 verdict 为 `Compatible` 且没有 `Compatibility problems (`。
+- `verifyPlugin` 依赖 `verifyPluginLegacy`，使默认验证门禁覆盖旧 build + 2026.2.6 IC/IU。
+- `failureLevel` 仍保持默认，不配置 `ignoredProblemsFile`；旧 build 的 dynamic-plugin eligibility 提示不属于兼容性问题。
+- 具体证据与运行时冒烟结果见 `docs/research/plugin-verification.md` §15。

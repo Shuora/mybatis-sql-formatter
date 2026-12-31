@@ -1,5 +1,7 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import io.github.shuora.mybatissqlformatter.compat.mapIndexedCompat
+import io.github.shuora.mybatissqlformatter.compat.matchAtCompat
 import io.github.shuora.mybatissqlformatter.xml.XmlTagScan
 
 /**
@@ -54,7 +56,12 @@ internal object PlatformStatementLayout {
     private val WHITESPACE = Regex("""\s+""")
     private val LEADING_TOKEN = Regex("""^(\s*)([A-Za-z_][A-Za-z0-9_]*)([ \t]*)""")
 
-    internal enum class Origin { LT, GT, AMP, RAW }
+    internal sealed class Origin {
+        object LT : Origin()
+        object GT : Origin()
+        object AMP : Origin()
+        object RAW : Origin()
+    }
 
     internal data class Marker(
         val id: Int,
@@ -77,7 +84,12 @@ internal object PlatformStatementLayout {
         /** ADR-0026: for an expanded `<include>` leaf marker, the id of its paired end marker. */
         val expandEndId: Int = 0,
     ) {
-        enum class Kind { OPEN, CLOSE, LEAF, END }
+        sealed class Kind {
+            object OPEN : Kind()
+            object CLOSE : Kind()
+            object LEAF : Kind()
+            object END : Kind()
+        }
     }
 
     /**
@@ -379,7 +391,7 @@ internal object PlatformStatementLayout {
         var end = start
         var count = 0
         while (true) {
-            val match = ENTITY_REF.matchAt(text, end) ?: break
+            val match = ENTITY_REF.matchAtCompat(text, end) ?: break
             end += match.value.length
             count++
         }
@@ -649,7 +661,8 @@ internal object PlatformStatementLayout {
         if (text == model.engineText) return WeldResult.Rejected("OUTPUT_UNCHANGED")
         val matches = model.syntax.regex.findAll(text).toList()
         if (matches.size != model.markers.size) return WeldResult.Rejected("MARKER_INVENTORY")
-        matches.forEachIndexed { index, match ->
+        for (index in matches.indices) {
+            val match = matches[index]
             if (match.groupValues[1].toIntOrNull() != index + 1) return WeldResult.Rejected("MARKER_INVENTORY")
         }
 
@@ -720,7 +733,9 @@ internal object PlatformStatementLayout {
      */
     private fun applyBaseIndent(text: String, baseIndent: String): String {
         val out = StringBuilder(text.length + baseIndent.length * 16)
-        text.split("\n").forEachIndexed { index, line ->
+        val lines = text.split("\n")
+        for (index in lines.indices) {
+            val line = lines[index]
             if (index > 0) out.append('\n')
             if (line.startsWith(OPAQUE_CONTINUATION)) {
                 out.append(line, 1, line.length)
@@ -798,7 +813,8 @@ internal object PlatformStatementLayout {
     private fun locateTokens(text: String, start: Int, end: Int, tokens: List<String>): List<IntRange>? {
         val ranges = ArrayList<IntRange>(tokens.size)
         var searchFrom = start
-        for ((tokenIndex, token) in tokens.withIndex()) {
+        for (tokenIndex in tokens.indices) {
+            val token = tokens[tokenIndex]
             var found = -1
             var i = if (tokenIndex == 0) start else skipWhitespace(text, searchFrom, end)
             while (i + token.length <= end) {
@@ -897,7 +913,7 @@ internal object PlatformStatementLayout {
             var pos = anchor.range.last + 1
             while (true) {
                 while (pos < text.length && text[pos].isWhitespace()) pos++
-                val next = syntax.regex.matchAt(text, pos)
+                val next = syntax.regex.matchAtCompat(text, pos)
                 if (next == null) break
                 pos = next.range.last + 1
             }
@@ -915,12 +931,14 @@ internal object PlatformStatementLayout {
         val markerRegex = syntax.regex
         val tagColumns = HashMap<Int, Int>()
         val out = StringBuilder(text.length)
-        text.split("\n").forEachIndexed { lineIndex, line ->
+        val lines = text.split("\n")
+        for (lineIndex in lines.indices) {
+            val line = lines[lineIndex]
             if (lineIndex > 0) out.append('\n')
             val matches = markerRegex.findAll(line).toList()
             if (matches.isEmpty()) {
                 out.append(line)
-                return@forEachIndexed
+                continue
             }
             val hasContent = markerRegex.replace(line, "").isNotBlank()
             if (hasContent) {
@@ -939,7 +957,8 @@ internal object PlatformStatementLayout {
                 // Marker-only line: one tag per line. A closing tag aligns with its opening tag;
                 // a nested tag is indented one level per container under its top-level ancestor,
                 // whose column the platform formatter chose from the SQL clause it belongs to.
-                matches.forEachIndexed { index, match ->
+                for (index in matches.indices) {
+                    val match = matches[index]
                     val marker = markers[match.groupValues[1].toInt() - 1]
                     val platformColumn = visualWidth(line.substring(0, match.range.first), tabSize)
                     val column = when {
@@ -964,7 +983,7 @@ internal object PlatformStatementLayout {
             // CDATA interior and XML comment text stay byte-for-byte; only the opening line takes
             // the tag column, continuation lines keep their source columns (marked so the caller's
             // base indent does not shift them).
-            return lines.mapIndexed { index, line ->
+            return lines.mapIndexedCompat { index, line ->
                 if (index == 0) line else OPAQUE_CONTINUATION + line
             }.joinToString("\n")
         }

@@ -6,7 +6,7 @@
 
 - 插件描述符：`src/main/resources/META-INF/plugin.xml` 与 `build.gradle.kts` 已同步英文描述、Requirements / Privacy 说明、完整 change-notes、vendor 信息。
 - 图标：`src/main/resources/META-INF/pluginIcon.svg`（及 `pluginIcon_dark.svg`），40×40 SVG，原创图形。
-- 版本 / 兼容性：`0.5.0`，`since-build=262`（IntelliJ IDEA 2026.2+），`com.intellij.database` 为可选依赖。
+- 版本 / 兼容性：`0.6.0`，`since-build=181`（IntelliJ IDEA 2018.1+ Community / Ultimate，单产物覆盖 181–262+），`com.intellij.database` 为可选依赖。
 - Gradle 发布配置：`build.gradle.kts` 的 `intellijPlatform.publishing` / `intellijPlatform.signing` 从环境变量读取凭据，不提交任何密钥：
   - `PUBLISH_TOKEN`：Marketplace 的个人访问令牌。
   - `CERTIFICATE_CHAIN` / `PRIVATE_KEY` / `PRIVATE_KEY_PASSWORD`：`signPlugin` 的证书链、私钥与私钥密码。
@@ -25,7 +25,7 @@
 1. **EEA 消费者声明**：上传时必须声明 Trader / Non-trader；个人免费插件通常可声明 Non-trader，但需你本人判断（参考 `../marketplace-docs/topics/legal-agreements-policies/trader-status.topic`）。
 2. **JetBrains 账号与首次手动上传**：首个版本必须在 `https://plugins.jetbrains.com/author/me` 的 *Upload plugin* 页面手动上传已签名 zip；之后才能用 `publishPlugin`。
 3. **截图（可选但推荐）**：1280×800 的清晰真实截图，展示 Reformat Code 前后或 IDEA Code Style 效果；本仓库目前无真实 GUI 截图，未伪造截图。
-4. **再次运行 Plugin Verifier**：上传前在 0.5.0 产物上跑一遍 `./gradlew verifyPlugin`（本地配置的两条 IDE 腿：IC / IU 2026.2.6）。
+4. **再次运行 Plugin Verifier**：上传前在 0.6.0 产物上跑一遍 `./gradlew verifyPlugin`（旧版 181/201/211/221 + 本地配置的 IC / IU 2026.2.6）。
 
 ## 签名密钥准备（只在本机保存，切勿提交）
 

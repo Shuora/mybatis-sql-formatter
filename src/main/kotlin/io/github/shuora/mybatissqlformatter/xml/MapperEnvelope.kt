@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter.xml
 
+import io.github.shuora.mybatissqlformatter.compat.matchAtCompat
 /**
  * Shared root/prolog parse point for a MyBatis mapper document (issue #35, ADR-0021).
  *
@@ -88,18 +89,18 @@ internal sealed interface MapperEnvelope {
      * selection fallback to whole file) and never rethrow.
      */
     data class Miss(val reason: Reason) : MapperEnvelope {
-        enum class Reason {
+        sealed class Reason {
             /** Blank or whitespace-only text. */
-            EMPTY,
+            object EMPTY : Reason()
 
             /** After the prolog there is no element tag (or a leading close tag / malformed markup). */
-            NO_ROOT_MARKUP,
+            object NO_ROOT_MARKUP : Reason()
 
             /** The root open tag has no terminating `>`. */
-            ROOT_OPEN_UNCLOSED,
+            object ROOT_OPEN_UNCLOSED : Reason()
 
             /** The root open tag body hides a second `<` (a malformed tag the scanner must not anchor on). */
-            ROOT_TAG_CONTAINS_LT,
+            object ROOT_TAG_CONTAINS_LT : Reason()
         }
     }
 
@@ -118,7 +119,7 @@ internal sealed interface MapperEnvelope {
             if (i >= text.length || text[i] != '<') return Miss(Miss.Reason.NO_ROOT_MARKUP)
             if (i + 1 < text.length && text[i + 1] == '/') return Miss(Miss.Reason.NO_ROOT_MARKUP)
 
-            val match = ROOT_TAG.matchAt(text, i) ?: return Miss(Miss.Reason.NO_ROOT_MARKUP)
+            val match = ROOT_TAG.matchAtCompat(text, i) ?: return Miss(Miss.Reason.NO_ROOT_MARKUP)
             val name = match.groupValues[1]
             val attrsStart = match.range.last + 1
             val close = text.indexOf('>', attrsStart)
@@ -182,7 +183,7 @@ internal sealed interface MapperEnvelope {
                         i = end + 3
                     }
                     text.startsWith("<!DOCTYPE", i, ignoreCase = true) -> {
-                        val match = DOCTYPE.matchAt(text, i) ?: return text.length
+                        val match = DOCTYPE.matchAtCompat(text, i) ?: return text.length
                         i = match.range.last + 1
                     }
                     else -> return i

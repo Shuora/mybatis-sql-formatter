@@ -1,8 +1,42 @@
+import java.io.ByteArrayOutputStream
 import java.io.File
+import javax.inject.Inject
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
     id("org.jetbrains.intellij.platform")
+}
+
+// The plugin ships one artifact for IntelliJ IDEA 2018.1 (build 181, JBR 8) through 2026.2+
+// (build 262, JBR 25). Keep the class-file level at Java 8 and compile against the Java 8 JDK
+// API so the old JBR can load every class; Kotlin 2.4.21 still compiles the source.
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_1_8)
+    }
+}
+
+// Only production classes must avoid Java 9+ APIs; tests run on the modern IDE JDK.
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
+    compilerOptions {
+        freeCompilerArgs.add("-Xjdk-release=1.8")
+    }
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
 }
 
 // Resolved local platform path (from -PplatformPath=...); null when the platform is resolved
@@ -81,7 +115,7 @@ intellijPlatform {
             <i>Code Style | SQL</i> to every SQL statement inside the mapper, using your current SQL dialect
             and formatting settings.
             <br/>
-            <b>Requirements:</b> IntelliJ IDEA 2026.2 or newer. SQL formatting uses the bundled Database Tools
+            <b>Requirements:</b> IntelliJ IDEA 2018.1 or newer (Community and Ultimate). SQL formatting uses the bundled Database Tools
             and SQL plugin (available in IntelliJ IDEA Ultimate); in Community editions the plugin still formats
             the XML layer and leaves SQL text unchanged.
             <br/>
@@ -132,7 +166,7 @@ intellijPlatform {
             }
         }
         ideaVersion {
-            sinceBuild = "262"
+            sinceBuild = "181"
         }
     }
 
@@ -160,10 +194,100 @@ intellijPlatform {
     // failureLevel (COMPATIBILITY_PROBLEMS + INTERNAL_API_USAGES + OVERRIDE_ONLY_API_USAGES) is left
     // intact. No failure level or ignored-problems filter is configured to suppress warnings; the
     // triage of every reported entry is recorded in docs/research/plugin-verification.md.
+    //
+    // The Gradle IntelliJ Platform plugin 2.20.1 rejects local IDEs older than 2023.3 (233), so the
+    // 181–221 compatibility matrix runs through the same verifier CLI in verifyPluginLegacy; the
+    // standard verifyPlugin task depends on it, keeping one gate command for 181 through 262+.
     pluginVerification {
         ides {
             local("/home/shuora/.local/ide-ic")
             local("/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6")
         }
     }
+}
+
+val legacyPluginVerifierIdes = listOf(
+    "/home/shuora/.cache/msf-agent/old-ides/IC-2018.1.7",
+    "/home/shuora/.cache/msf-agent/old-ides/IC-2020.1.1",
+    "/home/shuora/.cache/msf-agent/old-ides/IC-2021.1",
+    "/home/shuora/.cache/msf-agent/old-ides/IC-2022.1",
+)
+
+// The packaged artifact name is fixed by pluginConfiguration.version.
+val packagedPluginZip = layout.buildDirectory.file(
+    "distributions/mybatis-sql-formatter-${providers.gradleProperty("pluginVersion").get()}.zip",
+)
+
+abstract class VerifyLegacyPluginTask : DefaultTask() {
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @get:Classpath
+    abstract val verifierClasspath: ConfigurableFileCollection
+
+    @get:InputFile
+    abstract val pluginZip: RegularFileProperty
+
+    @get:Input
+    abstract val idePaths: ListProperty<String>
+
+    @get:OutputDirectory
+    abstract val reportWorkDir: DirectoryProperty
+
+    @TaskAction
+    fun verify() {
+        val expectedCount = idePaths.get().size
+        val output = ByteArrayOutputStream()
+        val workDir = reportWorkDir.get().asFile
+        workDir.mkdirs()
+        execOperations.javaexec {
+            workingDir = workDir
+            classpath = verifierClasspath
+            mainClass.set("com.jetbrains.pluginverifier.PluginVerifierMain")
+            args(
+                listOf(
+                    "check-plugin",
+                    "-offline",
+                    pluginZip.get().asFile.absolutePath,
+                ) + idePaths.get(),
+            )
+            jvmArgs(
+                "-Xmx3g",
+                // The CLI still tries to fetch online documented API changes even with -offline;
+                // bound that optional network step so the local gate cannot stall for minutes.
+                "-Dsun.net.client.defaultConnectTimeout=2000",
+                "-Dsun.net.client.defaultReadTimeout=2000",
+            )
+            standardOutput = output
+            errorOutput = output
+        }
+        val text = output.toString(Charsets.UTF_8.name())
+        text.lines().forEach { line ->
+            if (line.startsWith("Plugin io.github.shuora.") || line.startsWith("Compatibility problems")) {
+                logger.lifecycle(line)
+            }
+        }
+        val summaries = text.lines().filter { it.startsWith("Plugin io.github.shuora.") }
+        if (summaries.size != expectedCount) {
+            throw GradleException("Plugin Verifier produced ${summaries.size} of $expectedCount verdicts:\n$text")
+        }
+        val failures = summaries.filterNot { it.endsWith(": Compatible") }
+        if (failures.isNotEmpty() || text.contains("Compatibility problems (")) {
+            throw GradleException("Legacy IDE compatibility gate failed:\n$text")
+        }
+    }
+}
+
+val verifyPluginLegacy = tasks.register<VerifyLegacyPluginTask>("verifyPluginLegacy") {
+    group = "verification"
+    description = "Verifies binary compatibility against IntelliJ IDEA 181, 201, 211 and 221 builds."
+    dependsOn(tasks.named("buildPlugin"))
+    verifierClasspath.from(configurations.named("intellijPluginVerifier"))
+    pluginZip.set(packagedPluginZip)
+    idePaths.set(legacyPluginVerifierIdes)
+    reportWorkDir.set(layout.buildDirectory.dir("legacy-verifier-work"))
+}
+
+tasks.named("verifyPlugin") {
+    dependsOn(verifyPluginLegacy)
 }

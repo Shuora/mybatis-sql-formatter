@@ -104,9 +104,12 @@ internal object SqlTextMasker {
         if (slots.distinct().size != slots.size) return null
         if (slots.sorted() != islands.indices.toList()) return null
 
-        val builder = StringBuilder(maskedText.length + islands.sumOf { it.length } - islands.size)
+        var islandsLength = 0
+        for (island in islands) islandsLength += island.length
+        val builder = StringBuilder(maskedText.length + islandsLength - islands.size)
         var cursor = 0
-        matches.forEachIndexed { matchIndex, match ->
+        for (matchIndex in matches.indices) {
+            val match = matches[matchIndex]
             builder.append(maskedText, cursor, match.range.first)
             builder.append(islands[slots[matchIndex]])
             cursor = match.range.last + 1

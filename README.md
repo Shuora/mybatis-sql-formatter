@@ -5,14 +5,14 @@
 | 项 | 值 |
 | --- | --- |
 | Plugin id | `io.github.shuora.mybatissqlformatter` |
-| Version | `0.5.0` |
-| 兼容 IDE | IntelliJ IDEA 2026.2+（`since-build=262`） |
+| Version | `0.6.0` |
+| 兼容 IDE | IntelliJ IDEA 2018.1+（`since-build=181`）Community / Ultimate；单产物覆盖 181–262+ |
 | License | [Apache License 2.0](LICENSE) |
 | 详细说明 | [`docs/usage.md`](docs/usage.md) |
 
 ## 前置条件
 
-- **IntelliJ IDEA 2026.2 或更新**。
+- **IntelliJ IDEA 2018.1 或更新（Community / Ultimate）**。
 - **SQL 排版需要 Database Tools and SQL 插件**：IDEA Ultimate 自带；Community 版没有该插件，插件仍可安装，但只排版 XML 标签、SQL 文本保持原样。
 - 插件不连接数据库；SQL 方言只影响排版规则（关键字大小写、逗号位置等）。
 
@@ -24,7 +24,7 @@
 ./gradlew buildPlugin
 ```
 
-产物：`build/distributions/mybatis-sql-formatter-0.5.0.zip`。在 IDEA 中打开 `Settings | Plugins` → 齿轮 ⚙ → **Install Plugin from Disk...**，选择该 zip 并按提示重启 IDE。
+产物：`build/distributions/mybatis-sql-formatter-0.6.0.zip`。在 IDEA 中打开 `Settings | Plugins` → 齿轮 ⚙ → **Install Plugin from Disk...**，选择该 zip 并按提示重启 IDE。
 
 **源码运行（开发者预览）：**
 

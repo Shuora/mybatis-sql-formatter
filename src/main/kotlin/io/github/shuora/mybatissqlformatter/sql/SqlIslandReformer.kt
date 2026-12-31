@@ -1,5 +1,7 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import io.github.shuora.mybatissqlformatter.compat.countCompat
+import io.github.shuora.mybatissqlformatter.compat.mapIndexedCompat
 import io.github.shuora.mybatissqlformatter.backfill.BackfillPolicy
 import io.github.shuora.mybatissqlformatter.backfill.BackfillResult
 import io.github.shuora.mybatissqlformatter.backfill.TokenAnchoredBackfill
@@ -47,8 +49,8 @@ internal object SqlIslandReformer {
         raw: String,
         style: SqlCodeStyle,
         sink: FailureSink,
-        restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
-        guard: (maskedText: String) -> EntityGuard.GuardedIsland = EntityGuard::decode,
+        restore: (maskedText: String, placeholders: List<String>) -> String? = { maskedText, placeholders -> PlaceholderGuard.restore(maskedText, placeholders) },
+        guard: (maskedText: String) -> EntityGuard.GuardedIsland = { maskedText -> EntityGuard.decode(maskedText) },
     ): String? {
         val engineRaw = normalizeIslandForEngine(raw)
         if (engineRaw.isBlank()) return ""
@@ -74,8 +76,8 @@ internal object SqlIslandReformer {
         raws: List<String>,
         style: SqlCodeStyle,
         sink: FailureSink,
-        restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
-        guard: (maskedText: String) -> EntityGuard.GuardedIsland = EntityGuard::decode,
+        restore: (maskedText: String, placeholders: List<String>) -> String? = { maskedText, placeholders -> PlaceholderGuard.restore(maskedText, placeholders) },
+        guard: (maskedText: String) -> EntityGuard.GuardedIsland = { maskedText -> EntityGuard.decode(maskedText) },
     ): List<String?> {
         if (engine !is BatchedSqlIslandEngine) {
             return raws.map { reform(engine, it, style, sink, restore, guard) }
@@ -135,8 +137,8 @@ internal object SqlIslandReformer {
         style: SqlCodeStyle,
         sink: FailureSink,
         checkpoint: () -> Unit = {},
-        restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
-        guard: (maskedText: String) -> EntityGuard.GuardedIsland = EntityGuard::decode,
+        restore: (maskedText: String, placeholders: List<String>) -> String? = { maskedText, placeholders -> PlaceholderGuard.restore(maskedText, placeholders) },
+        guard: (maskedText: String) -> EntityGuard.GuardedIsland = { maskedText -> EntityGuard.decode(maskedText) },
     ): List<List<String?>> = reformStatements(
         engine,
         statements.map { raws -> raws.map { IslandInput(it) } },
@@ -159,8 +161,8 @@ internal object SqlIslandReformer {
         style: SqlCodeStyle,
         sink: FailureSink,
         checkpoint: () -> Unit = {},
-        restore: (maskedText: String, placeholders: List<String>) -> String? = PlaceholderGuard::restore,
-        guard: (maskedText: String) -> EntityGuard.GuardedIsland = EntityGuard::decode,
+        restore: (maskedText: String, placeholders: List<String>) -> String? = { maskedText, placeholders -> PlaceholderGuard.restore(maskedText, placeholders) },
+        guard: (maskedText: String) -> EntityGuard.GuardedIsland = { maskedText -> EntityGuard.decode(maskedText) },
     ): List<List<String?>> {
         val plans = FormatPerfTracer.measure("SQL_MASK") {
             statements.map { raws -> planStatement(raws, guard, sink) }
@@ -173,7 +175,7 @@ internal object SqlIslandReformer {
                     engine.formatBatch(chunk)
                 }
             } else {
-                inputs.mapIndexed { index, input ->
+                inputs.mapIndexedCompat { index, input ->
                     if (index % ENGINE_BATCH_SIZE == 0) checkpoint()
                     engine.formatIsland(input)
                 }
@@ -211,21 +213,24 @@ internal object SqlIslandReformer {
      * issue #55 default; [COMMENT] is the issue #57 escape for a statement whose identifier-shaped
      * sentinels cost the formatter its parse (see [settleLayout]).
      */
-    private enum class BoundaryForm { IDENT, COMMENT }
+    private sealed class BoundaryForm {
+        object IDENT : BoundaryForm()
+        object COMMENT : BoundaryForm()
+    }
 
     /** How one statement reaches the engine. */
-    private enum class StatementMode {
+    private sealed class StatementMode {
         /** One island, one engine call: the historical pipeline. */
-        SINGLE,
+        object SINGLE : StatementMode()
 
         /** Several islands assembled into one statement text; the result is split back. */
-        ASSEMBLED,
+        object ASSEMBLED : StatementMode()
 
         /** Several islands that cannot be assembled: one engine call per island, historical pipeline. */
-        INDEPENDENT,
+        object INDEPENDENT : StatementMode()
 
         /** The statement failed before the engine call; every island returns `null`. */
-        FAILED,
+        object FAILED : StatementMode()
     }
 
     private class StatementPlan(
@@ -388,9 +393,9 @@ internal object SqlIslandReformer {
         }
 
     private fun collapsed(island: IslandPlan, slice: String): Boolean {
-        val engineLines = island.guarded.engineText.lines().count { it.isNotBlank() }
+        val engineLines = island.guarded.engineText.lines().countCompat { it.isNotBlank() }
         if (engineLines < 2) return false
-        val sliceLines = slice.lines().count { it.isNotBlank() }
+        val sliceLines = slice.lines().countCompat { it.isNotBlank() }
         return sliceLines < engineLines
     }
 
@@ -470,7 +475,7 @@ internal object SqlIslandReformer {
         StatementMode.FAILED -> List(plan.islandCount) { null }
 
         StatementMode.SINGLE, StatementMode.INDEPENDENT ->
-            plan.islands.mapIndexed { index, island -> reformOutcome(outcomes[index], island, sink, restore) }
+            plan.islands.mapIndexedCompat { index, island -> reformOutcome(outcomes[index], island, sink, restore) }
 
         StatementMode.ASSEMBLED -> {
             val outcome = outcomes.single()
@@ -488,7 +493,7 @@ internal object SqlIslandReformer {
                     )
                     List(plan.islandCount) { null }
                 } else {
-                    plan.islands.mapIndexed { index, island ->
+                    plan.islands.mapIndexedCompat { index, island ->
                         val stripped = stripSynthetic(slices[index], island)
                         if (stripped == null) {
                             sink.onFailure(

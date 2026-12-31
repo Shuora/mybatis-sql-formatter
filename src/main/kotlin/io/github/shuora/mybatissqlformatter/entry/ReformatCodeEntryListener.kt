@@ -4,10 +4,9 @@ import com.intellij.ide.highlighter.XmlFileType
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.IdeActions
-import com.intellij.openapi.actionSystem.ex.AnActionListener
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.editor.Document
@@ -36,15 +35,16 @@ import io.github.shuora.mybatissqlformatter.xml.PlatformXmlFragmentHost
  * Production ReformatCode entry point (issue #10, `docs/adr/0007-reformat-entry-wiring.md`;
  * transaction skeleton from issue #12, `docs/adr/0008-format-transaction.md`).
  *
- * Registered on the **application** message bus for [AnActionListener.TOPIC] (see `plugin.xml`).
- * The listener keeps no state and derives Project / editor / file from the action event, so one
- * application-level instance is enough; a per-project listener would only duplicate it.
+ * Wrapped by [ActionListenerProxy] and subscribed by the application component
+ * [ApplicationEntryRegistrar] (declared in `plugin.xml`), so the same entry runs on IntelliJ IDEA
+ * 181 through 262+. The listener keeps no state and derives Project / editor / file from the
+ * action event, so one application-level instance is enough.
  *
  * Filter chain, in order. Each earlier gate returns before any later work, and the reasons are
  * recorded in ADR-0007:
  *
- *  1. **Action identity + performed result.** Only [IdeActions.ACTION_EDITOR_REFORMAT] proceeds,
- *     and only when the action result is [AnActionResult.isPerformed].
+ *  1. **Action identity.** Only [IdeActions.ACTION_EDITOR_REFORMAT] proceeds; on builds exposing
+ *     `AnActionResult`, [ActionListenerProxy] additionally requires it to be performed.
  *  2. **Editor context.** Project, editor and [VirtualFile] must all be present.
  *  3. **XML file type fast pre-filter.** Non-XML files are skipped before any text is read.
  *  4. **Mapper content gate.** [MapperXmlDetector] decides on the raw Document text; a negative
@@ -79,7 +79,8 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
     private val snapshotProvider: CodeStyleSnapshotProvider = DefaultCodeStyleSnapshotProvider,
     private val taskRunner: FormatTaskRunner = BackgroundableFormatTaskRunner,
     private val failureReporter: FormatFailureReporter = DefaultFormatFailureReporter,
-) : AnActionListener {
+) {
+    private val logger = Logger.getInstance(ReformatCodeEntryListener::class.java)
 
     /**
      * The standard ReformatCode processor applies the platform's own XML layout before this
@@ -91,7 +92,7 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
      */
     private val preActionState = Collections.synchronizedMap(WeakHashMap<Editor, PreReformatState>())
 
-    override fun beforeActionPerformed(action: AnAction, event: AnActionEvent) {
+    fun beforeActionPerformed(action: AnAction, dataContext: DataContext, event: AnActionEvent) {
         try {
             if (ActionManager.getInstance().getId(action) != IdeActions.ACTION_EDITOR_REFORMAT) return
             val context = ApplicationManager.getApplication().runReadAction(Computable {
@@ -113,23 +114,18 @@ class ReformatCodeEntryListener @JvmOverloads constructor(
         }
     }
 
-    override fun afterActionPerformed(
-        action: AnAction,
-        event: AnActionEvent,
-        result: AnActionResult,
-    ) {
+    fun afterActionPerformed(action: AnAction, dataContext: DataContext, event: AnActionEvent) {
         try {
-            handle(action, event, result)
+            handle(action, event)
         } catch (t: Throwable) {
             logger.warn("Mybatis SQL Formatter: ReformatCode entry failed; Document left untouched", t)
         }
     }
 
-    private fun handle(action: AnAction, event: AnActionEvent, result: AnActionResult) {
+    private fun handle(action: AnAction, event: AnActionEvent) {
         // 1. Action identity: this entry only ever reacts to the standard ReformatCode action.
         val actionId = ActionManager.getInstance().getId(action)
         if (actionId != IdeActions.ACTION_EDITOR_REFORMAT) return
-        if (!result.isPerformed) return
 
         // 2. Editor context: no Project / editor / VirtualFile means a non-editor invocation,
         //    which is a pure-JUnit/headless case MVP does not handle. Issue #41: the VirtualFile

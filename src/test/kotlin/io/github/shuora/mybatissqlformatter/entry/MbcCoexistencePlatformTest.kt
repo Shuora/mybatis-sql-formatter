@@ -141,7 +141,7 @@ class MbcCoexistencePlatformTest : MybatisPlatformTestBase() {
         val entry = ReformatCodeEntryListener(taskRunner = ImmediateFormatTaskRunner())
         ApplicationManager.getApplication().messageBus
             .connect(testRootDisposable)
-            .subscribe(com.intellij.openapi.actionSystem.ex.AnActionListener.TOPIC, entry)
+            .subscribe(com.intellij.openapi.actionSystem.ex.AnActionListener.TOPIC, ActionListenerProxy.wrap(entry))
 
         myFixture.performEditorAction(IdeActions.ACTION_EDITOR_REFORMAT)
         drain()
@@ -226,7 +226,7 @@ class MbcCoexistencePlatformTest : MybatisPlatformTestBase() {
         val entry = ReformatCodeEntryListener(taskRunner = ImmediateFormatTaskRunner())
         ApplicationManager.getApplication().messageBus
             .connect(testRootDisposable)
-            .subscribe(com.intellij.openapi.actionSystem.ex.AnActionListener.TOPIC, entry)
+            .subscribe(com.intellij.openapi.actionSystem.ex.AnActionListener.TOPIC, ActionListenerProxy.wrap(entry))
 
         myFixture.performEditorAction(IdeActions.ACTION_EDITOR_REFORMAT)
         drain()

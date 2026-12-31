@@ -101,11 +101,14 @@ public object PlaceholderGuard {
         if (slots.distinct().size != slots.size) return null
         if (slots.sorted() != placeholders.indices.toList()) return null
 
+        var placeholdersLength = 0
+        for (placeholder in placeholders) placeholdersLength += placeholder.length
         val builder = StringBuilder(
-            maskedText.length + placeholders.sumOf { it.length } - placeholders.size,
+            maskedText.length + placeholdersLength - placeholders.size,
         )
         var cursor = 0
-        matches.forEachIndexed { matchIndex, match ->
+        for (matchIndex in matches.indices) {
+            val match = matches[matchIndex]
             builder.append(maskedText, cursor, match.range.first)
             builder.append(placeholders[slots[matchIndex]])
             cursor = match.range.last + 1

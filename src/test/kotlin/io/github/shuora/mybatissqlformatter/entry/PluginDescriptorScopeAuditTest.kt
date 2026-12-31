@@ -23,8 +23,10 @@ import javax.xml.parsers.DocumentBuilderFactory
  *
  * This audit is a pure JUnit test on purpose: it reads `plugin.xml` and the `src/main/kotlin` tree
  * without a platform fixture, so the registration surface is pinned on every build rather than only
- * in the headless platform suite. Test-only probes under `src/test/.../spike` are out of scope on
- * purpose; the production tree is what ships in the IDE.
+ * in the headless platform suite. The single entry is a stateless application component because
+ * IntelliJ IDEA 181–192 has no `<applicationListeners>` descriptor element; the component
+ * subscribes the same [AnActionListener] on the application bus. Test-only probes under
+ * `src/test/.../spike` are out of scope on purpose; the production tree is what ships in the IDE.
  */
 class PluginDescriptorScopeAuditTest {
 
@@ -70,18 +72,22 @@ class PluginDescriptorScopeAuditTest {
     }
 
     @Test
-    fun descriptorSubscribesExactlyOneApplicationActionListenerEntry() {
+    fun descriptorDeclaresExactlyOneApplicationActionListenerComponent() {
         val root = parseRoot()
 
-        val listenerSections = root.childElements().filter { it.nodeName == "applicationListeners" }
-        assertEquals("exactly one <applicationListeners> section", 1, listenerSections.size)
-        val listeners = listenerSections.single().childElements()
-        assertEquals("exactly one action listener", 1, listeners.size)
+        val componentSections = root.childElements().filter { it.nodeName == "application-components" }
+        assertEquals("exactly one <application-components> section", 1, componentSections.size)
+        val components = componentSections.single().childElements().filter { it.nodeName == "component" }
+        assertEquals("exactly one application component", 1, components.size)
+        val implementations = components.single().childElements()
+            .filter { it.nodeName == "implementation-class" }
+        assertEquals("exactly one implementation-class", 1, implementations.size)
+        assertEquals(ENTRY_LISTENER_CLASS, implementations.single().textContent.trim())
 
-        val listener = listeners.single()
-        assertEquals(TOPIC, listener.getAttribute("topic"))
-        assertEquals(ENTRY_LISTENER_CLASS, listener.getAttribute("class"))
-
+        assertTrue(
+            "no legacy applicationListeners wiring",
+            root.childElements().none { it.nodeName == "applicationListeners" },
+        )
         assertTrue("no project-level listener", root.childElements().none { it.nodeName == "projectListeners" })
     }
 
@@ -144,21 +150,35 @@ class PluginDescriptorScopeAuditTest {
     }
 
     @Test
-    fun productionCodeHasOneActionListenerEntryAndNoBusSubscriptionInCode() {
+    fun productionCodeHasOneActionListenerEntryAndOnlyItSubscribesToTheBus() {
         val kt = kotlinFiles()
         val actionListenerFiles = kt
             .filter { Files.readString(it, Charsets.UTF_8).contains("AnActionListener") }
             .map { it.fileName.toString() }
             .toSet()
-        assertEquals(setOf("ReformatCodeEntryListener.kt"), actionListenerFiles)
+        assertEquals(
+            setOf(
+                "ApplicationEntryRegistrar.kt",
+                "ActionListenerProxy.kt",
+            ),
+            actionListenerFiles,
+        )
 
         kt.forEach { file ->
             val text = Files.readString(file, Charsets.UTF_8)
-            assertFalse(
-                "${file.fileName} must not subscribe to a message bus in production code; " +
-                    "wiring lives in plugin.xml",
-                text.contains(".subscribe("),
-            )
+            if (file.fileName.toString() == "ApplicationEntryRegistrar.kt") {
+                assertEquals(
+                    "the entry registrar subscribes on the application bus exactly once",
+                    1,
+                    Regex("""\.subscribe\(""").findAll(text).count(),
+                )
+            } else {
+                assertFalse(
+                    "${file.fileName} must not subscribe to a message bus in production code; " +
+                        "wiring lives on ApplicationEntryRegistrar",
+                    text.contains(".subscribe("),
+                )
+            }
         }
     }
 
@@ -184,9 +204,8 @@ class PluginDescriptorScopeAuditTest {
     }
 
     private companion object {
-        const val TOPIC = "com.intellij.openapi.actionSystem.ex.AnActionListener"
         const val ENTRY_LISTENER_CLASS =
-            "io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener"
+            "io.github.shuora.mybatissqlformatter.entry.ApplicationEntryRegistrar"
         const val ACTIONS_PACKAGE = "io.github.shuora.mybatissqlformatter.actions"
 
         val ALLOWED_ROOT_CHILDREN = setOf(
@@ -196,7 +215,7 @@ class PluginDescriptorScopeAuditTest {
             "description",
             "change-notes",
             "depends",
-            "applicationListeners",
+            "application-components",
         )
 
         val FORBIDDEN_DESCRIPTOR_TOKENS = listOf(

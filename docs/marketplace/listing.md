@@ -17,7 +17,7 @@
 | 定价 | 建议 **Free**（当前无付费授权逻辑，未声明 `<product-descriptor>`） |
 | 分类 | Code Tools（或 Developer Tools / Editor） |
 | Tags 建议 | `mybatis`, `sql`, `xml`, `formatter`, `mapper`, `code-style`, `reformat` |
-| 兼容产品 | IntelliJ IDEA 2026.2+（`since-build=262`）；SQL 排版依赖可选插件 Database Tools and SQL（Ultimate 自带；Community 仅 XML 层排版） |
+| 兼容产品 | IntelliJ IDEA 2018.1+（`since-build=181`）Community / Ultimate，单产物覆盖 181–262+；SQL 排版依赖可选插件 Database Tools and SQL（Ultimate 自带；Community 仅 XML 层排版） |
 | 大小 | ~358 KB（上限 400 MB） |
 | 广告 / 遥测 | 无 |
 
@@ -37,7 +37,7 @@ Zero configuration: no plugin settings page, no extra shortcuts. The plugin hook
 <i>Code Style | SQL</i> to every SQL statement inside the mapper, using your current SQL dialect
 and formatting settings.
 <br/>
-<b>Requirements:</b> IntelliJ IDEA 2026.2 or newer. SQL formatting uses the bundled Database Tools
+<b>Requirements:</b> IntelliJ IDEA 2018.1 or newer (Community and Ultimate). SQL formatting uses the bundled Database Tools
 and SQL plugin (available in IntelliJ IDEA Ultimate); in Community editions the plugin still formats
 the XML layer and leaves SQL text unchanged.
 <br/>

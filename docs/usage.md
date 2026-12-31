@@ -14,19 +14,19 @@
 
 | 方式 | 命令 | 产物 / 结果 |
 | --- | --- | --- |
-| 打包插件 | `./gradlew buildPlugin` | `build/distributions/mybatis-sql-formatter-0.5.0.zip`（zip 内仅 `lib/mybatis-sql-formatter-0.5.0.jar`，不捆绑第三方库） |
+| 打包插件 | `./gradlew buildPlugin` | `build/distributions/mybatis-sql-formatter-0.6.0.zip`（zip 内仅 `lib/mybatis-sql-formatter-0.6.0.jar`，不捆绑第三方库） |
 | 磁盘安装 | IDEA `Settings | Plugins` → 齿轮 ⚙ → **Install Plugin from Disk...** | 选择上述 zip，重启 IDE 生效 |
 | 开发预览 | `./gradlew runIde` | 启动装载本插件的临时 IDEA 实例；不影响日常工作 IDE 的配置与插件 |
 
-`verifyPlugin` 验证的是 `build/distributions/` 下的打包产物，不是测试运行时；验证目标 IDE 在 `build.gradle.kts` 的 `pluginVerification.ides` 里固定为本地 IC + IU 2026.2.6，与测试平台解耦（[plugin-verification.md](research/plugin-verification.md) §2）。
+`verifyPlugin` 验证的是 `build/distributions/` 下的打包产物，不是测试运行时；验证目标 IDE 在 `build.gradle.kts` 的 `pluginVerification.ides` 里固定为本地 IC + IU 2026.2.6，旧版 181/201/211/221 由同一 `verifyPlugin` 依赖的 `verifyPluginLegacy` 额外校验，与测试平台解耦（[plugin-verification.md](research/plugin-verification.md) §2、§15）。
 
 ### 1.2 尚未覆盖的发布环节
 
-当前 `0.5.0` 是开发构建：未执行 Marketplace 实际上传、审核与兼容性声明页检查；未执行插件签名（`signPlugin` 不在 `verifyPlugin` 依赖链上）；未验证 2026.2 之外的平台版本（`sinceBuild=262` 是声明，更早构建不在支持范围，2026.3+ 未测）。来源：[plugin-verification.md](research/plugin-verification.md) §7、§9。
+当前 `0.5.0` 是开发构建：未执行 Marketplace 实际上传、审核与兼容性声明页检查；未执行插件签名（`signPlugin` 不在 `verifyPlugin` 依赖链上）；兼容性验证覆盖 IntelliJ IDEA 181 / 201 / 211 / 221 与 2026.2.6 IC/IU（`sinceBuild=181`，2026.3+ 未测）。来源：[plugin-verification.md](research/plugin-verification.md) §7、§9、§15。
 
 ## 2. 触发条件与识别规则
 
-插件入口是 `AnActionListener`，在标准 Reformat Code 动作 `performed` 之后观察事件；它只在动作派发层读取当前 `Project` / `Editor` / `VirtualFile`，不订阅文档级格式化，也没有第二个监听（[ADR-0007](adr/0007-reformat-entry-wiring.md)、[scope-guard-evidence.md](research/scope-guard-evidence.md) §3）。
+插件入口由 `ApplicationEntryRegistrar` 在应用启动时注册 `ActionListenerProxy`（运行时实现 `AnActionListener`）；`ReformatCodeEntryListener` 在标准 Reformat Code 动作 `performed` 之后观察事件，只在动作派发层读取当前 `Project` / `Editor` / `VirtualFile`，不订阅文档级格式化，也没有第二个监听（[ADR-0007](adr/0007-reformat-entry-wiring.md)、[ADR-0027](adr/0027-ide-version-compatibility.md)、[scope-guard-evidence.md](research/scope-guard-evidence.md) §3）。
 
 文件被判定为 Mapper XML **必须同时**满足（[ADR-0005](adr/0005-mapper-xml-detection.md)，判定逻辑见 `MapperXmlDetector`）：
 
@@ -109,7 +109,7 @@
 
 ### 7.2 隔离事实（注册面审计）
 
-本插件的注册面被 `PluginDescriptorScopeAuditTest` 锁死：`plugin.xml` 仅有 `id` / `name` / `vendor` / `description` / `change-notes` / `depends` / `applicationListeners`；唯一一个 listener 挂 Application 总线、topic `AnActionListener`；插件不注册任何自有 action（早期 Smoke Test 占位动作已在 issue #39 从描述符注销）。主源码（actions 遗留包自身除外）不引用 actions 包，也不出现 `CustomFormattingModelBuilder`、`LanguageFormattingRestriction`、`PostFormatProcessor`、`InjectedFormattingOptionsProvider`、`FormattingModelBuilder`、`com.intellij.lang.formatter`（[ADR-0013](adr/0013-scope-guard-mybatisx.md) §1、[scope-guard-evidence.md](research/scope-guard-evidence.md) §3）。
+本插件的注册面被 `PluginDescriptorScopeAuditTest` 锁死：`plugin.xml` 仅有 `id` / `name` / `vendor` / `description` / `change-notes` / `depends` / `application-components`；唯一 application component 是 `ApplicationEntryRegistrar`，启动时按运行时能力把 `ActionListenerProxy` 订阅到 `AnActionListener` topic 或反射注册到 `ActionManager`，不注册任何自有 action（早期 Smoke Test 占位动作已在 issue #39 从描述符注销）。主源码（actions 遗留包自身除外）不引用 actions 包，也不出现 `CustomFormattingModelBuilder`、`LanguageFormattingRestriction`、`PostFormatProcessor`、`InjectedFormattingOptionsProvider`、`FormattingModelBuilder`、`com.intellij.lang.formatter`（[ADR-0013](adr/0013-scope-guard-mybatisx.md) §1、[scope-guard-evidence.md](research/scope-guard-evidence.md) §3）。
 
 因此 MBC 的补全、跳转、生成扩展与动作不在本插件的竞争面上；本插件不改动这些功能，MBC Pro 授权也不受本插件影响。
 
@@ -137,7 +137,7 @@
 
 - 插件没有自有 action 快捷键、没有 `use-shortcut-of`、没有 Keymap 扩展点；触发键位 = `Settings | Keymap` 中 **Reformat Code** 的绑定。平台默认 Ctrl+Alt+L（Windows/Linux；macOS 为 Keymap 默认对应组合）；用户改绑 Reformat Code，插件自动跟随。
 - 只响应显式 Reformat Code（快捷键或 Code 菜单）；保存时格式化、提交前格式化不经过本插件入口。
-- 一次 Reformat Code 动作内，入口 formatter 恰好调用一次；生产代码只有入口类引用 `AnActionListener`，不在代码里 `.subscribe(`（`MapperCoexistencePlatformTest`、`PluginDescriptorScopeAuditTest`）。
+- 一次 Reformat Code 动作内，入口 formatter 恰好调用一次；生产代码仅 `ApplicationEntryRegistrar.kt` 可以 `.subscribe(`（`MapperCoexistencePlatformTest`、`PluginDescriptorScopeAuditTest`）。
 
 ## 9. 排查清单（完整版）
 
@@ -147,7 +147,7 @@
 | --- | --- | --- | --- |
 | 1 | 文件不满足 Mapper XML 双判据（§2） | 补全 mapper DOCTYPE 或非空 `namespace`；确认根元素是 `<mapper>` | [ADR-0005](adr/0005-mapper-xml-detection.md) |
 | 2 | 文件只读、不在项目视图、无打开 Editor、`VirtualFile == null` | 解除只读；把文件纳入项目视图；在编辑器中打开后再触发 | `NonMapperScopeGuardPlatformTest` |
-| 3 | 期待 SQL 变化但 IDE 无 Database Tools（Community） | SQL 岛原样是预期降级；XML 层仍排版；SQL 排版需 Ultimate 2026.2+ | [plugin-verification.md](research/plugin-verification.md) §6.2 |
+| 3 | 期待 SQL 变化但 IDE 无 Database Tools（Community） | SQL 岛原样是预期降级；XML 层仍排版；SQL 排版需 Ultimate 并启用 Database Tools and SQL 插件（2026.2 及旧版 Community 均无该插件） | [plugin-verification.md](research/plugin-verification.md) §6.2、§15.3 |
 | 4 | MBC formatter 仍为 `Plugin formatter`，或其它 XML formatter 介入 | 按 §7.1 把 MBC formatter 设为 `No formatter`；普通非 Mapper XML 不受本插件影响 | [scope-guard-evidence.md](research/scope-guard-evidence.md) §2 |
 | 5 | 第二遍 Reformat Code 无改动 | 幂等预期：`Unchanged` 不产生文档修改、不增加撤销点 | [ADR-0019](adr/0019-idempotency-release-gate.md) |
 | 6 | 怀疑插件未装载 | 插件不注册自有动作或菜单项；注册面由 `PluginDescriptorScopeAuditTest` 正向断言：描述符不含 `<actions>` / `<action>`、不引用 `...actions.*` 类（issue #39） | `plugin.xml`、`PluginDescriptorScopeAuditTest` |
@@ -222,7 +222,7 @@
   -PplatformPath=/home/shuora/.cache/msf-agent/ide-iu/IU-2026.2.6 \
   --tests '*Golden*' --tests '*Combination*' --tests '*Idempot*' --tests '*Mbc*'
 
-# 插件兼容性验证（校验 build/distributions 下的 zip；本地 IC + IU 2026.2.6）
+# 插件兼容性验证（校验 build/distributions 下的 zip；旧版 181/201/211/221 + 本地 IC/IU 2026.2.6）
 ./gradlew verifyPlugin --stacktrace
 
 # 打包插件 zip
@@ -238,8 +238,8 @@ Gradle 属性（MBC 测试挂载，仅测试运行时生效）：
 
 产物与报告路径：
 
-- 插件 zip：`build/distributions/mybatis-sql-formatter-0.5.0.zip`
-- Verifier 报告：`build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html` 及 `plugins/io.github.shuora.mybatissqlformatter/0.5.0/*.txt`
+- 插件 zip：`build/distributions/mybatis-sql-formatter-0.6.0.zip`
+- Verifier 报告：`build/reports/pluginVerifier/<IC|IU>-262.13037.15/report.html` 及 `plugins/io.github.shuora.mybatissqlformatter/0.6.0/*.txt`；旧版由 `verifyPluginLegacy` 输出 181/201/211/221 的 `Compatible` verdict
 - 测试结果：`build/test-results/test/*.xml`
 
 测试平台约束：平台测试必须继承 `src/test/kotlin/.../platform/MybatisPlatformTestBase.kt`，不要直接继承 `BasePlatformTestCase`（IU 上会被 java 插件的 `Internal.Java` 启动 ERROR 弄挂）。

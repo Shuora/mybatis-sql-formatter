@@ -1,4 +1,5 @@
 package io.github.shuora.mybatissqlformatter.sql
+import io.github.shuora.mybatissqlformatter.compat.mapIndexedCompat
 
 /**
  * Statement-level layout normaliser for the FROM / JOIN region (issue #55, ADR-0025 §7).
@@ -97,7 +98,7 @@ internal object StatementLayoutNormalizer {
         val statementDepth = records.minOf { it.depth }
 
         val rendered = layout(records, fromIndex, statementDepth, baseColumn, unit)
-        return islands.mapIndexed { index, text ->
+        return islands.mapIndexedCompat { index, text ->
             if (text == null) null else rendered[index]?.joinToString("\n") ?: text
         }
     }
@@ -139,8 +140,8 @@ internal object StatementLayoutNormalizer {
     private fun flatten(islands: List<String?>): List<Rec> {
         val records = mutableListOf<Rec>()
         var running = 0
-        islands.forEachIndexed { index, text ->
-            if (text == null) return@forEachIndexed
+        for (index in islands.indices) {
+            val text = islands[index] ?: continue
             var from = 0
             var ordinal = 0
             while (true) {
@@ -174,14 +175,15 @@ internal object StatementLayoutNormalizer {
         var previous: Int? = null
         var previousDepth = -1
 
-        records.forEachIndexed { index, rec ->
+        for (index in records.indices) {
+            val rec = records[index]
             if (index < fromIndex) {
                 emit(rec.island, rec.text)
-                return@forEachIndexed
+                continue
             }
             if (rec.trimmed.isEmpty()) {
                 emit(rec.island, "")
-                return@forEachIndexed
+                continue
             }
             // A predicate island's head line is placed by its XML tag, not by this grid: the tag's
             // own Base Column *is* its column, so the line carries no relative indent. It must be
@@ -191,7 +193,7 @@ internal object StatementLayoutNormalizer {
                 emit(rec.island, tighten(rec.trimmed))
                 previous = baseColumn
                 previousDepth = (rec.depth - statementDepth).coerceAtLeast(0)
-                return@forEachIndexed
+                continue
             }
 
             val depth = (rec.depth - statementDepth).coerceAtLeast(0)

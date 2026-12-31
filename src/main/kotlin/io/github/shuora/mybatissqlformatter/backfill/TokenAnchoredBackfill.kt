@@ -129,7 +129,8 @@ object TokenAnchoredBackfill {
         val eol = if (original.contains("\r\n")) "\r\n" else "\n"
         val text = buildString {
             append(orig.leadingGap)
-            orig.tokens.forEachIndexed { index, originalToken ->
+            for (index in orig.tokens.indices) {
+                val originalToken = orig.tokens[index]
                 var tokenText = if (adoptFormattedText[index]) fmt.tokens[index].text else originalToken.text
                 val anchors = spellings.getOrElse(index) { emptyList() }
                 if (anchors.isNotEmpty()) {
@@ -208,18 +209,18 @@ sealed interface BackfillResult {
 }
 
 /** Why a token-anchored backfill refused to apply the formatted fragment. */
-enum class FailureReason {
+sealed class FailureReason {
     /** formatted has fewer or more anchored tokens than the original (token added or removed). */
-    TOKEN_COUNT_MISMATCH,
+    object TOKEN_COUNT_MISMATCH : FailureReason()
 
     /** Aligned anchored tokens belong to different token kinds (e.g. placeholder vs punctuation). */
-    TOKEN_KIND_MISMATCH,
+    object TOKEN_KIND_MISMATCH : FailureReason()
 
     /** A protected span (`#{}` / `${}` / CDATA / comment / quoted value / entity) was rewritten. */
-    PROTECTED_SPAN_MISMATCH,
+    object PROTECTED_SPAN_MISMATCH : FailureReason()
 
     /** An ordinary anchored token (tag name, attribute name, identifier, keyword, number, punctuation) differs. */
-    TOKEN_TEXT_MISMATCH,
+    object TOKEN_TEXT_MISMATCH : FailureReason()
 }
 
 /** Typed, catchable failure thrown by [TokenAnchoredBackfill.requireBackfill]; exposes the [failure]. */

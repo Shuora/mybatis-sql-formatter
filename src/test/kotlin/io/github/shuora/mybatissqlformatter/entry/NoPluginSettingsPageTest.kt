@@ -36,8 +36,9 @@ class NoPluginSettingsPageTest {
             pluginXml.contains("<extensions", ignoreCase = true),
         )
         assertFalse(
-            "plugin.xml registers no persisted plugin component state (own configuration file)",
-            pluginXml.contains("<component", ignoreCase = true),
+            "plugin.xml registers no persisted project or module component state",
+            pluginXml.contains("<project-components", ignoreCase = true) ||
+                pluginXml.contains("<module-components", ignoreCase = true),
         )
         assertTrue(
             "optional database dependency must point to its conditional descriptor",

@@ -1,5 +1,8 @@
 package io.github.shuora.mybatissqlformatter.sql
 
+import io.github.shuora.mybatissqlformatter.compat.countCompat
+import io.github.shuora.mybatissqlformatter.compat.mapIndexedCompat
+import io.github.shuora.mybatissqlformatter.compat.flatMapIndexedCompat
 import io.github.shuora.mybatissqlformatter.failure.FailureCategory
 import io.github.shuora.mybatissqlformatter.failure.FailureDescriptions
 import io.github.shuora.mybatissqlformatter.failure.FailureSink
@@ -48,7 +51,11 @@ class PureSqlStatementFormatter(
 ) {
 
     /** Which path laid out one Statement Element body (spec #64 / ticket #67). */
-    enum class StatementLayoutPath { PLATFORM_WHOLE_STATEMENT, OWN_RULE_FALLBACK, ISLAND_PRESERVED }
+    sealed class StatementLayoutPath {
+        object PLATFORM_WHOLE_STATEMENT : StatementLayoutPath()
+        object OWN_RULE_FALLBACK : StatementLayoutPath()
+        object ISLAND_PRESERVED : StatementLayoutPath()
+    }
 
     data class StatementLayoutOutcome(
         val path: StatementLayoutPath,
@@ -162,7 +169,8 @@ class PureSqlStatementFormatter(
         return FormatPerfTracer.measure("SQL_REASSEMBLY") {
             val builder = StringBuilder(xmlText.length)
             var cursor = 0
-            plans.forEachIndexed { index, plan ->
+            for (index in plans.indices) {
+                val plan = plans[index]
                 val target = plan.target
                 builder.append(xmlText, cursor, target.openStart)
                 builder.append(xmlText, target.openStart, target.bodyStart)
@@ -706,7 +714,7 @@ class PureSqlStatementFormatter(
         bases: Array<String?>,
         regionGrids: Array<GridAxis?>,
     ) {
-        val statements = plans.flatMapIndexed { planIndex, plan ->
+        val statements = plans.flatMapIndexedCompat { planIndex, plan ->
             statementGroups(plan.segments.indices.map { plan.segmentOffset + it }, segments)
                 .map { planIndex to it }
         }
@@ -729,7 +737,8 @@ class PureSqlStatementFormatter(
             checkpoint = { progress.checkCancelled() },
         )
         var done = 0
-        statements.forEachIndexed { index, (planIndex, indexes) ->
+        for (index in statements.indices) {
+            val (planIndex, indexes) = statements[index]
             // Issue #55: the statement is the engine unit, so cancellation is observed once per
             // statement after its engine call — the platform batch inside the call cannot be
             // interrupted, and the checkpoint keeps a cancel-during-format run from writing.
@@ -745,7 +754,10 @@ class PureSqlStatementFormatter(
             // its paren depth and the statement's single Base Column, whitespace only, so the
             // columns become assertable and the result is idempotent by construction.
             val laidOut = layOutStatement(statementResults, bases[indexes.first()], xmlStyle, style)
-            indexes.forEachIndexed { k, segmentIndex -> reformed[segmentIndex] = laidOut.islands[k] }
+            for (k in indexes.indices) {
+                val segmentIndex = indexes[k]
+                reformed[segmentIndex] = laidOut.islands[k]
+            }
             if (laidOut.grid != null && regionGrids[planIndex] == null) regionGrids[planIndex] = laidOut.grid
             done += indexes.size
             progress.update(done, segments.size)
@@ -781,7 +793,7 @@ class PureSqlStatementFormatter(
         // An island the normaliser did not touch is handed back exactly as it arrived: the equal
         // shift then still recognises an engine no-op and keeps the XML Layer's own boundaries (the
         // conservative degrade of #51), instead of treating the de-indented copy as a reform.
-        val result = laidOut.mapIndexed { index, text -> if (text == normalized[index]) islands[index] else text }
+        val result = laidOut.mapIndexedCompat { index, text -> if (text == normalized[index]) islands[index] else text }
         return StatementLayout(result, grid)
     }
 
@@ -824,7 +836,7 @@ class PureSqlStatementFormatter(
         val lines = reformed.replace("\r\n", "\n").split("\n")
             .dropWhile { it.isBlank() }
             .dropLastWhile { it.isBlank() }
-        val sql = lines.mapIndexed { index, line ->
+        val sql = lines.mapIndexedCompat { index, line ->
             when {
                 line.isBlank() -> ""
                 headInline && index == 0 -> line.trimStart()
@@ -883,10 +895,10 @@ class PureSqlStatementFormatter(
         val continuationRel = rawRelative.drop(1)
             .filter { it.isNotBlank() }
             .map { leadingRun(it) }
-        val sliceContinuationCount = sliceLines.count { it.isNotBlank() } - 1
+        val sliceContinuationCount = sliceLines.countCompat { it.isNotBlank() } - 1
         var relCursor = 0
         var fallbackReported = false
-        val rebuilt = sliceLines.mapIndexed { index, line ->
+        val rebuilt = sliceLines.mapIndexedCompat { index, line ->
             when {
                 line.isBlank() -> line
                 index == headIndex -> line

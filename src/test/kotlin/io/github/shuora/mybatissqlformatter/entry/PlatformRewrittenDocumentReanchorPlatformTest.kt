@@ -3,7 +3,6 @@ package io.github.shuora.mybatissqlformatter.entry
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.IdeActions
@@ -83,11 +82,11 @@ class PlatformRewrittenDocumentReanchorPlatformTest : MybatisPlatformTestBase() 
 
         // Capture the pre-action snapshot exactly as beforeActionPerformed does, then simulate the
         // platform processor rewriting Document indentation/offsets before afterActionPerformed runs.
-        entry.beforeActionPerformed(action(), event())
+        entry.beforeActionPerformed(action(), event().dataContext, event())
         rewrite(REWRITTEN)
         val rewrittenBaseline = SpikeUndoAccess.stacks(project, document)
 
-        entry.afterActionPerformed(action(), event(), AnActionResult.PERFORMED)
+        entry.afterActionPerformed(action(), event().dataContext, event())
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         commit()
 
@@ -124,8 +123,8 @@ class PlatformRewrittenDocumentReanchorPlatformTest : MybatisPlatformTestBase() 
         val secondRange = statementRange(afterFirst, "selectById")
         myFixture.editor.selectionModel.setSelection(secondRange.first, secondRange.last)
         val stampAfterFirst = document.modificationStamp
-        entry.beforeActionPerformed(action(), event())
-        entry.afterActionPerformed(action(), event(), AnActionResult.PERFORMED)
+        entry.beforeActionPerformed(action(), event().dataContext, event())
+        entry.afterActionPerformed(action(), event().dataContext, event())
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         commit()
 
@@ -149,7 +148,7 @@ class PlatformRewrittenDocumentReanchorPlatformTest : MybatisPlatformTestBase() 
         val selected = islandRange(ORIGINAL)
         myFixture.editor.selectionModel.setSelection(selected.first, selected.last)
 
-        entry.beforeActionPerformed(action(), event())
+        entry.beforeActionPerformed(action(), event().dataContext, event())
         // The post-processor Document renamed/replaced the selected element; its ElementKey no
         // longer exists there. The planner fails closed: no block is spliced and the Document keeps
         // the rewritten bytes instead of falling back to a whole-file replacement.
@@ -157,7 +156,7 @@ class PlatformRewrittenDocumentReanchorPlatformTest : MybatisPlatformTestBase() 
         rewrite(drifted)
         val baseline = SpikeUndoAccess.stacks(project, document)
 
-        entry.afterActionPerformed(action(), event(), AnActionResult.PERFORMED)
+        entry.afterActionPerformed(action(), event().dataContext, event())
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
         commit()
 

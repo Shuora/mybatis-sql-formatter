@@ -52,7 +52,7 @@ class PlainXmlPlatformUnchangedTest : MybatisPlatformTestBase() {
         val entry = ReformatCodeEntryListener(taskRunner = ImmediateFormatTaskRunner())
         ApplicationManager.getApplication().messageBus
             .connect(testRootDisposable)
-            .subscribe(AnActionListener.TOPIC, entry)
+            .subscribe(AnActionListener.TOPIC, ActionListenerProxy.wrap(entry))
 
         myFixture.performEditorAction(IdeActions.ACTION_EDITOR_REFORMAT)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()

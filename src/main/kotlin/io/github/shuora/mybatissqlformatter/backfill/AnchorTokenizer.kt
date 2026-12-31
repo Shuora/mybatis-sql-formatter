@@ -1,5 +1,6 @@
 package io.github.shuora.mybatissqlformatter.backfill
 
+import io.github.shuora.mybatissqlformatter.compat.matchAtCompat
 /**
  * Shared tokenizer behind the token-anchored backfill and the issue #52 Entity Guard
  * (spec #49 §5): both stages use this one token model. The Guard produces a `ParsedIsland` and
@@ -14,17 +15,17 @@ package io.github.shuora.mybatissqlformatter.backfill
 internal object AnchorTokenizer {
 
     /** Anchored token kind, unchanged from the original backfill grammar. */
-    enum class Kind {
-        TAG_NAME,
-        ATTR_NAME,
-        ATTR_VALUE,
-        PLACEHOLDER,
-        CDATA,
-        COMMENT,
-        ENTITY,
-        WORD,
-        NUMBER,
-        PUNCT,
+    sealed class Kind {
+        object TAG_NAME : Kind()
+        object ATTR_NAME : Kind()
+        object ATTR_VALUE : Kind()
+        object PLACEHOLDER : Kind()
+        object CDATA : Kind()
+        object COMMENT : Kind()
+        object ENTITY : Kind()
+        object WORD : Kind()
+        object NUMBER : Kind()
+        object PUNCT : Kind()
     }
 
     /**
@@ -226,7 +227,7 @@ internal object AnchorTokenizer {
                 }
                 input[i] == '&' -> {
                     val start = i
-                    val match = ENTITY.matchAt(input, i)
+                    val match = ENTITY.matchAtCompat(input, i)
                     if (match != null) {
                         tokens += AnchorToken(Kind.ENTITY, match.value, start = match.range.first, end = match.range.last + 1)
                         i = match.range.last + 1

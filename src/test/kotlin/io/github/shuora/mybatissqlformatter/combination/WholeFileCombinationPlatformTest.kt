@@ -1,9 +1,9 @@
 package io.github.shuora.mybatissqlformatter.combination
 
+import io.github.shuora.mybatissqlformatter.entry.ActionListenerProxy
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.AnActionResult
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.IdeActions
@@ -162,7 +162,7 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
         val entry = ReformatCodeEntryListener(counting, taskRunner = runner)
         ApplicationManager.getApplication().messageBus
             .connect(testRootDisposable)
-            .subscribe(AnActionListener.TOPIC, entry)
+            .subscribe(AnActionListener.TOPIC, ActionListenerProxy.wrap(entry))
 
         dispatch(entry)
         PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
@@ -204,7 +204,7 @@ class WholeFileCombinationPlatformTest : MybatisPlatformTestBase() {
             }
         }
         val event = AnActionEvent.createFromDataContext(PLACE, Presentation(), dataContext)
-        entry.afterActionPerformed(action, event, AnActionResult.PERFORMED)
+        entry.afterActionPerformed(action, event.dataContext, event)
     }
 
     private fun chainedFormatter(): MapperXmlFormatter {

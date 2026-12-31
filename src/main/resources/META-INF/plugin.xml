@@ -18,7 +18,7 @@
         <i>Code Style | SQL</i> to every SQL statement inside the mapper, using your current SQL dialect
         and formatting settings.
         <br/>
-        <b>Requirements:</b> IntelliJ IDEA 2026.2 or newer. SQL formatting uses the bundled Database Tools
+        <b>Requirements:</b> IntelliJ IDEA 2018.1 or newer (Community and Ultimate). SQL formatting uses the bundled Database Tools
         and SQL plugin (available in IntelliJ IDEA Ultimate); in Community editions the plugin still formats
         the XML layer and leaves SQL text unchanged.
         <br/>
@@ -64,6 +64,8 @@
     ]]></change-notes>
 
     <depends>com.intellij.modules.platform</depends>
+    <!-- IntelliJ IDEA Community and Ultimate only: the Java module is present in both. -->
+    <depends>com.intellij.modules.java</depends>
 
     <!--
       Issue #33: Database Tools and SQL (bundled plugin id `com.intellij.database`) ships with
@@ -81,10 +83,13 @@
     <!--
       Application-level, not project-level: AnActionListener.TOPIC lives on the Application bus,
       the listener keeps no per-project state, and the Project / editor / file are read from the
-      action event (ADR-0007, section "Entry registration").
+      action event (ADR-0007, section "Entry registration"). The application component form is
+      supported by IntelliJ IDEA 181–262+; `<applicationListeners>` only exists since 193.0, so
+      the component subscribes ReformatCodeEntryListener on the application bus at startup.
     -->
-    <applicationListeners>
-        <listener topic="com.intellij.openapi.actionSystem.ex.AnActionListener"
-                  class="io.github.shuora.mybatissqlformatter.entry.ReformatCodeEntryListener"/>
-    </applicationListeners>
+    <application-components>
+        <component>
+            <implementation-class>io.github.shuora.mybatissqlformatter.entry.ApplicationEntryRegistrar</implementation-class>
+        </component>
+    </application-components>
 </idea-plugin>
